@@ -434,10 +434,9 @@ CAPTURE_SPEC: CommandSpec[ContentCaptureCommand, CaptureFailureReport] = Command
 
 # How long an idle poll parks before looking again. On a live broker the
 # blocking XREADGROUP is the real wait and this adds ~50ms per idle tick; it is
-# kept as insurance against a client that does not honour `block` — fakeredis
-# returns from a blocking read immediately, which would otherwise busy-spin the
-# loop in tests. Waiting on the stop event rather than sleeping keeps shutdown
-# prompt.
+# kept as insurance against a client that does not honour `block` (fakeredis
+# below 2.41.0 did not, with COUNT, #262), which would otherwise busy-spin the
+# loop. Waiting on the stop event rather than sleeping keeps shutdown prompt.
 IDLE_SLEEP_SECONDS = 0.05
 
 # Outage handling is operator-tunable and lives in Settings
