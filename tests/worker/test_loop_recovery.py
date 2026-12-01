@@ -193,8 +193,9 @@ async def test_the_streams_turn_does_not_hold_up_recovery(
     """An empty stream answers its turn at once, and the reclaim runs in the same poll.
 
     The turn is a look, not a wait: blocking for ``read_block_ms`` there would add
-    the read window to every retry on an idle stream. fakeredis ignores ``block``,
-    so the argument is the only place that difference shows.
+    the read window to every retry on an idle stream. The argument is asserted
+    rather than the elapsed time: it is the exact property, and ``worker_env``'s
+    window is too short for a wait to be told from scheduling.
     """
     await fake_redis.xadd(TOPIC, make_command(command_id="cmd-orphan"))
     await fake_redis.xreadgroup(GROUP, "replicator@dead-worker", {TOPIC: ">"}, count=1)

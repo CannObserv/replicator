@@ -332,9 +332,15 @@ async def scratch_topic(real_redis) -> AsyncGenerator[str]:
 
 @pytest.fixture
 def worker_env(monkeypatch):
-    """Pin the group and consumer name so assertions can name them literally."""
+    """Pin the group and consumer name so assertions can name them literally.
+
+    And shrink the poll window: fakeredis honours ``block`` (2.41.0, #262), so an
+    empty-stream read waits it out, and the 5s default outlasts a loop test's
+    deadline.
+    """
     monkeypatch.setenv("REPLICATOR_CONSUMER_GROUP", GROUP)
     monkeypatch.setenv("REPLICATOR_CONSUMER_NAME", "replicator@test")
+    monkeypatch.setenv("REPLICATOR_READ_BLOCK_MS", "50")
     get_settings.cache_clear()
 
 
@@ -410,9 +416,10 @@ async def drive_loop(
 ):
     """Run the loop to completion under a deadline, with the fixture wiring.
 
-    The deadline is a test guard, not a feature of the loop: fakeredis does not
-    honour ``block``, so a loop that failed to notice ``stop`` would spin rather
-    than hang, and the suite would sit at pytest's 300s timeout instead.
+    The deadline is a test guard, not a feature of the loop: a loop that failed
+    to notice ``stop`` would poll forever, and without it the suite would sit at
+    pytest's 300s timeout instead. It counts in ``worker_env``'s short poll
+    windows: fakeredis blocks for each one on an empty stream.
     """
     async with asyncio.timeout(deadline):
         await run_loop(

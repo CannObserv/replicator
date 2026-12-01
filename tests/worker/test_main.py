@@ -59,12 +59,12 @@ from tests.worker.conftest import make_command, now
 def _short_poll_window(monkeypatch):
     """Shrink the blocking-read window for every ``run()`` test in this module.
 
-    fakeredis honours ``block`` on the groupless ``XREAD`` the policy reader uses
-    (#19), while returning immediately from the consume loop's ``XREADGROUP`` —
-    so on the fake, and only there, shutdown is held for a full poll window by
-    the one task that is not what any of these tests are about. On a live broker
-    both block concurrently and the worst case is the larger of the two, which is
-    what ``TimeoutStopSec`` is already sized for.
+    ``run()`` builds its own settings, so ``worker_env``'s window never reaches
+    it. fakeredis honours ``block`` on both the policy reader's ``XREAD`` (#19)
+    and, since 2.41.0, the consume loop's ``XREADGROUP`` (#262), so without this
+    every shutdown waits out a full poll window. On a live broker both block
+    concurrently and the worst case is the larger of the two, which is what
+    ``TimeoutStopSec`` is already sized for.
     """
     monkeypatch.setenv("REPLICATOR_READ_BLOCK_MS", "50")
     get_settings.cache_clear()

@@ -21,8 +21,8 @@ PERSIST_TOPIC = "replicator.test.persist"
 
 @pytest.fixture(autouse=True)
 def _short_policy_poll(monkeypatch):
-    """``test_main``'s reason: fakeredis honours ``block`` on the policy reader's
-    groupless ``XREAD``, so without this every run waits out a full poll window."""
+    """``test_main``'s reason: fakeredis honours ``block`` on both reads ``run()``
+    starts, so without this every run waits out a full poll window."""
     monkeypatch.setenv("REPLICATOR_READ_BLOCK_MS", "50")
     get_settings.cache_clear()
 

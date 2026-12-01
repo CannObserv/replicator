@@ -1,12 +1,13 @@
 """The consume path against the real broker — what fakeredis cannot settle.
 
 The fake is sound for consumer-group *mechanics*, and the default suite leans on
-it for every outcome ``process_message`` can produce. What it diverges on is
-*timing*: it ignores ``block`` entirely. On Redis 7.0 it diverged on *lifecycle*
-too, registering a consumer on an empty ``XREADGROUP``, which the broker's
-Valkey 7.2 also does (GH #3, #251, covered in ``test_main_integration.py``). So
-the properties here are the ones whose truth is a claim about *when* Redis acts,
-or about a reply shape the fake never produces:
+it for every outcome ``process_message`` can produce. It is no witness to
+*timing*: below 2.41.0 it ignored ``block`` on an ``XREADGROUP`` with ``COUNT``
+(#262), and its clock is no evidence of the broker's. On Redis 7.0 it diverged
+on *lifecycle* too, registering a consumer on an empty ``XREADGROUP``, which the
+broker's Valkey 7.2 also does (GH #3, #251, covered in
+``test_main_integration.py``). So the properties here are the ones whose truth is
+a claim about *when* Redis acts, or about a reply shape the fake never produces:
 
 1. ``claim_stale_page`` against a real PEL — the reason there is a Redis floor.
    ``XAUTOCLAIM``'s three-element reply, with the deleted-ids element added in
@@ -440,8 +441,7 @@ async def test_among_slow_failing_entries_a_younger_one_is_still_retried(
 
 
 async def test_a_read_with_nothing_to_read_blocks_for_its_window(itest_consumer):
-    """fakeredis returns immediately; the real server waits, and shutdown latency
-    is bounded by exactly this.
+    """The real server waits, and shutdown latency is bounded by exactly this.
 
     A lower bound only. An upper one would be a bet on scheduler and broker
     latency on a shared VM, which is how a suite acquires a test that fails on

@@ -569,8 +569,7 @@ async def run_policy_reader(
             policies.apply(message.payload)
         if not messages:
             # Insurance against a client that does not honour `block`, exactly as
-            # the consume loop's idle tick is: fakeredis returns from a blocking
-            # read immediately, which would busy-spin this loop in tests.
+            # the consume loop's idle tick is: one would busy-spin this loop.
             await park(stop, IDLE_SLEEP_SECONDS)
 
 
