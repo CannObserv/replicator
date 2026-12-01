@@ -5,9 +5,9 @@ it for every outcome ``process_message`` can produce. It is no witness to
 *timing*: below 2.41.0 it ignored ``block`` on an ``XREADGROUP`` with ``COUNT``
 (#262), and its clock is no evidence of the broker's. On Redis 7.0 it diverged
 on *lifecycle* too, registering a consumer on an empty ``XREADGROUP``, which the
-broker's Valkey 7.2 also does (GH #3, #251, covered in ``test_main_integration.py``). So
-the properties here are the ones whose truth is a claim about *when* Redis acts,
-or about a reply shape the fake never produces:
+broker's Valkey 7.2 also does (GH #3, #251, covered in
+``test_main_integration.py``). So the properties here are the ones whose truth is
+a claim about *when* Redis acts, or about a reply shape the fake never produces:
 
 1. ``claim_stale_page`` against a real PEL — the reason there is a Redis floor.
    ``XAUTOCLAIM``'s three-element reply, with the deleted-ids element added in
