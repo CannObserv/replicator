@@ -5,9 +5,8 @@ The broker half. What a message *means* once decoded is
 
 Against fakeredis, which is sound for what state a read leaves behind. It
 honours ``block`` on a groupless ``XREAD``, so these run with a deliberately
-short poll window. What it cannot
-attest to is the live broker's own behaviour on a real stream, which is
-``tests/worker/test_policy_integration.py``.
+short poll window. What it cannot attest to is the live broker's own behaviour
+on a real stream, which is ``tests/worker/test_policy_integration.py``.
 """
 
 import asyncio
