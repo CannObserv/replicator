@@ -3,23 +3,23 @@
 # The offline estimators prefer a file's own last exact measurement to the
 # repo-wide figure in .skills/context-token-ratio, falling back to it for a
 # file never counted exactly or since drifted far from the size recorded here.
-14042 5952 AGENTS.md
-8067 3075 docs/ARCHITECTURE.md
-24918 9843 docs/COMMANDS.md
-26962 9968 docs/CONVENTIONS.md
+14043 5953 AGENTS.md
+8075 3080 docs/ARCHITECTURE.md
+25020 9940 docs/COMMANDS.md
+27060 10035 docs/CONVENTIONS.md
 13133 5261 docs/DEPENDENCIES.md
-24794 9754 docs/DEPLOYMENT.md
+25350 9979 docs/DEPLOYMENT.md
 24596 9991 docs/ENVIRONMENT.md
 8978 3342 docs/FAILURE-NOTIFICATION.md
-25179 9981 docs/INFRASTRUCTURE.md
+25340 10054 docs/INFRASTRUCTURE.md
 10405 4259 docs/MEMORY-PROTECTION.md
 22353 7958 docs/POLITENESS.md
 25990 9908 docs/SKILLS.md
 20007 7721 docs/SOCRATICODE.md
 25318 9315 docs/STORAGE.md
 27248 9977 docs/STREAMS.md
-3305 1183 docs/STYLE.md
-26456 10021 docs/TESTING.md
+3322 1192 docs/STYLE.md
+25982 9869 docs/TESTING.md
 11775 4680 docs/contracts/content-capture-issuer-contract.md
 27146 9910 docs/contracts/content-fetch-issuer-contract.md
 27566 9871 docs/contracts/content-fetch-issuer-reference.md
@@ -28,4 +28,4 @@
 28024 9999 docs/contracts/content-replicate-issuer-contract.md
 12475 4331 docs/contracts/content-replicate-issuer-reference.md
 28026 9983 docs/contracts/replicator-boundaries.md
-11896 5031 docs/reference/tailscale.md
+12263 5179 docs/reference/tailscale.md
