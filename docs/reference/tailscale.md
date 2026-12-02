@@ -22,7 +22,7 @@ tailnet name stays bare, so every broker URL and ACL rule reads naturally.
 
 ## What the ACL allows
 
-Replicator is a broker client, a notifier client, an index client and a status client, plus internet egress. **No rule lists
+Replicator is a broker client, a notifier client, an index client, a status client and a provisioner client, plus internet egress. **No rule lists
 `tag:replicator` as a `dst` for any service port** — the worker binds nothing.
 
 | Rule | Why |
@@ -31,6 +31,7 @@ Replicator is a broker client, a notifier client, an index client and a status c
 | `tag:replicator → tag:notifier:9000` | The `OnFailure=` handler's alerts, and nothing else (#108, notifier#70). `:9000` only: replicator has no dev process to point at notifier's `:9001` |
 | `tag:replicator → tag:index:6333,11434` | SocratiCode's store — Qdrant and Ollama on `co-index` (notifier#57, [INFRASTRUCTURE.md](../INFRASTRUCTURE.md#the-semantic-index-is-co-index--a-store-this-repo-is-a-client-of)). The grant is node-wide, and Ollama unauthenticated; what keeps a command from aiming the worker at either port is the fetch destination guard, which refuses the tailnet's `100.64.0.0/10` on every hop (#95) |
 | `tag:replicator → tag:status:9000` | The host's disk-headroom sensor checking in with co-status (#148, status#67). A host unit, not the worker: [INFRASTRUCTURE.md](../INFRASTRUCTURE.md#the-hosts-disk-gc-is-the-cohorts-148) |
+| `tag:replicator → tag:provisioner:9000` | The host's daily inventory reading to Provisioner's service (#267, [skills#486](https://github.com/gregoryfoster/skills/issues/486)). A host unit, not the worker: [below](#the-daily-inventory-report-267) |
 | The tailnet's `autogroup:member → *:*`, plus an `ssh` block admitting `autogroup:member` as `exedev` or `root` | Admin reach, from your own devices only (watcher#296 D3). No tagged node reaches this one |
 
 Tailscale SSH needs **both** halves. Peer visibility follows `acls` rules, not
@@ -53,7 +54,27 @@ notifier rule: `notifier:9000/health` answers `"environment":"production"` and
 2026-09-24 for the index rule: `index:6333` and `index:11434` accept a TCP
 connection, and `index:22` is filtered — notifier#57 D13's edge is gone. Verified
 2026-10-27 for the status rule: `status:9000/health` answers `"environment":"production"`,
-and `status:9001` and `status:22` time out (filtered).
+and `status:9001` and `status:22` time out (filtered). Measured 2026-12-02 for the
+provisioner rule: `provisioner:9000` accepts a TCP connection and `/health` answers
+`"status":"ok"`. No ACL source is readable from here, so the row is from the connect.
+
+## The daily inventory report (#267)
+
+Provisioner's executor plans no host whose newest reading is over 36 h old, so
+`patching-hosts-report.timer` (`OnCalendar=daily`, up to 1 h late, `Persistent=true`)
+starts a root oneshot that sends one to `http://provisioner:9000`. The knob's
+`report` line names it, and `install-report.sh` renders the units
+([report.md](../../skills/patching-hosts/references/report.md)). Its key is
+`/etc/patching-hosts/inventory-key`, root's, `0600`, handed over by `LoadCredential=`.
+
+**It runs the main checkout's `skills-vendor/` copy of `report.sh` as root.** No
+release can stand in, since `git archive` drops submodules. `exedev` already has
+`sudo`, but auto mode declines an agent's `sudo` writes. An edit to that copy would
+bypass the refusal, so the main checkout changes only by
+`git pull --ff-only && git submodule update`, which is also how a merged bump
+reaches the unit: `pull` alone keeps the old copy. Then run
+`sudo bash <install-report.sh> --host co-replicator --check`. Exit 1 is a changed
+template: re-run it without `--check`.
 
 ## The path to the broker, measured
 
@@ -202,6 +223,7 @@ build that followed moved every key and env file over stdin for this reason.
 | exe.dev **API token** (`exe1.…`) | agent → `POST https://exe.dev/exec` | repo `.env` as `EXE_API_TOKEN`; scope `new`/`ls`/`whoami`, no `rm` |
 | Redis password (inside `REPLICATOR_REDIS_URL`) | worker → broker, as the `replicator` ACL user | `/etc/replicator/.env`, unit-scoped |
 | Notifier tenant key (`nk_…`) | `OnFailure=` handler → `notifier:9000/api/v1/dispatch`, as `X-API-Key` for tenant `replicator` | `/etc/replicator/.env` as `REPLICATOR_NOTIFY_TOKEN`. Minted by notifier's operator, never handled by an agent (#108) |
+| Inventory key | `patching-hosts-report.service` → `provisioner:9000`, for `vm` `co-replicator` | `/etc/patching-hosts/inventory-key`, root `0600`. Minted by Provisioner's service, installed by the owner, never created, read or printed by an agent (#267) |
 | GCS service-account keys | worker, the deploy's `scripts/co-pypi.sh`, `gcs`-marked tests | `/etc/replicator/*.json`, `root:replicator 0640` (since #202; `exedev` reads them as a member) |
 
 Independent secrets for independent hops: a tailnet key never authenticates a
