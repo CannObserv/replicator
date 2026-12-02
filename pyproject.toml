@@ -7,7 +7,59 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
-    # Floor is 0.53.3 (#243), for cannobserv#782: co-core's `FINGERPRINT_RE` ends in
+    # Floor is 0.54.1 (#264), and it carries no new feature: a one-minor catch-up.
+    # The lock takes 0.54.1, the index's newest with the bound opened to `<1`
+    # [measured 2026-12-02]. `co-core-aio` and `co-core-sync` 0.54.1 require
+    # `co-core>=0.54.1,<0.55`, so the three move together. 0.53.3's cannobserv#782
+    # and 0.53.0's cannobserv#629 (below) are still what the code depends on.
+    #
+    # **`scripts/co_core_closure_diff.py 0.53.3 0.54.1`** (#145), verbatim, from
+    # the wheels this lock pins (their sha256 matched against `uv.lock`):
+    #
+    # ## Import closure, 0.53.3 → 0.54.1
+    #
+    # Roots `src`, `scripts`; packages `co_core`, `co_core_aio`, `co_core_sync`.
+    #
+    # 58 files at 0.53.3, 58 at 0.54.1. 3 not identical:
+    #
+    # - `version-only` co_core/__init__.py
+    # - `version-only` co_core_aio/__init__.py
+    # - `version-only` co_core_sync/__init__.py
+    #
+    # **Requires-Dist:**
+    #
+    # - co_core: unchanged
+    # - co_core_aio: removed `co-core<0.54,>=0.53.3`; added `co-core<0.55,>=0.54.1`
+    # - co_core_sync: removed `co-core<0.54,>=0.53.3`; added `co-core<0.55,>=0.54.1`
+    #
+    # **Third-party imports** (at 0.54.1): `google`, `google_auth_oauthlib`, `googleapiclient`, `httpx`, `pydantic`, `redis`, `requests`, `urllib3`.
+    #
+    # **Dynamic imports, not followed:**
+    #
+    # - co_core_sync/drivers/__init__.py:89 `import_module(f"{__name__}.{module}")`
+    # - co_core_sync/drivers/blobstore/__init__.py:32 `import_module(f"{__name__}.{module}")`
+    #
+    # The closure is the same with `tests/` as a root. Outside it, by whole-wheel
+    # diff [measured, `dist-info` aside], with per-step diffs placing each change:
+    #
+    # - 0.53.4 (cannobserv#792): transcript `label`, in the transcript model, its
+    #   co/v1 adapter and co-core-sync's `transcript` service.
+    # - 0.53.5 (cannobserv#798): `has_engagement_option`, in the engagement-options
+    #   mixin and adapter and the contact-method model.
+    # - 0.54.0: the minor's one break, transcript word times (cannobserv#806), in
+    #   `transcript_element.py`, the wordpress transcript adapter and co-core-sync's
+    #   `_subresource` service. Also `pure/storage/{context,defaults}.py` and
+    #   `pure/util/files.py` (cannobserv#725), whose ASTs match once docstrings
+    #   are stripped, so comments and docstrings only.
+    # - 0.54.1 (cannobserv#812): `find_by_ulid` on 14 more co-core-sync
+    #   `services/`, plus a shared `_co_v1.ulid_lookup` that #699's four now call.
+    #   Nothing is removed and no signature changes.
+    #
+    # Nothing in `src/`, `scripts/` or `tests/` names any of them [grep].
+    #
+    # Previously:
+    #
+    # Floor was 0.53.3 (#243), for cannobserv#782: co-core's `FINGERPRINT_RE` ends in
     # `(?![\s\S])` instead of `$`. `tests/test_pattern_anchors.py` probes it through
     # `replicate`'s import, so an older wheel fails there. `replicate.fingerprint_in`
     # already called `fullmatch` (#248), so the pattern is a second guard, not the
@@ -695,9 +747,9 @@ dependencies = [
     # at module load, so a skew cannot reach a running worker at all. Additive over
     # 0.8.0 for everything the fetch path uses — no field on ContentFetchCommand,
     # BlobAvailableEvent or FetchFailedEvent moved between the two.
-    "co-core>=0.53.3,<0.54",
-    "co-core-aio[bus,gcs]>=0.53.3,<0.54",
-    "co-core-sync[gcs]>=0.53.3,<0.54",
+    "co-core>=0.54.1,<0.55",
+    "co-core-aio[bus,gcs]>=0.54.1,<0.55",
+    "co-core-sync[gcs]>=0.54.1,<0.55",
     "fastapi>=0.165.0,<1",
     "pydantic>=2.14.4,<3",
     "pydantic-settings>=2.16.3,<3",
