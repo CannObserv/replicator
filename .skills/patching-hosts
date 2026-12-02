@@ -52,3 +52,8 @@ exception setup-script:redelivered 2027-02-14 key revoked 2026-10-06 (#131); the
 exception keep:valkey 2027-02-27 masked test engine, the broker's own (#253); idle as a unit is its normal state
 
 records CannObserv/replicator
+
+# The daily inventory reading for Provisioner's service, whose executor plans no
+# host with one older than 36 h (#267, gregoryfoster/skills#486). Its units run
+# this checkout's report.sh as root (docs/SKILLS.md). The key file is the owner's.
+report co-replicator http://provisioner:9000 /etc/patching-hosts/inventory-key
