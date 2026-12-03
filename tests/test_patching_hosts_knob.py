@@ -42,9 +42,10 @@ def _read_knob(knob: Path = KNOB) -> dict:
         ["bash", str(READ_KNOB), "--config", str(knob), "--host", HOST],
         capture_output=True,
         text=True,
-        check=True,
+        check=False,
         timeout=60,
     )
+    assert out.returncode == 0, f"read-knob.sh exited {out.returncode}: {out.stderr.strip()}"
     return json.loads(out.stdout)
 
 
