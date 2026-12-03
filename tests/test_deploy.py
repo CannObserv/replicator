@@ -361,9 +361,29 @@ def test_nothing_the_unit_starts_is_in_a_checkout():
 def _systemd_argv(command: str) -> list[str]:
     """A command line's argv as systemd builds it: split on its quoting, ``$$`` to ``$``.
 
-    The unit's lines use no ``${VAR}`` or ``%`` specifier, so nothing else expands.
+    Refuses a ``%`` specifier, a ``$`` not doubled and a ``\\`` escape: systemd
+    rewrites each, and modelling them here would be a second parser to keep right.
     """
+    unmodelled = "%" in command or "\\" in command or "$" in command.replace("$$", "")
+    assert not unmodelled, f"_systemd_argv cannot model this line: {command}"
     return [word.replace("$$", "$") for word in shlex.split(command)]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "/bin/sh -c 'exec x' %i",
+        "/bin/sh -c 'exec x' ${BUILD_ID}",
+        "/bin/sh -c 'exec \"$(pwd -P)/x\"'",
+        "/bin/sh -c 'exec x\\ty'",
+    ],
+    ids=["specifier", "variable", "bare-dollar", "escape"],
+)
+def test_the_argv_model_refuses_what_systemd_would_expand(command: str):
+    """The model splits and unescapes ``$$`` only; anything else systemd rewrites
+    would make the start test run a command systemd never would (#276 CR 1)."""
+    with pytest.raises(AssertionError, match="cannot model"):
+        _systemd_argv(command)
 
 
 def test_the_start_runs_the_release_it_resolved_not_the_link(tmp_path):
