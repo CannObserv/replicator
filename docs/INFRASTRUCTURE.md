@@ -90,14 +90,14 @@ stubs.** Either works — the path only selects which collection to query, and n
 source is read from it — but a checkout carries the sibling's *own*
 `.socraticode.json`, so it only learns a renamed `projectId` on a `git pull`,
 where a stub is a local declaration that cannot fall behind. These are checkouts
-because `grep` across the cluster wants them anyway. State on 2026-09-18:
+because `grep` across the cluster wants them anyway. State on 2026-12-03:
 
 | Link | Resolves to | |
 |---|---|---|
 | `../archiver` | `codebase_archiver` | indexed on co-index (archiver#226) |
 | `../broker` | `codebase_broker` | indexed on co-index (broker#17) |
 | `../notifier` | `codebase_notifier` | indexed on co-index (notifier#57) |
-| `../watcher` | `codebase_3c54a78f3ffa` | **wrong collection** — watcher's adoption is CannObserv/watcher#300, in flight; until it lands its path hashes, and the skip is silent |
+| `../watcher` | `codebase_3c54a78f3ffa` | **wrong collection** — the clone predates watcher's own `.socraticode.json` (`projectId` `watcher`, CannObserv/watcher#300, closed 2026-09-24); until it is pulled its path hashes, and the skip is silent |
 
 Re-check when a sibling adopts or renames, and `git pull` the clone that is
 behind:
