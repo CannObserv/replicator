@@ -275,10 +275,30 @@ Three ways a linked repo contributes nothing, none of which the tool result says
   it names a hash rather than `codebase_<sibling>` — and is then skipped as
   above.
 
-So a green `codebase_search` is never evidence that every sibling answered. Which
-sibling is in which state on this VM — and the drift a real checkout is exposed
-to that a one-file stub is not — is in
-[INFRASTRUCTURE.md](INFRASTRUCTURE.md#the-semantic-index-is-co-index--a-store-this-repo-is-a-client-of).
+So a green `codebase_search` is never evidence that every sibling answered.
+
+**The siblings `linkedProjects` names are real checkouts here, not one-file
+stubs.** Either works — the path only selects which collection to query, and no
+source is read from it — but a checkout carries the sibling's *own*
+`.socraticode.json`, so it only learns a renamed `projectId` on a `git pull`,
+where a stub is a local declaration that cannot fall behind. These are checkouts
+because `grep` across the cluster wants them anyway. State on 2026-12-03:
+
+| Link | Resolves to | |
+|---|---|---|
+| `../archiver` | `codebase_archiver` | indexed on co-index (archiver#226) |
+| `../broker` | `codebase_broker` | indexed on co-index (broker#17) |
+| `../notifier` | `codebase_notifier` | indexed on co-index (notifier#57) |
+| `../watcher` | `codebase_3c54a78f3ffa` | **wrong collection** — the clone predates watcher's own `.socraticode.json` (`projectId` `watcher`, CannObserv/watcher#300, closed 2026-09-24); until it is pulled its path hashes, and the skip is silent |
+
+Re-check when a sibling adopts or renames, and `git pull` the clone that is
+behind:
+
+```bash
+for d in ../archiver ../broker ../notifier ../watcher; do
+  printf '%s %s\n' "$d" "$(cat "$d/.socraticode.json" 2>/dev/null || echo MISSING)"
+done
+```
 
 ### The plugin and its hooks
 
@@ -319,5 +339,5 @@ these before committing its output:
 
 Repo-specific *prose* needs no re-applying. The doc's lives under `## Repo-specific notes` below its
 `END` marker — the external store, both launch pins, and the Cross-repo search section's three
-silent-skip modes with its pointer into `docs/INFRASTRUCTURE.md` (#92) — and `AGENTS.md`'s under
+silent-skip modes and each sibling's state on this VM (#92) — and `AGENTS.md`'s under
 `## Code Exploration Notes (repo-specific)`, outside the policy markers.
