@@ -21,6 +21,7 @@ because the broker it consumes is reached by tailnet name (#88).
 
 import os
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -357,6 +358,34 @@ def test_nothing_the_unit_starts_is_in_a_checkout():
     assert [v for v in starting if "/home/" in v or "check_main_checkout" in v] == []
 
 
+def _systemd_argv(command: str) -> list[str]:
+    """A command line's argv as systemd builds it: split on its quoting, ``$$`` to ``$``.
+
+    Refuses a ``%`` specifier, a ``$`` not doubled and a ``\\`` escape: systemd
+    rewrites each, and modelling them here would be a second parser to keep right.
+    """
+    unmodelled = "%" in command or "\\" in command or "$" in command.replace("$$", "")
+    assert not unmodelled, f"_systemd_argv cannot model this line: {command}"
+    return [word.replace("$$", "$") for word in shlex.split(command)]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "/bin/sh -c 'exec x' %i",
+        "/bin/sh -c 'exec x' ${BUILD_ID}",
+        "/bin/sh -c 'exec \"$(pwd -P)/x\"'",
+        "/bin/sh -c 'exec x\\ty'",
+    ],
+    ids=["specifier", "variable", "bare-dollar", "escape"],
+)
+def test_the_argv_model_refuses_what_systemd_would_expand(command: str):
+    """The model splits and unescapes ``$$`` only; anything else systemd rewrites
+    would make the start test run a command systemd never would (#276 CR 1)."""
+    with pytest.raises(AssertionError, match="cannot model"):
+        _systemd_argv(command)
+
+
 def test_the_start_runs_the_release_it_resolved_not_the_link(tmp_path):
     """``sys.prefix`` follows the path the interpreter was started by, so a worker
     started as ``live/.venv/bin/python`` reads site-packages through the link and,
@@ -364,20 +393,67 @@ def test_the_start_runs_the_release_it_resolved_not_the_link(tmp_path):
     (measured 2026-11-14). The start resolves the link once, then ``exec``s, so the
     interpreter is the main PID that ``KillMode=mixed`` signals."""
     release = _fake_release(tmp_path)
-    command = _directive("ExecStart")
-    assert command.startswith("/bin/sh -c "), command
-    script = command.removeprefix("/bin/sh -c ").strip("'")
-    assert script.startswith("exec "), "without exec, sh would be the main PID"
+    argv = _systemd_argv(_directive("ExecStart"))
+    assert argv[:2] == ["/bin/sh", "-c"], argv
+    assert argv[2].startswith("exec "), "without exec, sh would be the main PID"
 
-    ran = subprocess.run(
-        ["/bin/sh", "-c", script], cwd=tmp_path / "live", capture_output=True, text=True, check=True
-    )
+    ran = subprocess.run(argv, cwd=tmp_path / "live", capture_output=True, text=True, check=True)
 
     assert ran.stdout.split() == [
         str(release / ".venv" / "bin" / "python"),
         "-m",
         "src.worker.main",
     ]
+
+
+def test_systemd_parses_the_command_and_the_shell_only_resolves_the_release():
+    """The command follows the script as its ``$0`` and ``$@``, the deploying-releases
+    template's form (skills#649): systemd parses it as any unit's, ``${VAR}``,
+    quotes and ``%%`` included, and the shell never re-parses it. Every ``$`` the
+    shell sees is spelled ``$$``, systemd's literal; a bare ``$(`` works only because
+    systemd leaves a ``$`` that names no variable alone."""
+    command = _directive("ExecStart")
+
+    assert _systemd_argv(command)[3:] == ["python", "-m", "src.worker.main"]
+    assert "$" not in command.replace("$$", ""), command
+
+
+def _shell_started_services(units: Path = REPO_ROOT / "deploy") -> list[Path]:
+    shells = {"sh", "bash", "dash"}
+    started = []
+    for unit in sorted(units.glob("*.service")):
+        starts = re.findall(r"^ExecStart=(.*)$", unit.read_text(), flags=re.MULTILINE)
+        words = starts[-1].split() if starts else []
+        if words and Path(words[0].lstrip("-+!@:")).name in shells:
+            started.append(unit)
+    return started
+
+
+def test_selecting_the_shell_started_units_survives_one_with_no_start(tmp_path):
+    """It runs at collection: a raise there loses every test in this module, not one
+    (#276 CR 2). systemd keeps the last ``ExecStart=``; an empty one resets it."""
+    (tmp_path / "none.service").write_text("[Service]\nType=oneshot\n")
+    (tmp_path / "reset.service").write_text("[Service]\nExecStart=/bin/sh -c x\nExecStart=\n")
+    (tmp_path / "shell.service").write_text("[Service]\nExecStart=-/bin/bash run.sh\n")
+
+    assert _shell_started_services(tmp_path) == [tmp_path / "shell.service"]
+
+
+@pytest.mark.parametrize("unit", _shell_started_services(), ids=lambda p: p.name)
+def test_a_unit_started_through_a_shell_names_its_own_journal_lines(unit: Path):
+    """systemd tags a unit's lines with the program it started, so through a shell
+    they say ``sh`` or ``bash`` and ``journalctl -t`` finds nothing by the unit's
+    name (#276). ``-u`` still works; ``-t`` is what the docs give."""
+    assert re.search(r"^SyslogIdentifier=\S+$", unit.read_text(), flags=re.MULTILINE), (
+        f"{unit.name} starts a shell and sets no SyslogIdentifier="
+    )
+
+
+def test_the_worker_is_greppable_as_replicator():
+    """``%N``, the unit's name without its suffix, is the template's spelling
+    (skills#649). It tags the ``ExecStartPre`` lines too, the floor check's among
+    them. ``-t`` matches exactly, so the handler's ``replicator-failure`` stays apart."""
+    assert _directive("SyslogIdentifier").replace("%N", UNIT.stem) == "replicator"
 
 
 def test_the_build_id_is_the_releases_revision(tmp_path):

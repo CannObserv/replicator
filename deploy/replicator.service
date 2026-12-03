@@ -207,7 +207,13 @@ ExecStartPre=/bin/bash /srv/replicator/live/scripts/check_redis_floor.sh
 # release's packages for anything it loads lazily (playwright's driver, for one).
 # `pwd -P` is the release this start resolved, and `exec` keeps the interpreter
 # the main PID, which KillMode=mixed signals and the deploy's verify reads.
-ExecStart=/bin/sh -c 'exec "$(pwd -P)/.venv/bin/python" -m src.worker.main'
+# The deploying-releases template's form (skills#649): $$ is systemd's literal $,
+# and the command follows the script as its $0 and $@, so systemd parses it as
+# any unit's (${VAR}, quotes, %%) and the shell never re-parses it.
+ExecStart=/bin/sh -c 'exec "$$(pwd -P)/.venv/bin/$$0" "$$@"' python -m src.worker.main
+# Through sh, systemd would tag every line "sh" (#276). %N is "replicator", for
+# the ExecStartPre lines too; -t matches exactly, so replicator-failure stays apart.
+SyslogIdentifier=%N
 Restart=on-failure
 RestartSec=5
 

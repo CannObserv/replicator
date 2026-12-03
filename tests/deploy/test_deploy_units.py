@@ -7,6 +7,10 @@ PROJECT, UNITS_DIR, SERVICE_DIR and HOST_CONFIGS from scripts/deploy_hooks.sh.
   the development checkout.
 - Every service's WorkingDirectory= is /srv/<project>/live or /dev: that is its
   target, and a -dev name says dev.
+- No service starts python through live or dev: Python takes sys.prefix from
+  that path, so a process draining after the switch imports the next
+  release's packages (#649). A venv entry point is safe: its shebang names
+  the release.
 - Every file under UNITS_DIR is a unit or a listed host config.
 - No unit inlines a secret; none sets the three sandbox options that break a
   service (observo#696).
@@ -95,6 +99,17 @@ def test_working_directory_is_a_target(path):
     assert is_dev == path.stem.endswith("-dev"), (
         f"{path.name}: a -dev name and the dev target go together"
     )
+
+
+@pytest.mark.parametrize("path", services(), ids=lambda p: p.name)
+def test_no_service_starts_python_through_a_target(path):
+    target = rf"{re.escape(ROOT)}/(live|dev)"
+    through = re.compile(rf"{target}/\.venv/bin/python[\d.]*(?![\w-])")
+    for line in directive(path, "ExecStart"):
+        assert not through.search(line), (
+            f"{path.name} starts python through its target's link: {line}. Start "
+            """/bin/sh -c 'exec "$$(pwd -P)/.venv/bin/$$0" "$$@"' python ... (#649)"""
+        )
 
 
 def test_every_file_under_units_dir_is_a_unit_or_a_host_config():
