@@ -48,10 +48,14 @@ def _read_knob() -> dict:
 
 def test_the_committed_knob_patches_and_reports() -> None:
     knob = _read_knob()
-    assert knob["findings"] == [], (
-        "the vendored read-knob.sh finds the knob wrong; a malformed line makes "
-        "the host report-only for patching. Fix the knob, or bump "
-        "skills-vendor/gregoryfoster-skills to a reader that knows the line"
+    findings = knob["findings"]
+    assert findings == [], (
+        "the vendored read-knob.sh finds the knob wrong: "
+        + "; ".join(f"line {f['line']} {f['kind']}: {f['message']}" for f in findings)
+        + ". An expired-exception wants its line renewed (a new review-by date, "
+        "with a reason) or removed; a malformed line, which makes the host "
+        "report-only, wants the knob fixed or skills-vendor/gregoryfoster-skills "
+        "bumped to a reader that knows it"
     )
     assert knob["report_only"] is False, knob["report_only_reasons"]
     assert knob["report"] is not None, "the knob has no report line for this host"
