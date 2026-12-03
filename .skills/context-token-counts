@@ -15,7 +15,7 @@
 10405 4259 docs/MEMORY-PROTECTION.md
 22353 7958 docs/POLITENESS.md
 25846 9906 docs/SKILLS.md
-20921 8074 docs/SOCRATICODE.md
+21602 8321 docs/SOCRATICODE.md
 25318 9315 docs/STORAGE.md
 27248 9977 docs/STREAMS.md
 3322 1192 docs/STYLE.md
@@ -28,4 +28,4 @@
 28024 9999 docs/contracts/content-replicate-issuer-contract.md
 12475 4331 docs/contracts/content-replicate-issuer-reference.md
 28026 9983 docs/contracts/replicator-boundaries.md
-15483 6469 docs/reference/tailscale.md
+15841 6611 docs/reference/tailscale.md
