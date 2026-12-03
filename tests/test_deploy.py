@@ -418,13 +418,25 @@ def test_systemd_parses_the_command_and_the_shell_only_resolves_the_release():
     assert "$" not in command.replace("$$", ""), command
 
 
-def _shell_started_services() -> list[Path]:
+def _shell_started_services(units: Path = REPO_ROOT / "deploy") -> list[Path]:
     shells = {"sh", "bash", "dash"}
-    return [
-        unit
-        for unit in sorted((REPO_ROOT / "deploy").glob("*.service"))
-        if Path(_directive("ExecStart", unit).split()[0].lstrip("-+!@:")).name in shells
-    ]
+    started = []
+    for unit in sorted(units.glob("*.service")):
+        starts = re.findall(r"^ExecStart=(.*)$", unit.read_text(), flags=re.MULTILINE)
+        words = starts[-1].split() if starts else []
+        if words and Path(words[0].lstrip("-+!@:")).name in shells:
+            started.append(unit)
+    return started
+
+
+def test_selecting_the_shell_started_units_survives_one_with_no_start(tmp_path):
+    """It runs at collection: a raise there loses every test in this module, not one
+    (#276 CR 2). systemd keeps the last ``ExecStart=``; an empty one resets it."""
+    (tmp_path / "none.service").write_text("[Service]\nType=oneshot\n")
+    (tmp_path / "reset.service").write_text("[Service]\nExecStart=/bin/sh -c x\nExecStart=\n")
+    (tmp_path / "shell.service").write_text("[Service]\nExecStart=-/bin/bash run.sh\n")
+
+    assert _shell_started_services(tmp_path) == [tmp_path / "shell.service"]
 
 
 @pytest.mark.parametrize("unit", _shell_started_services(), ids=lambda p: p.name)
