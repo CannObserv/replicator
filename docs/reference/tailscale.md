@@ -23,7 +23,7 @@ tailnet name stays bare, so every broker URL and ACL rule reads naturally.
 ## What the ACL allows
 
 Replicator is a broker client, a notifier client, an index client, a status client and a provisioner client, plus internet egress. **No rule lists
-`tag:replicator` as a `dst` for any service port** — the worker binds nothing. Inbound
+`tag:replicator` as a `dst` for any port the worker serves** — it binds nothing. Inbound
 is admin reach and the patch cycle's SSH, below.
 
 | Rule | Why |
