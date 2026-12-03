@@ -67,6 +67,25 @@ def test_the_committed_knob_patches_and_reports() -> None:
     assert knob["report"]["key_file"] == "/etc/patching-hosts/inventory-key"
 
 
+def test_the_tuesday_window_fits_the_operators_cycle() -> None:
+    """Provisioner's operator plans this host on Tuesdays only in a window it can fit (#271).
+
+    The cycle launches at 03:00 Pacific, 11:00Z in winter and 10:00Z in
+    summer, and counts a window only if it opens at or after the launch and
+    closes within 24 hours of it. So every Tuesday window opens no earlier
+    than 11:00, the later launch, and doesn't wrap past midnight. The
+    ``00:00-23:59`` that the other days carry opens before either launch, so
+    the cycle left this host out with ``no window this day``.
+    """
+    tuesday = [w for w in _read_knob()["window"] if w["weekday"] == "Tue" and w["date"] is None]
+    assert tuesday, "the knob has no Tuesday window, so the operator's cycle can't plan this host"
+    for w in tuesday:
+        assert w["start"] >= "11:00" and not w["wraps"], (
+            f"line {w['line']}: window Tue {w['start']}-{w['end']} opens before the "
+            "operator's 11:00Z launch, or wraps past midnight: the cycle skips it (#271)"
+        )
+
+
 def _blocking(findings: list[dict]) -> list[dict]:
     """The findings that fail the guard: all but an ended prune soak."""
     return [f for f in findings if f["kind"] != "soak-ended"]

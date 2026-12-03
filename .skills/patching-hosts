@@ -8,8 +8,11 @@ cadence weekly
 
 # Largely pre-production (owner, 2026-10-06): any day, all day. Narrow these
 # once a consumer depends on fetch latency. The bus queues across a restart.
+# Tuesday is narrower for the cohort's patch cycle (#271): it launches at 03:00
+# Pacific (11:00Z winter, 10:00Z summer) and counts a window only if it opens
+# at or after the launch and closes within 24 h of it.
 window Mon 00:00-23:59
-window Tue 00:00-23:59
+window Tue 14:00-23:59
 window Wed 00:00-23:59
 window Thu 00:00-23:59
 window Fri 00:00-23:59
