@@ -546,3 +546,48 @@ docs/INFRASTRUCTURE.md :: The captures bucket (#189)
 docs/contracts/content-fetch-issuer-reference.md :: `render`: the browser mode (#63)
 # DEPENDENCIES.md's scope line names AGENTS.md for the co-core rule, which stays there.
 docs/DEPENDENCIES.md :: `AGENTS.md` keeps the co-core rule
+
+# #269: INFRASTRUCTURE.md's --file sweep after the linkedProjects block left for
+# SOCRATICODE.md. Each back-reference points at content that stayed (the grants, the
+# broker, the buckets, the disk GC, the co-index endpoints and one-host rule); the
+# provenance headings are other docs' and pre-date this run; the source lines name
+# the doc or its buckets as subject matter. None points at linkedProjects.
+# @run base=c797bdabe455 file=docs/INFRASTRUCTURE.md
+docs/COMMANDS.md :: [INFRASTRUCTURE.md](INFRASTRUCTURE.md#grants-the-replicator-user-gaine
+docs/COMMANDS.md :: # (INFRASTRUCTURE.md): a drain cannot become a
+docs/COMMANDS.md :: [INFRASTRUCTURE.md](INFRASTRUCTURE.md); the client contract is pinned 
+docs/DEPLOYMENT.md :: [INFRASTRUCTURE.md](INFRASTRUCTURE.md).
+docs/DEPLOYMENT.md :: [INFRASTRUCTURE.md](INFRASTRUCTURE.md#the-broker-is-co-broker--replica
+docs/ENVIRONMENT.md :: A third carrier, `.claude/settings*.json`, is agent tooling read by th
+docs/ENVIRONMENT.md :: **On this VM**: where the table lives, what it has bound since 2026-09
+docs/SKILLS.md :: `DISK_GC_VERSION` in `_pin.sh` with `/usr/local/lib/cannobserv/disk-gc
+docs/SOCRATICODE.md :: [INFRASTRUCTURE.md](INFRASTRUCTURE.md). The client configuration is si
+docs/STORAGE.md :: the grant is made ([INFRASTRUCTURE.md](INFRASTRUCTURE.md)), not at boo
+docs/STORAGE.md :: - `REPLICATOR_PERMANENT_BUCKET` — the permanent content-addressed stor
+docs/STORAGE.md :: - `REPLICATOR_CAPTURE_BUCKET` — the captures bucket (#189, archiver#38
+docs/STREAMS.md :: - **`content.replicate` is the second command loop, and it writes for 
+docs/TESTING.md :: All four GCS ones belong in the repo `.env` or the invoking shell, **n
+docs/TESTING.md :: The bucket and the SA are provisioned (#50) — `gs://co-gcs-test-replic
+docs/contracts/content-capture-issuer-contract.md :: [INFRASTRUCTURE.md](../INFRASTRUCTURE.md#the-captures-bucket-189).
+docs/contracts/content-fetch-outcome-reference.md :: `docs/INFRASTRUCTURE.md` records the rule.
+docs/contracts/content-persist-issuer-contract.md :: ([INFRASTRUCTURE.md](../INFRASTRUCTURE.md#the-captures-bucket-189)).
+docs/reference/tailscale.md :: | `tag:replicator → tag:index:6333,11434` | SocratiCode's store — Qdra
+docs/reference/tailscale.md :: | `tag:replicator → tag:status:9000` | The host's disk-headroom sensor
+docs/DEPLOYMENT.md :: A PR's suite may be attested (#215)
+docs/DEPLOYMENT.md :: The headless shell (#228)
+docs/reference/tailscale.md :: The daily inventory report (#267)
+.github/workflows/ci.yml :: # (docs/INFRASTRUCTURE.md, "The GCS test bucket").
+.socraticodecontextartifacts.json :: "path": "./docs/INFRASTRUCTURE.md",
+.socraticodecontextartifacts.json :: "description": "How code reaches the systemd unit and the guards it st
+src/worker/main.py :: The grant is verified where it is made (docs/INFRASTRUCTURE.md), not a
+tests/conftest.py :: production one (docs/INFRASTRUCTURE.md names both). That is deliberate
+tests/test_destinations.py :: production bucket legitimately, here and in `docs/INFRASTRUCTURE.md`, 
+tests/test_destinations.py :: # `co-gcs-replication` — the bucket. Named in `docs/INFRASTRUCTURE.md`
+# @run end
+# #269: the two lines this run wrote. SOCRATICODE.md's re-run note names AGENTS.md's
+# Code Exploration Notes, which did not move; INFRASTRUCTURE.md's pointer aims at the
+# section the linkedProjects block moved into.
+# @run base=c797bdabe455
+docs/SOCRATICODE.md :: silent-skip modes and each sibling's state on this VM (#92)
+docs/INFRASTRUCTURE.md :: than stubs: [SOCRATICODE.md](SOCRATICODE.md#cross-repo-search).
+# @run end

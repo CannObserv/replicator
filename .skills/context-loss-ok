@@ -932,3 +932,55 @@ disproven :: ln -sfn /usr/bin/valkey-server "$shim/redis-server"; export PATH="$
 disproven :: redis-server --bind 127.0.0.1 --save '' --appendonly no   # scratch, 6
 disproven :: redis-cli INFO server | grep -E '^(server_name|valkey_version|redis_ve
 # @run end
+
+# ---- #269: INFRASTRUCTURE.md and CONVENTIONS.md back under 10000 ----
+# #269: watcher#300 closed 2026-09-24 (gh issue view 300 --repo CannObserv/watcher); the row and its date were
+# refuted before the block moved to SOCRATICODE.md. Corrected text: SOCRATICODE.md's Cross-repo search.
+# @run base=c797bdabe455 file=docs/INFRASTRUCTURE.md
+disproven :: because `grep` across the cluster wants them anyway. State on 2026-09-18:
+disproven :: | `../watcher` | `codebase_3c54a78f3ffa` | **wrong collection** — watcher's adoption is CannObserv/watcher#300, in flight; until it lands its path hashes, and the skip is silent |
+# @run end
+# #269: class C, read line-for-line against the rewrite; prove-no-loss --claims dropped no atom.
+# @run base=c797bdabe455 file=docs/CONVENTIONS.md
+tighten :: - **DLQ is a shipped seam, not a TODO:** `dead_letter(message_id, fields, reason=…)` copies the frame to `<topic>.dlq` with co-core's `dlq.*` provenance beside it, and acks the original. Deterministic failure ⇒ DLQ; transient failure ⇒ retry. **Draining it is this service's job, and both halves are granted** — `XADD <topic>.dlq` parks a frame and, since 2026-09-11, an ACL selector on each `.dlq` queue ([shape](INFRASTRUCTURE.md#grants-the-replicator-user-gained-later)) removes one once it is triaged (#86, broker#12). `XDEL` is refused on every other stream and nothing here issues `XTRIM` (#106 — the broker had granted it on both fact streams and both queues, and broker#41 withdraws it), so disposal is one entry at a time by id and a drain can never become a wipe. Resting state for every queue is 0: `docs/COMMANDS.md`.
+tighten :: - **A consumer's name is derived from its group, never from the host (#77).** `<group with dots dashed>-<slot>`, so `replicator.fetch` → `replicator-fetch-1` and `replicator.replicate` → `replicator-replicate-1`, one per group and computed at the wiring seam (`src/worker/main.py::consumer_name_for`). The rule is **stability**: a registration persists until an explicit `XGROUP DELCONSUMER` that nothing calls, so a name carrying anything that varies — a hostname, a pid — mints a fresh registration on each change and abandons the old one holding its PEL, reclaimable only by an `XAUTOCLAIM` at `min_idle_time`. Archiver reached seven registrations on the production broker, six dead (archiver#156); Replicator's hostname-derived spelling additionally read as the *Watcher* service's, because it then shared that VM (#88 moved it). A stable name makes a restart reuse its registration, so the leak cannot recur — no periodic sweep, and no shutdown hook a `SIGKILL` would skip. Overrides (`REPLICATOR_CONSUMER_NAME`, `REPLICATOR_REPLICATE_CONSUMER_NAME`, `REPLICATOR_PERSIST_CONSUMER_NAME`) are **per group** for the same reason the name is: one process-wide override put a `replicator-fetch-…` consumer inside `replicator.replicate`, a name that misstates its own group. The `-1` is a slot — a second member of a group takes `-2` upward, and must not share a name with the first, since Redis tracks pending entries per consumer name.
+tighten :: The only keys Replicator writes to the broker that are not streams, and the
+tighten :: question broker#1 carried open from the day it was filed (#80). A keyspace scan
+tighten :: found `replicator:cmd:fetch:<ULID>` strings alongside the ten streams on `db0` —
+tighten :: 26 to 40 of them across the epic's life, TTL remaining observed between ~2,300 s
+tighten :: and ~83,000 s — and asked, reasonably, what a change bus was doing holding
+tighten :: another service's state. Four answers. Each is a claim about code, so
+tighten :: `tests/test_broker_keyspace.py` holds them to it: the section another repo's
+tighten :: inventory links to is the one that can rot into a plausible lie without anybody
+tighten :: here touching it.
+tighten :: For broker#2, that is two clauses rather than one, because Redis ACLs grant
+tighten :: commands and key patterns separately: `+set` and `+exists` among the commands,
+tighten :: `~replicator:cmd:*` among the key patterns. Neither is scoped by the other —
+tighten :: `+set` is a grant to run `SET` on *any* key the user's patterns already reach —
+tighten :: so a pattern list written to this service's real footprint is what keeps the
+tighten :: command grants narrow in effect. Since broker#43 (#129) the two share one
+tighten :: selector, `(+exists +set ~replicator:cmd:*)`, so each is scoped by the other.
+tighten :: The epic's fresh-start plan was worrying about the wrong horizon, and the shape
+tighten :: of the mistake outlives it. A `db0` that has lost these keys has lost the streams
+tighten :: and the consumer groups' **PELs** with them — and the PEL is this service's only
+tighten :: durable record of intent, there being no database and no outbox on the consume
+tighten :: path. Restoring an older snapshot brings back unacked entries and their keys
+tighten :: together. So on any future restore or `db0` incident, the dedupe keys are the
+tighten :: cheapest thing in the blast radius, and the exposure they represent is one TTL
+tighten :: window of re-fetches, not one TTL window of anything unguarded.
+tighten :: number that grows with uptime. Measured on 2026-09-09: 27 keys, TTL remaining
+tighten :: across all of them spanning 534 s to 84,713 s — the ~24 h window, seen whole
+tighten :: rather than sampled — and every one under the `fetch` segment, `replicate`
+tighten :: completing nothing while no alias table is provisioned, so the second namespace
+tighten :: is empty rather than absent. Under a capped broker they behave like every other
+tighten :: write here: `SET` is `denyoom`, so it is refused, retried, and the clearing edge
+tighten :: is a duplicate fact rather than a loss (#79, above).
+# @run end
+# #269: the state these pointed at in INFRASTRUCTURE.md moved into this doc's Cross-repo search.
+# @run base=c797bdabe455 file=docs/SOCRATICODE.md
+retarget :: So a green `codebase_search` is never evidence that every sibling answered. Which
+retarget :: sibling is in which state on this VM — and the drift a real checkout is exposed
+retarget :: to that a one-file stub is not — is in
+retarget :: [INFRASTRUCTURE.md](INFRASTRUCTURE.md#the-semantic-index-is-co-index--a-store-this-repo-is-a-client-of).
+retarget :: silent-skip modes with its pointer into `docs/INFRASTRUCTURE.md` (#92) — and `AGENTS.md`'s under
+# @run end
