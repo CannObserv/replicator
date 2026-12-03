@@ -8,7 +8,7 @@ states them in one line each; what a *particular* stream carries, and why, is in
 - **Consumers must be idempotent; producers own the outbox.** The cluster split (parent strategy, "Delivery + correctness") assigns the transactional outbox to producers with a DB system of record. Replicator has none — its durable record of intent is the consumer group's PEL, recovered via `claim_stale`. Do not add a Postgres outbox to the consume path.
 - **Validation posture:** use the canonical `extra="ignore"` models; **branch on `schema_version` before destructuring**; tolerate additive producer fields. Never use the strict `*Emit` classes on the consume path.
 - **Batch-poison caveat:** `AsyncBusConsumer.read(count>1)` raises `BusMessageAnomaly` on a malformed frame *before* returning the well-formed ones in the batch. Read `count=1`, or catch the anomaly and route via `dead_letter`. `from_wire` is deliberately fail-loud.
-- **DLQ is a shipped seam, not a TODO:** `dead_letter(message_id, fields, reason=…)` copies the frame to `<topic>.dlq` with co-core's `dlq.*` provenance beside it, and acks the original. Deterministic failure ⇒ DLQ; transient failure ⇒ retry. **Draining it is this service's job, and both halves are granted** — `XADD <topic>.dlq` parks a frame and, since 2026-09-11, an ACL selector on each `.dlq` queue ([shape](INFRASTRUCTURE.md#grants-the-replicator-user-gained-later)) removes one once it is triaged (#86, broker#12). `XDEL` is refused on every other stream and nothing here issues `XTRIM` (#106 — the broker had granted it on both fact streams and both queues, and broker#41 withdraws it), so disposal is one entry at a time by id and a drain can never become a wipe. Resting state for every queue is 0: `docs/COMMANDS.md`.
+- **DLQ is a shipped seam, not a TODO:** `dead_letter(message_id, fields, reason=…)` copies the frame to `<topic>.dlq` with co-core's `dlq.*` provenance beside it, and acks the original. Deterministic failure ⇒ DLQ; transient failure ⇒ retry. **Draining it is this service's job, and both halves are granted** — `XADD <topic>.dlq` parks a frame and, since 2026-09-11, an ACL selector on each `.dlq` queue ([shape](INFRASTRUCTURE.md#grants-the-replicator-user-gained-later)) removes one once it is triaged (#86, broker#12). `XDEL` is refused on every other stream and nothing here issues `XTRIM` (#106; broker#41 withdrew its grant), so disposal is one entry at a time by id and a drain can never become a wipe. Resting state for every queue is 0: `docs/COMMANDS.md`.
 - **Three fates, not two (#17).** Transient ⇒ retry, no fact. Deterministic ⇒ fact, then DLQ. **Completed without bytes ⇒ fact, then ack, and no DLQ entry at all** — today only a body-less 304, which is a *successful* conditional GET. Four things follow, and each is a decision rather than an omission:
   - **The fate is the exception type, not the token.** `CompletedWithoutBlobError` is a sibling of `TransientError` / `PermanentError` under `HandlerError`, never a subclass of either — a subclass is swallowed by the arm that dead-letters. Branching on `exc.reason is FailureReason.NOT_MODIFIED` inside that arm would work and is wrong: `reason` is a wire string every `content.blobs` consumer branches on, so renaming it would silently change retry and DLQ behaviour here.
   - **No DLQ entry.** The DLQ is an operator surface and a successful no-change check is not operator-actionable; wherever conditional GET is in use it is the *common* outcome, so copying each one there would bury the entries that matter. This is the first close that leaves none, so "the DLQ is the complement of the fact" is now true of every *failed* close rather than every terminal one.
@@ -21,7 +21,7 @@ states them in one line each; what a *particular* stream carries, and why, is in
 - **Retry accounting is XPENDING's `times_delivered`**, not a side counter. It only advances on a reclaim, and **the broker has granted it only since 2026-09-22 (broker#39)** — until then the ceiling never fired (#103). **A count that cannot be read retries the message; it never escapes it**: one ERROR per attempt naming both errors (`count_error` beside `error`), then `Outcome.RETRY`, because an unreadable count says nothing about the command. Why that rather than a dead-letter, and what a refused read used to do to the whole cycle: `_handle_unclassified` in `src/worker/loop.py`. `tests/worker/test_oom_integration.py` drives the ceiling through a copy of the production grant, and the same grant without `+xpending`.
 - **`XINFO CONSUMERS` is no liveness check.** A consumer registered at its first *delivery* on Redis 7.0.15, and registers at its first read, empty or not, on the broker's Valkey 7.2.14 (#251, `tests/worker/test_main_integration.py`). Either way it outlives its worker: nothing calls `XGROUP DELCONSUMER`. Recovery is unaffected: `claim_stale` reclaims by group and idle time, not by a pre-existing consumer entry.
 - **A consumer *group's* name is co-core's to define, and both defaults derive it (#77, cannobserv#384).** `<service>.<stream-suffix>[-<purpose>]` via `group_name(topic, service)`, so `content.fetch` → `replicator.fetch` and `content.replicate` → `replicator.replicate` — the names live on the broker. `src/core/config.py` calls the helper rather than writing the strings, because a literal here is a second copy of a rule this repo does not own, and the cluster's group naming has already drifted once. The failure that forecloses is the quiet one: a renamed convention spelled locally as a literal reaches `ensure_group`, which creates a **new empty group beside the real one**, and the worker then polls a stream nothing delivers to. `purpose` is omitted while a service runs one group per stream and disambiguates when it runs more. A convention change cannot arrive on a deploy without a `uv.lock` commit, which runs the tests that catch it (the co-core floor and `ExecStart`'s `--frozen --no-sync`: [DEPLOYMENT.md](DEPLOYMENT.md)). Config/state streams have no group at all: `group_name` raises on `content.fetch-policy`, and `stream_kind` is the machine-readable form of the three-kind taxonomy this file's rules are organised around.
-- **A consumer's name is derived from its group, never from the host (#77).** `<group with dots dashed>-<slot>`, so `replicator.fetch` → `replicator-fetch-1` and `replicator.replicate` → `replicator-replicate-1`, one per group and computed at the wiring seam (`src/worker/main.py::consumer_name_for`). The rule is **stability**: a registration persists until an explicit `XGROUP DELCONSUMER` that nothing calls, so a name carrying anything that varies — a hostname, a pid — mints a fresh registration on each change and abandons the old one holding its PEL, reclaimable only by an `XAUTOCLAIM` at `min_idle_time`. Archiver reached seven registrations on the production broker, six dead (archiver#156); Replicator's hostname-derived spelling additionally read as the *Watcher* service's, because it then shared that VM (#88 moved it). A stable name makes a restart reuse its registration, so the leak cannot recur — no periodic sweep, and no shutdown hook a `SIGKILL` would skip. Overrides (`REPLICATOR_CONSUMER_NAME`, `REPLICATOR_REPLICATE_CONSUMER_NAME`, `REPLICATOR_PERSIST_CONSUMER_NAME`) are **per group** for the same reason the name is: one process-wide override put a `replicator-fetch-…` consumer inside `replicator.replicate`, a name that misstates its own group. The `-1` is a slot — a second member of a group takes `-2` upward, and must not share a name with the first, since Redis tracks pending entries per consumer name.
+- **A consumer's name is derived from its group, never from the host (#77).** `<group with dots dashed>-<slot>`, so `replicator.fetch` → `replicator-fetch-1` and `replicator.replicate` → `replicator-replicate-1`, one per group and computed at the wiring seam (`src/worker/main.py::consumer_name_for`). The rule is **stability**: a registration persists until an explicit `XGROUP DELCONSUMER` that nothing calls, so a name carrying anything that varies — a hostname, a pid — mints a fresh registration on each change and abandons the old one holding its PEL, reclaimable only by an `XAUTOCLAIM` at `min_idle_time`. Archiver reached seven registrations on the production broker, six dead (archiver#156); Replicator's hostname-derived name read as Watcher's while they shared a VM (#88). A stable name makes a restart reuse its registration, so the leak cannot recur — no periodic sweep, and no shutdown hook a `SIGKILL` would skip. Overrides (`REPLICATOR_CONSUMER_NAME`, `REPLICATOR_REPLICATE_CONSUMER_NAME`, `REPLICATOR_PERSIST_CONSUMER_NAME`) are **per group** for the same reason the name is: one process-wide override put a `replicator-fetch-…` consumer inside `replicator.replicate`, a name that misstates its own group. The `-1` is a slot — a second member of a group takes `-2` upward, and must not share a name with the first, since Redis tracks pending entries per consumer name.
 - **A failing *message* and a failing *cycle* are different.** `process_message` decides a message's fate; a broker refusing reads/acks/DLQ writes is `run_loop`'s problem — it backs off (`REPLICATOR_ERROR_BACKOFF_BASE_SECONDS` → `_MAX_SECONDS`) and retries, then re-raises after `REPLICATOR_MAX_CONSECUTIVE_CYCLE_FAILURES` so a permanently wrong `REPLICATOR_REDIS_URL` surfaces as a restart instead of a worker that looks alive while doing nothing. The unit's `StartLimitIntervalSec` is sized against that ceiling — change one, revisit the other. **Boot's `ensure_group` calls get the same backoff and ceiling (#133)** through `retry_at_boot`, so a start that boots *into* a down broker waits rather than exiting on its first call. Only `_TRANSIENT_ERRORS`, never `NoPermissionError` (broker#64); anything else exits at once.
 - **Under a capped broker the consume path lives and the publish path retries (#79, broker#6).** Observed against a scratch `redis-server 7.0.15` at `maxmemory 1mb` / `noeviction`, and on the broker's Valkey 7.2.14 (#251), not inferred from redis-py's class hierarchy as #20 was — `tests/worker/test_oom_integration.py` is the run, and it spawns its own broker because `maxmemory` is instance-wide and `co-broker` carries three services. What a full cap refuses is exactly the `denyoom` commands, which for this worker are `XADD` (every fact, and the dead-letter copy) and `SET` (the dedupe key). `XREADGROUP`, `XACK`, `XAUTOCLAIM`, `XPENDING`, `XRANGE`, `EXISTS` and `PING` are all admitted, so an OOM is a *publishing* incident here rather than a dead worker. Five things follow:
   - **The error is `redis.exceptions.OutOfMemoryError`**, a `ResponseError` subclass, message `command not allowed when used memory > 'maxmemory'.` (redis-py drops the wire's `OOM ` prefix). It is in `_TRANSIENT_ERRORS` and must stay there: everything else in that family means "this command will never work", and this one member is somebody else's incident.
@@ -55,15 +55,13 @@ states them in one line each; what a *particular* stream carries, and why, is in
 
 ## The `replicator:cmd:*` keys
 
-The only keys Replicator writes to the broker that are not streams, and the
-question broker#1 carried open from the day it was filed (#80). A keyspace scan
-found `replicator:cmd:fetch:<ULID>` strings alongside the ten streams on `db0` —
-26 to 40 of them across the epic's life, TTL remaining observed between ~2,300 s
-and ~83,000 s — and asked, reasonably, what a change bus was doing holding
-another service's state. Four answers. Each is a claim about code, so
-`tests/test_broker_keyspace.py` holds them to it: the section another repo's
-inventory links to is the one that can rot into a plausible lie without anybody
-here touching it.
+The only keys Replicator writes to the broker that are not streams: broker#1's
+last open question (#80). A keyspace scan found `replicator:cmd:fetch:<ULID>`
+strings beside the ten streams on `db0` (26 to 40 across the epic, TTL remaining
+~2,300 s to ~83,000 s) and asked what a change bus was doing holding another
+service's state. Four answers, each a claim about code, which
+`tests/test_broker_keyspace.py` holds to it: another repo's inventory links here,
+and a section nobody here touches can rot unseen.
 
 **What they guard: an already-handled command, per command stream.**
 `replicator:cmd:<stream>:<command_id>` — `replicator:cmd:fetch:<command_id>`,
@@ -101,13 +99,12 @@ back or reaps a key early, and the `SCAN` in [COMMANDS.md](COMMANDS.md) is an
 *operator* command that the service never issues — granting any of them here
 would widen a grant for a caller that does not exist.
 
-For broker#2, that is two clauses rather than one, because Redis ACLs grant
-commands and key patterns separately: `+set` and `+exists` among the commands,
-`~replicator:cmd:*` among the key patterns. Neither is scoped by the other —
-`+set` is a grant to run `SET` on *any* key the user's patterns already reach —
-so a pattern list written to this service's real footprint is what keeps the
-command grants narrow in effect. Since broker#43 (#129) the two share one
-selector, `(+exists +set ~replicator:cmd:*)`, so each is scoped by the other.
+For broker#2 that was two clauses, `+set` and `+exists` among the commands and
+`~replicator:cmd:*` among the key patterns, which Redis ACLs grant separately:
+`+set` ran `SET` on *any* key the user's patterns reached, so only a pattern list
+written to this service's real footprint kept it narrow. Since broker#43 (#129)
+they share one selector, `(+exists +set ~replicator:cmd:*)`, so each is scoped by
+the other.
 
 **What a cold start does without them: re-work, never loss.** The
 set-after-success ordering is what makes that true — the key can only ever
@@ -123,14 +120,12 @@ re-run is a create-if-absent, so matching bytes re-emit the same `public_url`.
 The one saving genuinely lost is the conditional GET: without a key, a reclaimed
 304 re-asks an origin that has just said nothing changed.
 
-The epic's fresh-start plan was worrying about the wrong horizon, and the shape
-of the mistake outlives it. A `db0` that has lost these keys has lost the streams
-and the consumer groups' **PELs** with them — and the PEL is this service's only
-durable record of intent, there being no database and no outbox on the consume
-path. Restoring an older snapshot brings back unacked entries and their keys
-together. So on any future restore or `db0` incident, the dedupe keys are the
-cheapest thing in the blast radius, and the exposure they represent is one TTL
-window of re-fetches, not one TTL window of anything unguarded.
+The epic's fresh-start plan feared the wrong horizon. A `db0` that has lost
+these keys has lost the streams and the consumer groups' **PELs** with them, the
+PEL being this service's only durable record of intent (no database, no outbox on
+the consume path), and an older snapshot restores unacked entries and their keys
+together. So on any restore or `db0` incident the dedupe keys are the cheapest
+thing in the blast radius: one TTL window of re-fetches, nothing unguarded.
 
 **One thing does lose them on their own, and it is a broker-side setting.** These
 are the only keys Replicator writes with a TTL, and on a broker whose other
@@ -157,10 +152,8 @@ commit at a time. A second store would also be a second thing that can be down
 while the broker is up, on the path of every command. The footprint is bounded by
 construction — one key per *completed* command, TTL-capped, so the standing count
 is the completion rate times the TTL, which is the 26–40 the audit saw and not a
-number that grows with uptime. Measured on 2026-09-09: 27 keys, TTL remaining
-across all of them spanning 534 s to 84,713 s — the ~24 h window, seen whole
-rather than sampled — and every one under the `fetch` segment, `replicate`
-completing nothing while no alias table is provisioned, so the second namespace
-is empty rather than absent. Under a capped broker they behave like every other
-write here: `SET` is `denyoom`, so it is refused, retried, and the clearing edge
-is a duplicate fact rather than a loss (#79, above).
+number that grows with uptime. Measured 2026-09-09: 27 keys,
+TTL remaining 534 s to 84,713 s (the ~24 h window, seen whole), all under the
+`fetch` segment: `replicate` completed nothing before its alias table was
+provisioned. Under a capped broker `SET` is `denyoom` like every write here:
+refused, retried, and the clearing edge a duplicate fact, not a loss (#79, above).
