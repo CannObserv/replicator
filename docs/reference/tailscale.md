@@ -72,9 +72,18 @@ release can stand in, since `git archive` drops submodules. `exedev` already has
 `sudo`, but auto mode declines an agent's `sudo` writes. An edit to that copy would
 bypass the refusal, so the main checkout changes only by
 `git pull --ff-only && git submodule update`, which is also how a merged bump
-reaches the unit: `pull` alone keeps the old copy. Then run
-`sudo bash <install-report.sh> --host co-replicator --check`. Exit 1 is a changed
-template: re-run it without `--check`.
+reaches the unit: `pull` alone keeps the old copy. Then check the units, always with
+the main checkout's copy and knob, from any directory:
+
+```bash
+P=/home/exedev/replicator
+sudo bash $P/skills-vendor/gregoryfoster-skills/skills/patching-hosts/scripts/install-report.sh \
+  --host co-replicator --config $P/.skills/patching-hosts --check
+```
+
+Exit 1 is a changed template, `report` line or path: re-run that command without
+`--check`. **Never re-run a worktree's copy:** `ExecStart=` pins whichever copy ran, so
+root's daily unit would follow a worktree that is later deleted.
 
 ## The path to the broker, measured
 
