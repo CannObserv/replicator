@@ -289,9 +289,9 @@ because `grep` across the cluster wants them anyway. State on 2026-12-03:
 | `../archiver` | `codebase_archiver` | indexed on co-index (archiver#226) |
 | `../broker` | `codebase_broker` | indexed on co-index (broker#17) |
 | `../notifier` | `codebase_notifier` | indexed on co-index (notifier#57) |
-| `../watcher` | `codebase_3c54a78f3ffa` | **wrong collection** — the clone predates watcher's own `.socraticode.json` (`projectId` `watcher`, CannObserv/watcher#300, closed 2026-09-24); until it is pulled its path hashes, and the skip is silent |
+| `../watcher` | `codebase_watcher` | indexed on co-index (watcher#300); until pulled on 2026-12-03 the clone predated its `.socraticode.json`, so its path hashed and the skip was silent |
 
-Re-check when a sibling adopts or renames, and `git pull` the clone that is
+Re-check when a sibling adopts or renames, and `git pull` any clone that is
 behind:
 
 ```bash
