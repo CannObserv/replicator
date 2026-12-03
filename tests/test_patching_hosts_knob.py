@@ -72,18 +72,44 @@ def test_the_tuesday_window_fits_the_operators_cycle() -> None:
 
     The cycle launches at 03:00 Pacific, 11:00Z in winter and 10:00Z in
     summer, and counts a window only if it opens at or after the launch and
-    closes within 24 hours of it. So every Tuesday window opens no earlier
-    than 11:00, the later launch, and doesn't wrap past midnight. The
-    ``00:00-23:59`` that the other days carry opens before either launch, so
-    the cycle left this host out with ``no window this day``.
+    closes within 24 hours of it; one that fits is enough. So some Tuesday
+    window must fit both launches. The ``00:00-23:59`` that the other days
+    carry opens before either, so the cycle left this host out with
+    ``no window this day``.
     """
     tuesday = [w for w in _read_knob()["window"] if w["weekday"] == "Tue" and w["date"] is None]
-    assert tuesday, "the knob has no Tuesday window, so the operator's cycle can't plan this host"
-    for w in tuesday:
-        assert w["start"] >= "11:00" and not w["wraps"], (
-            f"line {w['line']}: window Tue {w['start']}-{w['end']} opens before the "
-            "operator's 11:00Z launch, or wraps past midnight: the cycle skips it (#271)"
-        )
+    assert any(all(_fits(w, launch) for launch in _LAUNCHES) for w in tuesday), (
+        "no Tuesday window fits the operator's cycle, which plans a window only if it "
+        "opens at or after the 03:00 Pacific launch (11:00Z winter, 10:00Z summer) and "
+        "closes within 24 h of it (#271): "
+        + (", ".join(f"line {w['line']} {w['start']}-{w['end']}" for w in tuesday) or "none")
+    )
+
+
+_LAUNCHES = (10 * 60, 11 * 60)  # the cycle's 03:00 Pacific launch, in UTC minutes
+
+
+def _minutes(hhmm: str) -> int:
+    hours, minutes = hhmm.split(":")
+    return int(hours) * 60 + int(minutes)
+
+
+def _fits(window: dict, launch: int) -> bool:
+    """The operator's rule: open at or after the launch, close within 24 h of it."""
+    start = _minutes(window["start"])
+    end = _minutes(window["end"]) + (24 * 60 if window["wraps"] else 0)
+    return launch <= start and end <= launch + 24 * 60
+
+
+def test_the_tuesday_rule_is_the_operators(tmp_path: Path) -> None:
+    """``_fits`` admits a wrapping window inside 24 h, refuses one past it or opening early."""
+    late_wrap, long_wrap, early = (
+        _read_knob(_knob_with(tmp_path, line))["window"][0]
+        for line in ("window Tue 14:00-02:00", "window Tue 14:00-12:00", "window Tue 10:30-23:59")
+    )
+    assert all(_fits(late_wrap, launch) for launch in _LAUNCHES)
+    assert not _fits(long_wrap, 10 * 60)
+    assert _fits(early, 10 * 60) and not _fits(early, 11 * 60)
 
 
 def _blocking(findings: list[dict]) -> list[dict]:
