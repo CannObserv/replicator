@@ -23,7 +23,8 @@ tailnet name stays bare, so every broker URL and ACL rule reads naturally.
 ## What the ACL allows
 
 Replicator is a broker client, a notifier client, an index client, a status client and a provisioner client, plus internet egress. **No rule lists
-`tag:replicator` as a `dst` for any service port** — the worker binds nothing.
+`tag:replicator` as a `dst` for any port the worker serves** — it binds nothing. Inbound
+is admin reach and the patch cycle's SSH, below.
 
 | Rule | Why |
 |---|---|
@@ -32,7 +33,8 @@ Replicator is a broker client, a notifier client, an index client, a status clie
 | `tag:replicator → tag:index:6333,11434` | SocratiCode's store — Qdrant and Ollama on `co-index` (notifier#57, [INFRASTRUCTURE.md](../INFRASTRUCTURE.md#the-semantic-index-is-co-index--a-store-this-repo-is-a-client-of)). The grant is node-wide, and Ollama unauthenticated; what keeps a command from aiming the worker at either port is the fetch destination guard, which refuses the tailnet's `100.64.0.0/10` on every hop (#95) |
 | `tag:replicator → tag:status:9000` | The host's disk-headroom sensor checking in with co-status (#148, status#67). A host unit, not the worker: [INFRASTRUCTURE.md](../INFRASTRUCTURE.md#the-hosts-disk-gc-is-the-cohorts-148) |
 | `tag:replicator → tag:provisioner:9000` | The host's daily inventory reading to Provisioner's service (#267, [skills#486](https://github.com/gregoryfoster/skills/issues/486)). A host unit, not the worker: [below](#the-daily-inventory-report-267) |
-| The tailnet's `autogroup:member → *:*`, plus an `ssh` block admitting `autogroup:member` as `exedev` or `root` | Admin reach, from your own devices only (watcher#296 D3). No tagged node reaches this one |
+| The tailnet's `autogroup:member → *:*`, plus an `ssh` block admitting `autogroup:member` as `exedev` or `root` | Admin reach, from your own devices only (watcher#296 D3) |
+| `tag:co-fleet-operator → tag:replicator:22`, plus an `ssh` accept as `exedev` | The cohort's Tuesday patch cycle (#271), the one tag that reaches this node. Its operator VM is ephemeral: it joins at launch, once the owner approves it, runs each step as `tailscale ssh exedev@replicator.taild0fb76.ts.net` with `sudo -n`, and is deleted after. Applied 2026-12-01; read from the live policy by Provisioner 2026-12-03 [stated]. Nothing listens on `tcp:22` here (sshd inactive), so Tailscale SSH is the only way in |
 
 Tailscale SSH needs **both** halves. Peer visibility follows `acls` rules, not
 `ssh` rules: without the network rule the node is absent from the peer's netmap,
@@ -40,11 +42,16 @@ MagicDNS will not resolve it, and the `ssh` rule is never consulted (archiver#19
 
 The build phase's `tag:watcher → tag:replicator:22` edge, and `tag:watcher` in the
 `ssh` block, came out at #88's decommission (2026-09-12). What this node enforces
-is in its netmap, which needs root here: `sudo tailscale debug netmap`. Its
-`PacketFilter` admits only `autogroup:member` devices, and `SSHPolicy.rules` holds
-one rule, those devices as `exedev`/`root`. **Read `SSHPolicy.rules` after any
-policy edit that touches `ssh`.** The first edit here left it empty, so nobody had
-Tailscale SSH, while `tailscale status` looked no different.
+is in its netmap, which needs root here: `sudo tailscale debug netmap` (1.104's
+`debug watch-ipn` has no netmap flag). **A rule reaches the netmap only while a
+device carries its source tag.** Between cycles no `tag:co-fleet-operator` node
+exists, and no `autogroup:member` device is a peer, so `PacketFilter` is `[]`,
+`SSHPolicy.rules` is `[]` and `tailscale status` warns that access controls let
+nobody in (measured 2026-12-03, #271). That is expected, not a lost grant. While an
+operator VM is joined (a cycle Tuesday, from the owner-approved 03:00 Pacific launch
+until the run ends), expect a `tcp:22` entry and one SSH rule accepting `exedev`. **After a policy edit that touches `ssh`, read
+`SSHPolicy.rules` with a source device joined:** the first edit here left it empty,
+so nobody had Tailscale SSH, while `tailscale status` looked no different.
 
 Verified 2026-09-11 in both directions: from here, `broker:6379` answers
 `-NOAUTH`, while `watcher:22/8000/8001/5432` and `broker:22/9000` are filtered;
