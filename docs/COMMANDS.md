@@ -441,8 +441,8 @@ diff /etc/apt/preferences.d/tailscale.pref deploy/apt/preferences.d/tailscale.pr
 diff /etc/sysctl.d/99-co-replicator-memory.conf deploy/99-co-replicator-memory.conf
 
 sudo journalctl -u replicator -f
+journalctl -t replicator -n 20                          # its ExecStartPre lines too (#276)
 journalctl -t replicator-failure                        # what the OnFailure= handler reported
-# NOT `journalctl -u replicator-failure-notify@replicator.service` — `%n` keeps
-# the suffix, so the instance is ...@replicator.service.service and the obvious
-# name matches nothing. SyslogIdentifier= is what makes the line above work.
+# NOT -u replicator-failure-notify@replicator.service: %n keeps the suffix, so
+# it matches nothing. SyslogIdentifier= is why -t works.
 ```
