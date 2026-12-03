@@ -227,7 +227,7 @@ source — with rationale and ruff gates: [docs/STYLE.md](docs/STYLE.md).
 - [MEMORY-PROTECTION.md](docs/MEMORY-PROTECTION.md) — the host's memory tunables
 - [FAILURE-NOTIFICATION.md](docs/FAILURE-NOTIFICATION.md) — the `OnFailure=` handler: `REPLICATOR_NOTIFY_*`, notifier mode, delivery scoring
 - [INFRASTRUCTURE.md](docs/INFRASTRUCTURE.md) — VM topology, ports, the broker, buckets either side of the test/production line
-- [tailscale.md](docs/reference/tailscale.md) — this node: tailnet, ACL, DNS, broker latency
+- [tailscale.md](docs/reference/tailscale.md) — this node: tailnet, ACL, DNS, broker latency, the root-run daily report
 - [ENVIRONMENT.md](docs/ENVIRONMENT.md) — every variable either env file carries, and the boundary between them
 - [TESTING.md](docs/TESTING.md) — fakeredis's divergences, keys an integration run may create, why production `co-gcs-replication` is unreachable (#38)
 - [STYLE.md](docs/STYLE.md) — the logging stack: formatter, installers, the non-JSON journald lines

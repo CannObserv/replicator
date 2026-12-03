@@ -70,6 +70,10 @@ it; run its `references/security.md` leak check first.
 `patching-hosts` (#131) reads the committed knob `.skills/patching-hosts`; its `inflight` and
 `health` commands are this repo's (`scripts/inflight.py`). Never write into the vendored copy:
 problems and the run's process-log entry go upstream as `gregoryfoster/skills` issues.
+`tests/test_patching_hosts_knob.py` reads the knob with the vendored reader: a line it can't parse
+makes the host report-only. **Since #267 the main checkout's copy runs as root, daily**, so that
+checkout changes only by `git pull --ff-only && git submodule update`:
+[tailscale.md](reference/tailscale.md#the-daily-inventory-report-267).
 
 `maintaining-host-disk` (#148) installs the GC from the release pinned in its own `scripts/_pin.sh`,
 so a GC update reaches this host through the submodule refresh, and then the installer, run with
@@ -90,8 +94,8 @@ bump (#41) published skills this repo has not evaluated — `vendoring-openapi-c
 an obvious claim here, since Replicator consumes sibling service APIs. `ls skills-vendor/gregoryfoster-skills/skills/`
 against the table above is the diff; nothing surfaces it automatically, which is the #13 gap.
 
-This submodule tracks upstream on the daily auto-refresh. It was held at `3fc7b71` for nine days;
-that hold has ended — see [The curating-context v1.2 hold (ended)](#the-curating-context-v12-hold-ended).
+This submodule tracks upstream on the daily auto-refresh. Its nine-day hold at `3fc7b71` has
+ended — see [The curating-context v1.2 hold (ended)](#the-curating-context-v12-hold-ended).
 
 ### From `obra-superpowers`
 
@@ -202,9 +206,8 @@ the advice source too.
 
 ## The curating-context v1.2 hold (ended)
 
-**Released 2026-08-15 (#39, #41). Both of the hold's own conditions were met.** Kept here because the
-suspension it describes is what left this repo's vendored skills frozen for nine days, and the
-mechanism that replaces it is the thing to reach for next time.
+**Released 2026-08-15 (#39, #41), both its conditions met.** Kept because its suspension froze
+this repo's vendored skills for nine days, and its replacement is what to reach for next time.
 
 `curating-context` was pinned at v1.2 (`3fc7b71`) until the wave-B comparison resolved (#22). The
 twelve cohort repos are the held-out validation split for the skill itself: a proposed change is
@@ -214,9 +217,8 @@ point. Bumping past v1.2 mid-comparison would put two skill versions inside one 
 
 **The hold suspended the daily auto-refresh**, by removing the hook's `SessionStart` entry from
 `.claude/settings.json` while leaving `.claude/hooks/skills-submodule-update.sh` in place. Suspension
-was blunter than the problem — it also stopped the `obra-superpowers` refresh and the
-`.skills/doctor.sh` self-heal commit, neither of which had anything to do with the hold — but it was
-the only remedy a consumer repo had: `git submodule update --remote --merge -- skills-vendor/` took
+was blunter than the problem, stopping the unrelated `obra-superpowers` refresh and
+`.skills/doctor.sh` self-heal commit too, but it was a consumer repo's only remedy: `git submodule update --remote --merge -- skills-vendor/` took
 no per-submodule exclusion, and one submodule carries every `gregoryfoster` skill, so pinning
 `curating-context` alone was not expressible.
 
@@ -299,13 +301,11 @@ re-copied it.
 
 `socraticode-reminder.sh` was the third only from #72. It was repo-authored while no vendored
 original existed; [skills#186](https://github.com/gregoryfoster/skills/issues/186) gave it one and
-told consumers to symlink it, for exactly the reason above — the prefetch query is edited upstream,
-and a copy stops receiving those edits. Ours already had: it named nine tools where the current
-query names twelve, so three graph tools went unloaded every session and nothing announced
-the gap. Calling one of them unloaded does fail — `InputValidationError` — so what was silent
-was the drift, not its consequence.
+told consumers to symlink it, for the reason above: the prefetch query is edited upstream. Ours
+had drifted, naming nine tools to the query's twelve, so three graph tools went unloaded every
+session. Calling one fails (`InputValidationError`); what was silent was the drift.
 
-Two consequences worth knowing before reading either file. The hook is the **only** copy of the
+Two consequences. The hook is the **only** copy of the
 query: `docs/SOCRATICODE.md` printed it too until #117, and now points at the hook instead
 ([skills#234](https://github.com/gregoryfoster/skills/issues/234)), so there is no second copy to
 drift. And the artifact-count check the #72 bump brought catches a manifest entry that is declared
@@ -325,7 +325,7 @@ unnoticed for another nine days.
 | Hook | Event | What it does |
 |---|---|---|
 | `socraticode-reminder.sh` | SessionStart | Prints the `ToolSearch` prefetch string — the `codebase_*` MCP tools are deferred and their schemas do not load without it. Symlink into the vendored skill since #72 ([skills#186](https://github.com/gregoryfoster/skills/issues/186)), so upstream edits to the query arrive on the normal refresh. |
-| `socraticode-health.sh` | SessionStart | Once-per-UTC-day SocratiCode infra check: graph yield, `codebase_health`, a failed last operation, and — from the #72 pin bump ([skills#214](https://github.com/gregoryfoster/skills/issues/214)) — the manifest's declared artifact count against how many are actually indexed, naming the shortfall. **Reports only — never re-indexes, never edits a file, never starts Docker.** Silent when clean; logs to `.git/socraticode-health.log`. **Caps its own launch where user systemd can** ([skills#330](https://github.com/gregoryfoster/skills/issues/330)) — driver and server in one `systemd-run --user --scope` at [COMMANDS.md](COMMANDS.md)'s ceiling, under `choom -n 500`; where it cannot, it runs uncapped and says so only in its log (`memory cap unavailable: …`). So it is registered plain, with no `settings.json` wrapper (#115); a host's own ceiling is `SOCRATICODE_HEALTH_CAP` in `settings.local.json`. Symlink into the vendored skill for the #16 reason above. `init-socraticode` used to instruct a *copy* here; [skills#179](https://github.com/gregoryfoster/skills/issues/179) and [skills#186](https://github.com/gregoryfoster/skills/issues/186) are both closed and it now symlinks both hooks through `managing-skills`' `install-hook.sh`. |
+| `socraticode-health.sh` | SessionStart | Once-per-UTC-day SocratiCode infra check: graph yield, `codebase_health`, a failed last operation, and — from the #72 pin bump ([skills#214](https://github.com/gregoryfoster/skills/issues/214)) — the manifest's declared artifact count against how many are actually indexed, naming the shortfall. **Reports only — never re-indexes, never edits a file, never starts Docker.** Silent when clean; logs to `.git/socraticode-health.log`. **Caps its own launch where user systemd can** ([skills#330](https://github.com/gregoryfoster/skills/issues/330)) — driver and server in one `systemd-run --user --scope` at [COMMANDS.md](COMMANDS.md)'s ceiling, under `choom -n 500`; where it cannot, it runs uncapped and says so only in its log (`memory cap unavailable: …`). So it is registered plain, with no `settings.json` wrapper (#115); a host's own ceiling is `SOCRATICODE_HEALTH_CAP` in `settings.local.json`. Symlink into the vendored skill for the #16 reason above; `init-socraticode` now symlinks both hooks through `managing-skills`' `install-hook.sh`, not a copy ([skills#179](https://github.com/gregoryfoster/skills/issues/179), [#186](https://github.com/gregoryfoster/skills/issues/186)). |
 | `context-budget-guard.sh` | PostToolUse | `curating-context`'s write guard: warns when an edit pushes `AGENTS.md` over the token budget. Non-blocking. |
 
 The SocratiCode plugin's launch pin, the ways the health hook used to lie, and what to
@@ -386,10 +386,9 @@ Three things to know before touching it:
 - **`lint` deliberately omits the key.** Ruff `extend-exclude`s `skills-vendor/` (`pyproject.toml`),
   so the linter never reads what the job never fetches. Both halves are load-bearing; either alone
   would do.
-- **It costs ~2.2s** of a ~1m10s job, for both submodules. `submodules: true` fetches
-  `obra-superpowers` too, which no test dereferences — `actions/checkout` takes no per-submodule
-  selector, and trading the declarative key for an imperative `git submodule update --init <path>`
-  step to save about a second is not worth it.
+- **It costs ~2.2s** of a ~1m10s job: it fetches `obra-superpowers` too, which no test reads, but
+  `actions/checkout` takes no per-submodule selector, and an imperative
+  `git submodule update --init <path>` step isn't worth the second.
 - **CI resolves the SHA recorded in the gitlink, never upstream tip.** So the key neither lifts nor
   weakens a [`.skills/skills-pin`](#the-curating-context-v12-hold-ended) hold. A gitlink far behind
   upstream is fine: GitHub serves arbitrary SHAs, so the shallow submodule fetch resolves it.
