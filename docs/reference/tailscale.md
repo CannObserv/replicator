@@ -48,8 +48,8 @@ device carries its source tag.** Between cycles no `tag:co-fleet-operator` node
 exists, and no `autogroup:member` device is a peer, so `PacketFilter` is `[]`,
 `SSHPolicy.rules` is `[]` and `tailscale status` warns that access controls let
 nobody in (measured 2026-12-03, #271). That is expected, not a lost grant. While an
-operator VM is joined (Tuesday, from 14:00Z), expect a `tcp:22` entry and one SSH
-rule accepting `exedev`. **After a policy edit that touches `ssh`, read
+operator VM is joined (a cycle Tuesday, from the owner-approved 03:00 Pacific launch
+until the run ends), expect a `tcp:22` entry and one SSH rule accepting `exedev`. **After a policy edit that touches `ssh`, read
 `SSHPolicy.rules` with a source device joined:** the first edit here left it empty,
 so nobody had Tailscale SSH, while `tailscale status` looked no different.
 
