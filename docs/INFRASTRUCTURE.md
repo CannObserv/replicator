@@ -85,28 +85,8 @@ already on `PATH`. No `sudo`, nothing in `apt`'s way, and removable by deleting
 the two paths. Without it the `codebase_*` tools cannot start, and the daily
 health hook says so once per UTC day rather than failing quietly (skills#281).
 
-**The siblings `linkedProjects` names are real checkouts here, not one-file
-stubs.** Either works — the path only selects which collection to query, and no
-source is read from it — but a checkout carries the sibling's *own*
-`.socraticode.json`, so it only learns a renamed `projectId` on a `git pull`,
-where a stub is a local declaration that cannot fall behind. These are checkouts
-because `grep` across the cluster wants them anyway. State on 2026-12-03:
-
-| Link | Resolves to | |
-|---|---|---|
-| `../archiver` | `codebase_archiver` | indexed on co-index (archiver#226) |
-| `../broker` | `codebase_broker` | indexed on co-index (broker#17) |
-| `../notifier` | `codebase_notifier` | indexed on co-index (notifier#57) |
-| `../watcher` | `codebase_3c54a78f3ffa` | **wrong collection** — the clone predates watcher's own `.socraticode.json` (`projectId` `watcher`, CannObserv/watcher#300, closed 2026-09-24); until it is pulled its path hashes, and the skip is silent |
-
-Re-check when a sibling adopts or renames, and `git pull` the clone that is
-behind:
-
-```bash
-for d in ../archiver ../broker ../notifier ../watcher; do
-  printf '%s %s\n' "$d" "$(cat "$d/.socraticode.json" 2>/dev/null || echo MISSING)"
-done
-```
+Which siblings `linkedProjects` reaches from here, and why they are checkouts rather
+than stubs: [SOCRATICODE.md](SOCRATICODE.md#cross-repo-search).
 
 **One host indexes a `projectId`, and for `replicator` that host is this one.**
 Nothing enforces it: a clone elsewhere that holds the key writes to the same
