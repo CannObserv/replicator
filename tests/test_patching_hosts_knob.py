@@ -72,9 +72,9 @@ def _blocking(findings: list[dict]) -> list[dict]:
 
 
 def _knob_with(tmp_path: Path, line: str) -> Path:
-    """The committed knob plus one line, in a scratch copy."""
+    """A one-line scratch knob: the committed one's own dates can't leak in."""
     knob = tmp_path / "patching-hosts"
-    knob.write_text(KNOB.read_text() + "\n" + line + "\n")
+    knob.write_text(line + "\n")
     return knob
 
 
