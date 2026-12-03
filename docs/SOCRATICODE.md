@@ -277,22 +277,40 @@ Three ways a linked repo contributes nothing, none of which the tool result says
 
 So a green `codebase_search` is never evidence that every sibling answered.
 
-**The siblings `linkedProjects` names are real checkouts here, not one-file
-stubs.** Either works — the path only selects which collection to query, and no
-source is read from it — but a checkout carries the sibling's *own*
-`.socraticode.json`, so it only learns a renamed `projectId` on a `git pull`,
-where a stub is a local declaration that cannot fall behind. These are checkouts
-because `grep` across the cluster wants them anyway. State on 2026-12-03:
+**The siblings `linkedProjects` names are one-file stubs here, not checkouts**
+— the operator's decision of 2026-12-03 (#281, CannObserv/index#32); they were
+full clones until then. A stub is a directory holding only a `.socraticode.json`
+that names the sibling's `projectId`, which is all an external store needs: the
+path only selects which collection to query, and no source is read from it. To
+make one again:
+
+```bash
+mkdir -p ../watcher && printf '{"projectId": "%s"}\n' watcher > ../watcher/.socraticode.json
+```
+
+Two things a stub changes:
+
+- **A renamed `projectId` means editing the stub by hand.** A stub is a local
+  declaration: no `git pull` updates it, so after a sibling renames, it names
+  the old collection until someone rewrites it.
+- **`grep` across the siblings needs a clone made for the purpose**, in a
+  scratch directory and removed after, not left at these paths: the daily health
+  check names a full checkout there with its size (skills#573). One file is
+  `gh api repos/CannObserv/<sibling>/contents/<path>` with that repo's token.
+
+State on 2026-12-03, after the conversion — linked searches returned hits
+from each of the four collections:
 
 | Link | Resolves to | |
 |---|---|---|
 | `../archiver` | `codebase_archiver` | indexed on co-index (archiver#226) |
 | `../broker` | `codebase_broker` | indexed on co-index (broker#17) |
 | `../notifier` | `codebase_notifier` | indexed on co-index (notifier#57) |
-| `../watcher` | `codebase_watcher` | indexed on co-index (watcher#300); until pulled on 2026-12-03 the clone predated its `.socraticode.json`, so its path hashed and the skip was silent |
+| `../watcher` | `codebase_watcher` | indexed on co-index (watcher#300) |
 
-Re-check when a sibling adopts or renames, and `git pull` any clone that is
-behind:
+Re-check when a sibling adopts or renames. Each line should read
+`{"projectId": "<sibling>"}`, the id that sibling's own `.socraticode.json`
+declares on its `main`:
 
 ```bash
 for d in ../archiver ../broker ../notifier ../watcher; do

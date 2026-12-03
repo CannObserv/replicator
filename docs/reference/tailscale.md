@@ -30,7 +30,7 @@ is admin reach and the patch cycle's SSH, below.
 |---|---|
 | `tag:replicator → tag:broker:6379` | The bus |
 | `tag:replicator → tag:notifier:9000` | The `OnFailure=` handler's alerts, and nothing else (#108, notifier#70). `:9000` only: replicator has no dev process to point at notifier's `:9001` |
-| `tag:replicator → tag:index:6333,11434` | SocratiCode's store — Qdrant and Ollama on `co-index` (notifier#57, [INFRASTRUCTURE.md](../INFRASTRUCTURE.md#the-semantic-index-is-co-index--a-store-this-repo-is-a-client-of)). The grant is node-wide, and Ollama unauthenticated; what keeps a command from aiming the worker at either port is the fetch destination guard, which refuses the tailnet's `100.64.0.0/10` on every hop (#95) |
+| `tag:replicator → tag:index:6333,11434,4318` | SocratiCode's store — Qdrant and Ollama on `co-index` (notifier#57, [INFRASTRUCTURE.md](../INFRASTRUCTURE.md#the-semantic-index-is-co-index--a-store-this-repo-is-a-client-of)) — and, on `4318`, its OTLP collector: this VM's Claude Code sessions export usage telemetry there from the `OTEL_*` block in `~/.claude/settings.json` (#281, CannObserv/index#32). The grant is node-wide, and Ollama and the collector unauthenticated; what keeps a command from aiming the worker at any of the three ports is the fetch destination guard, which refuses the tailnet's `100.64.0.0/10` on every hop (#95) |
 | `tag:replicator → tag:status:9000` | The host's disk-headroom sensor checking in with co-status (#148, status#67). A host unit, not the worker: [INFRASTRUCTURE.md](../INFRASTRUCTURE.md#the-hosts-disk-gc-is-the-cohorts-148) |
 | `tag:replicator → tag:provisioner:9000` | The host's daily inventory reading to Provisioner's service (#267, [skills#486](https://github.com/gregoryfoster/skills/issues/486)). A host unit, not the worker: [below](#the-daily-inventory-report-267) |
 | The tailnet's `autogroup:member → *:*`, plus an `ssh` block admitting `autogroup:member` as `exedev` or `root` | Admin reach, from your own devices only (watcher#296 D3) |
@@ -64,6 +64,8 @@ connection, and `index:22` is filtered — notifier#57 D13's edge is gone. Verif
 and `status:9001` and `status:22` time out (filtered). Measured 2026-12-02 for the
 provisioner rule: `provisioner:9000` accepts a TCP connection and `/health` answers
 `"status":"ok"`. No ACL source is readable from here, so the row is from the connect.
+Measured 2026-12-03 for the collector port: an empty JSON export to
+`http://index:4318/v1/logs`, with no credential, answers `200` [measured].
 
 ## The daily inventory report (#267)
 
