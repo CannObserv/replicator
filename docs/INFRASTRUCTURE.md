@@ -85,8 +85,8 @@ already on `PATH`. No `sudo`, nothing in `apt`'s way, and removable by deleting
 the two paths. Without it the `codebase_*` tools cannot start, and the daily
 health hook says so once per UTC day rather than failing quietly (skills#281).
 
-Which siblings `linkedProjects` reaches from here, and why they are checkouts rather
-than stubs: [SOCRATICODE.md](SOCRATICODE.md#cross-repo-search).
+Which siblings `linkedProjects` reaches from here, and why they are one-file stubs
+rather than checkouts (#281): [SOCRATICODE.md](SOCRATICODE.md#cross-repo-search).
 
 **One host indexes a `projectId`, and for `replicator` that host is this one.**
 Nothing enforces it: a clone elsewhere that holds the key writes to the same
