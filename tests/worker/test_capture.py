@@ -236,6 +236,13 @@ def test_an_unusable_wait_is_refused(wait):
     assert caught.value.reason == CaptureReason.INVALID_REQUEST_OPTIONS
 
 
+def test_an_over_ceiling_delay_is_refused_in_capture_s_words():
+    """The validator is shared with the browser fetch since #285; capture's text is not."""
+    words = r"^a 30\.5s delay is over the 30s capture ceiling$"
+    with pytest.raises(PermanentCaptureError, match=words):
+        render_request(capture_command(wait={"kind": "delay", "seconds": 30.5}), get_settings())
+
+
 @pytest.mark.parametrize(
     ("wait", "expected"),
     [

@@ -20,7 +20,6 @@ ads and clocks, so its digest is an address and nothing more.
 """
 
 import asyncio
-import math
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -49,6 +48,7 @@ from src.worker.browser import (
     Wait,
     WaitTimeoutError,
     check_browsable,
+    wait_condition,
 )
 from src.worker.handler import in_store, pace, raise_for_ceiling, report_rate_limited
 from src.worker.pacing import HostPacer
@@ -61,7 +61,6 @@ MAX_VIEWPORT = 4096
 # A full page's height, in pixels. Over it the capture is refused, never clipped:
 # a clipped image could not be told from a whole one.
 MAX_CAPTURE_HEIGHT = 32768
-WAIT_KINDS = frozenset({"networkidle", "selector", "delay"})
 # Fetch's retryable statuses (handler.py's ``_raise_for_status``): every 5xx, 408, 429.
 _RETRYABLE_STATUSES = frozenset({408, 429})
 
@@ -185,23 +184,8 @@ def _check_url(url: str) -> None:
 
 
 def _wait(command: ContentCaptureCommand, bound: float) -> Wait | None:
-    wait = command.wait
-    if wait is None:
-        return None
-    if wait.kind not in WAIT_KINDS:
-        raise _invalid(f"wait kind {wait.kind!r} is not one of {sorted(WAIT_KINDS)}")
-    if wait.kind == "selector":
-        if wait.selector is None or not wait.selector.strip():
-            raise _invalid("a selector wait needs a selector")
-        return Wait("selector", selector=wait.selector)
-    if wait.kind == "delay":
-        seconds = wait.seconds
-        if seconds is None or not math.isfinite(seconds) or seconds <= 0:
-            raise _invalid("a delay wait needs a finite number of seconds over zero")
-        if seconds > bound:
-            raise _invalid(f"a {seconds:g}s delay is over the {bound:g}s capture ceiling")
-        return Wait("delay", seconds=float(seconds))
-    return Wait("networkidle")
+    """The renderer's shared checks (#285), in capture's words."""
+    return wait_condition(command.wait, bound, invalid=_invalid, ceiling="capture ceiling")
 
 
 def _invalid(detail: str) -> PermanentCaptureError:
