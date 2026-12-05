@@ -24,7 +24,9 @@ tailnet name stays bare, so every broker URL and ACL rule reads naturally.
 
 Replicator is a broker client, a notifier client, an index client, a status client and a provisioner client, plus internet egress. **No rule lists
 `tag:replicator` as a `dst` for any port the worker serves** — it binds nothing. Inbound
-is admin reach and the patch cycle's SSH, below.
+is the patch cycle's Tailscale SSH alone, below. Admin reach is exe.dev's own SSH to
+`co-replicator.exe.xyz` ([ssh destination](https://exe.dev/docs/faq/ssh-destination.md)),
+which doesn't depend on the tailnet.
 
 | Rule | Why |
 |---|---|
@@ -33,7 +35,7 @@ is admin reach and the patch cycle's SSH, below.
 | `tag:replicator → tag:index:6333,11434,4318` | SocratiCode's store — Qdrant and Ollama on `co-index` (notifier#57, [INFRASTRUCTURE.md](../INFRASTRUCTURE.md#the-semantic-index-is-co-index--a-store-this-repo-is-a-client-of)) — and, on `4318`, its OTLP collector: this VM's Claude Code sessions export usage telemetry there from the `OTEL_*` block in `~/.claude/settings.json` (#281, CannObserv/index#32). The grant is node-wide, and Ollama and the collector unauthenticated; what keeps a command from aiming the worker at any of the three ports is the fetch destination guard, which refuses the tailnet's `100.64.0.0/10` on every hop (#95) |
 | `tag:replicator → tag:status:9000` | The host's disk-headroom sensor checking in with co-status (#148, status#67). A host unit, not the worker: [INFRASTRUCTURE.md](../INFRASTRUCTURE.md#the-hosts-disk-gc-is-the-cohorts-148) |
 | `tag:replicator → tag:provisioner:9000` | The host's daily inventory reading to Provisioner's service (#267, [skills#486](https://github.com/gregoryfoster/skills/issues/486)). A host unit, not the worker: [below](#the-daily-inventory-report-267) |
-| The tailnet's `autogroup:member → *:*`, plus an `ssh` block admitting `autogroup:member` as `exedev` or `root` | Admin reach, from your own devices only (watcher#296 D3) |
+| The tailnet's `autogroup:member → *:*` | Network reach from members' own devices (watcher#296 D3). Its `ssh` half, admitting `autogroup:member` as `exedev` or `root`, was removed by the owner on 2026-12-04 [stated by the owner] (#284): a member device gets no Tailscale SSH here |
 | `tag:co-fleet-operator → tag:replicator:22`, plus an `ssh` accept as `exedev` | The cohort's Tuesday patch cycle (#271), the one tag that reaches this node. Its operator VM is ephemeral: it joins at launch, once the owner approves it, runs each step as `tailscale ssh exedev@replicator.taild0fb76.ts.net` with `sudo -n`, and is deleted after. Applied 2026-12-01; read from the live policy by Provisioner 2026-12-03 [stated]. Nothing listens on `tcp:22` here (sshd inactive), so Tailscale SSH is the only way in |
 
 Tailscale SSH needs **both** halves. Peer visibility follows `acls` rules, not
@@ -45,11 +47,14 @@ The build phase's `tag:watcher → tag:replicator:22` edge, and `tag:watcher` in
 is in its netmap, which needs root here: `sudo tailscale debug netmap` (1.104's
 `debug watch-ipn` has no netmap flag). **A rule reaches the netmap only while a
 device carries its source tag.** Between cycles no `tag:co-fleet-operator` node
-exists, and no `autogroup:member` device is a peer, so `PacketFilter` is `[]`,
-`SSHPolicy.rules` is `[]` and `tailscale status` warns that access controls let
-nobody in (measured 2026-12-03, #271). That is expected, not a lost grant. While an
+exists, and no `autogroup:member` device is a peer — neither rule has a source
+device — so `PacketFilter` is `[]`, `SSHPolicy.rules` is `[]` and `tailscale status`
+warns that access controls let nobody in (measured 2026-12-03, #271). That is
+expected, not a lost grant. While an
 operator VM is joined (a cycle Tuesday, from the owner-approved 03:00 Pacific launch
-until the run ends), expect a `tcp:22` entry and one SSH rule accepting `exedev`. **After a policy edit that touches `ssh`, read
+until the run ends), expect a `tcp:22` entry and one SSH rule, sourced only from
+`tag:co-fleet-operator`, accepting `exedev`: since #284 it is the only SSH rule this
+node can receive. **After a policy edit that touches `ssh`, read
 `SSHPolicy.rules` with a source device joined:** the first edit here left it empty,
 so nobody had Tailscale SSH, while `tailscale status` looked no different.
 
@@ -209,9 +214,11 @@ echo setup-done
 
 Every command run over `tailscale ssh` is logged into **this node's** journal,
 argv and all (`tailscaled: ssh-session(…): starting non-pty command: … --cmd=…`).
+Since #284 the only such commands are the patch cycle's, from its operator VM.
 **Never put a secret in a `tailscale ssh` command line** — send it on stdin:
 
 ```bash
+# from the operator VM: no member device has Tailscale SSH here
 tar -cf - <files> | tailscale ssh exedev@replicator 'tar -C <dest> -xf -'
 ```
 
