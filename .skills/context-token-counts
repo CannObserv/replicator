@@ -4,13 +4,13 @@
 # repo-wide figure in .skills/context-token-ratio, falling back to it for a
 # file never counted exactly or since drifted far from the size recorded here.
 14067 5960 AGENTS.md
-8075 3080 docs/ARCHITECTURE.md
-25009 9940 docs/COMMANDS.md
+8108 3091 docs/ARCHITECTURE.md
+25099 9992 docs/COMMANDS.md
 26543 9896 docs/CONVENTIONS.md
-13133 5261 docs/DEPENDENCIES.md
-25350 9979 docs/DEPLOYMENT.md
+14334 5710 docs/DEPENDENCIES.md
+24838 9906 docs/DEPLOYMENT.md
 24596 9991 docs/ENVIRONMENT.md
-8978 3342 docs/FAILURE-NOTIFICATION.md
+10386 3846 docs/FAILURE-NOTIFICATION.md
 24354 9658 docs/INFRASTRUCTURE.md
 10405 4259 docs/MEMORY-PROTECTION.md
 22353 7958 docs/POLITENESS.md
@@ -21,11 +21,11 @@
 3322 1192 docs/STYLE.md
 25982 9869 docs/TESTING.md
 11775 4680 docs/contracts/content-capture-issuer-contract.md
-27146 9910 docs/contracts/content-fetch-issuer-contract.md
-27566 9871 docs/contracts/content-fetch-issuer-reference.md
-26309 9951 docs/contracts/content-fetch-outcome-reference.md
+27311 10000 docs/contracts/content-fetch-issuer-contract.md
+29027 10447 docs/contracts/content-fetch-issuer-reference.md
+26249 9957 docs/contracts/content-fetch-outcome-reference.md
 10179 3814 docs/contracts/content-persist-issuer-contract.md
 28024 9999 docs/contracts/content-replicate-issuer-contract.md
 12475 4331 docs/contracts/content-replicate-issuer-reference.md
 28026 9983 docs/contracts/replicator-boundaries.md
-16398 6833 docs/reference/tailscale.md
+16472 6870 docs/reference/tailscale.md
