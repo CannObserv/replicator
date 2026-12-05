@@ -49,6 +49,7 @@ deadline costs the stop budget.
 import asyncio
 import contextlib
 import json
+import math
 import re
 import struct
 import tempfile
@@ -60,6 +61,7 @@ from typing import Any, Literal, Protocol
 from urllib.parse import urlsplit
 
 import playwright
+from co_core.pure.models.changes import CaptureWait
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from playwright.async_api import async_playwright
@@ -267,13 +269,51 @@ class BrowserKilledError(RenderError):
 # --------------------------------------------------------------------------- request
 
 
+# The kinds the renderer waits for: co-core's ``CaptureWaitEmit``, which the consumer
+# class leaves an open ``str`` so an unknown kind reaches the caller to be refused.
+WAIT_KINDS = frozenset({"networkidle", "selector", "delay"})
+
+
 @dataclass(frozen=True)
 class Wait:
-    """The condition after ``load``. Validated by the caller; the renderer trusts it."""
+    """The condition after ``load``. Validated by :func:`wait_condition`; the renderer trusts it."""
 
     kind: Literal["networkidle", "selector", "delay"]
     selector: str | None = None
     seconds: float | None = None
+
+
+def wait_condition(
+    wait: CaptureWait | None,
+    bound: float,
+    *,
+    invalid: Callable[[str], Exception],
+    ceiling: str,
+) -> Wait | None:
+    """A command's ``wait`` as the renderer takes it, or the caller's refusal (#138, #285).
+
+    One grammar, co-core's ``CaptureWait``, on both browser paths, so one set of checks:
+    capture's, moved here when the browser fetch gained a ``wait``. ``invalid`` builds
+    the caller's own ``invalid_request_options`` error; ``ceiling`` names ``bound`` in
+    the over-bound message, so capture's text is unchanged. ``bound`` is the caller's
+    per-stage bound, the one each condition is then waited under.
+    """
+    if wait is None:
+        return None
+    if wait.kind not in WAIT_KINDS:
+        raise invalid(f"wait kind {wait.kind!r} is not one of {sorted(WAIT_KINDS)}")
+    if wait.kind == "selector":
+        if wait.selector is None or not wait.selector.strip():
+            raise invalid("a selector wait needs a selector")
+        return Wait("selector", selector=wait.selector)
+    if wait.kind == "delay":
+        seconds = wait.seconds
+        if seconds is None or not math.isfinite(seconds) or seconds <= 0:
+            raise invalid("a delay wait needs a finite number of seconds over zero")
+        if seconds > bound:
+            raise invalid(f"a {seconds:g}s delay is over the {bound:g}s {ceiling}")
+        return Wait("delay", seconds=float(seconds))
+    return Wait("networkidle")
 
 
 @dataclass(frozen=True)
@@ -306,8 +346,9 @@ class Renderer(Protocol):
 class LoadRequest:
     url: str
     user_agent: str | None  # the issuer's, or None for Chromium's own
-    max_wait_seconds: float  # bounds ``commit`` and ``load``, each
+    max_wait_seconds: float  # bounds ``commit``, ``load`` and the condition, each
     max_bytes: int  # a larger document is refused before it is relayed
+    wait: Wait | None = None  # the condition after ``load`` (#285); None = store at ``load``
 
 
 @dataclass(frozen=True)
@@ -387,7 +428,7 @@ class PlaywrightRenderer:
         return await self._session(lambda browser: self._drive(browser, request))
 
     async def load(self, request: LoadRequest) -> Loaded:
-        """The page's document at the load event, or its non-2xx status (#63)."""
+        """The document once ``load`` and its condition are met, or its non-2xx (#63, #285)."""
         return await self._session(lambda browser: _load(browser, request))
 
     async def _session[T](self, drive: Callable[[Any], Coroutine[Any, Any, T]]) -> T:
@@ -537,7 +578,12 @@ async def _first_of[T](socks: SocksGuard, drive: Coroutine[Any, Any, T]) -> T:
 
 
 async def _load(browser: Any, request: LoadRequest) -> Loaded:
-    """Navigate, wait for ``load``, and serialize, if the response is a document."""
+    """Navigate, wait for ``load`` and the condition, and serialize, if it's a document.
+
+    The condition comes after the type check, so a non-document is refused rather than
+    sitting out a wait it can never meet, and before the size check, so the document
+    measured is the one the condition admitted (#285).
+    """
     bound = request.max_wait_seconds
     context = await browser.new_context(
         viewport=dict(LOAD_VIEWPORT),
@@ -561,6 +607,7 @@ async def _load(browser: Any, request: LoadRequest) -> Loaded:
     media_type = await page.evaluate("document.contentType")
     if media_type not in DOCUMENT_TYPES:
         raise NotADocumentError(f"the response is {media_type}, not an HTML document")
+    await _condition(page, request.wait, bound)
     # The cheap exit, before the bytes cross the unconfined Node driver. The handler's
     # own size check is the check: a page that grew after this comes out larger.
     size = int(await page.evaluate(_DOCUMENT_BYTES_JS))

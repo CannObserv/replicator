@@ -77,8 +77,8 @@ command and is still deduped.
 today's fetch, byte for byte. `"browser"` loads the page in the confined renderer
 [`content.capture`](content-capture-issuer-contract.md) uses, and stores the **document as it
 stands at the `load` event**: the doctype plus the serialized DOM, so whatever the page's scripts
-wrote by then. There's no wait condition (co-core ships none), so content a script adds after
-`load` isn't in it. Like the other options, `render` plays no part in identity, and the facts
+wrote by then. Content a script adds after `load` isn't in it unless the command carries a
+[`wait`](#wait-the-condition-after-load-285). Like the other options, `render` plays no part in identity, and the facts
 don't echo it: join on `command_id`.
 
 **Refused before any request goes out** (`invalid_request_options`, terminal, `status_code` and
@@ -89,15 +89,17 @@ don't echo it: join on `command_id`.
 | Any `render` other than `None`, `"http"` or `"browser"` (exact, so `"HTTP"` and `""` too) | What `ContentFetchCommandEmit`'s `RenderMode` admits, and no more |
 | `If-None-Match` or `If-Modified-Since` beside `"browser"`, in any case | A rendered page has no upstream validator to replay (cannobserv#602 decision 3) |
 | Any other header but `user-agent` beside `"browser"` | It would either go to every host the page contacts, `Authorization` included, or silently drop off at the first redirect. Neither is a request you asked for |
+| A `wait` beside `render` `None` or `"http"`, checked after the rows above (#285) | A plain request has no page to wait on (cannobserv#820) |
+| A `wait` `kind` but `networkidle`, `selector`, `delay`; a blank `selector`; a `delay` not finite, not over 0, or over [the bound](#wait-the-condition-after-load-285) | What `CaptureWaitEmit` admits, and the bound |
 
 **What a `browser` fetch does with the rest:**
 
 - **`user-agent`** becomes the browser's own UA, on the document and every request the page
   makes. Without one, it's Chromium's `HeadlessChrome`.
-- **`timeout_seconds`** bounds the navigation's first response and `load`, each. The default is
+- **`timeout_seconds`** bounds the navigation's first response, `load` and the `wait`, each. The default is
   `REPLICATOR_CAPTURE_MAX_WAIT_SECONDS` (30). The whole render, including any wait for the browser
   (one render at a time, shared with capture), sits inside `REPLICATOR_MAX_FETCH_SECONDS`, so a
-  `timeout_seconds` near 120 lets that deadline fire first.
+  large `timeout_seconds` (over 30, with a `wait`) lets that deadline fire first.
 - **Pacing** is unchanged: one request to the URL's host, against the same per-host pacer.
   The page's subresources aren't paced.
 
@@ -120,6 +122,8 @@ existing tokens:
 |---|---|
 | A download (a PDF, `Content-Disposition: attachment`) or a document that isn't HTML / XHTML (JSON, text, an image, XML) | `not_fetchable`. Chromium only *views* those, so their DOM is a viewer's wrapper, never the resource. Fetch such a URL with `"http"` |
 | `load` not reached within the bound, or the render still running at `REPLICATOR_MAX_FETCH_SECONDS` | retried to the delivery ceiling, then `handler_error`, rather than retried indefinitely: each retry is a whole render on a serial consume path |
+| The `wait` condition unmet at the bound (#285) | `wait_timeout`, terminal, **nothing stored**. An unmet `load` stays the row above |
+| A `selector` the browser can't parse | `invalid_request_options`, **the one that comes after a request**: the browser parses it only once the page has loaded |
 | A 304 | Unreachable. Validators are refused, and Chromium aborts an uncached 304 rather than returning it, which ends as `handler_error` |
 | **No browser on this worker** (`REPLICATOR_BROWSER_FETCH_ENABLED` off, or the browser failed its boot check) | **Never fetched over HTTP.** Retried at the reclaim cadence, silently, like a blob tree over its ceiling. A restart that fixes the browser resumes it; MUST-6's reaper is the backstop |
 
@@ -128,8 +132,17 @@ pacer's escalation, and `too_large` on the document. So does `destination_refuse
 checks on **every connection the page opens**, not only on the URL and its redirect hops.
 
 **A mode change is a fingerprint discontinuity.** Rendered bytes differ from HTTP bytes for the
-same URL, so the first fetch after a flip reads as a content change. Whether to re-baseline is the
-issuer's call (archiver#379).
+same URL, so the first fetch after a flip reads as a content change. **So is a `wait` change.**
+Whether to re-baseline is the issuer's call (archiver#379).
+
+### `wait`: the condition after `load` (#285)
+
+**Honoured since #285** (co-core ≥ 0.54.2, cannobserv#820), under `"browser"` only: capture's
+`CaptureWait`. `networkidle` is no connections for 500 ms (a page that never goes quiet never
+meets it), `selector` is that element **visible**, and `delay` waits `seconds`. The bound is
+`load`'s: `timeout_seconds`, else 30. **Unmet at the bound, the fetch fails `wait_timeout` and
+nothing is stored**: that page can't be told from one that met its condition. The wait comes after
+the type check (`not_fetchable` first) and before the size check. Not in identity, not echoed.
 
 ### `credential_headers`: fetch credential references
 
@@ -340,7 +353,7 @@ three payloads and `command_id` on `blob_available`, re-keyed `blob_available` t
 a `browser` command over HTTP and stores the empty shell, which is why co-core's MUST waited on
 Replicator's announcement. **v0.51.1** added `credential_headers` (cannobserv#577), resolved since
 #216; a consumer older than that decodes the field and ignores it, sending the fetch without the
-credential. Replicator requires **co-core ≥ 0.8.0** to decode a command at all.
+credential. **v0.54.2** added `wait` (cannobserv#820), honoured since #285; an older consumer stores at `load`. Replicator requires **co-core ≥ 0.8.0** to decode a command at all.
 Founding rationale:
 [`docs/plans/2026-06-25-replicator-mvp-design.md`](../plans/2026-06-25-replicator-mvp-design.md).
 

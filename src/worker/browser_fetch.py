@@ -6,7 +6,8 @@ pacer's escalation, the status classifier, the size ceiling, fingerprint, store 
 ``blob_available`` all run unchanged. Design: ``docs/plans/2026-11-05-browser-fetch-design.md``.
 
 **The result describes the stored document, not the origin's response.** The bytes are
-the DOM at the load event, re-serialized as UTF-8, so:
+the DOM at the load event, or once the command's ``wait`` is met (#285), re-serialized
+as UTF-8, so:
 
 - ``content-type`` is ``document.contentType`` with ``charset=utf-8``. The origin's
   charset, and its ``<meta>`` (which the serialization keeps), may say otherwise;
@@ -18,7 +19,8 @@ the DOM at the load event, re-serialized as UTF-8, so:
 capture: ``_fetch``'s httpx arms never see a browser failure (#173's note). What it does
 not classify is unclassified on purpose (operator call 4): an unmet ``load`` or a dead
 browser rides the delivery ceiling to ``handler_error``, rather than re-spending a whole
-render on the serial fetch path every reclaim, forever.
+render on the serial fetch path every reclaim, forever. An unmet **wait condition** is
+classified, ``wait_timeout`` (#285): its stage, not its class, tells it from ``load``.
 """
 
 import time
@@ -30,37 +32,76 @@ from src.worker.browser import (
     DestinationRefusedError,
     DocumentLoader,
     DocumentTooLargeError,
+    InvalidSelectorError,
     LoadRequest,
     NavigationFailedError,
     NavigationImpossibleError,
     NotADocumentError,
+    Wait,
+    WaitTimeoutError,
     check_browsable,
 )
 
 FETCHER_USED = "browser"
+# What the over-bound refusal calls the bound (#285): capture's says "capture ceiling".
+WAIT_BOUND = "browser fetch's wait bound"
+
+
+def stage_bound(timeout: float | None, default: float) -> float:
+    """What bounds each stage: ``commit``, ``load`` and the condition (#63, #285).
+
+    The issuer's ``timeout_seconds`` when it sent one, else
+    ``REPLICATOR_CAPTURE_MAX_WAIT_SECONDS``. The handler checks a ``delay`` against
+    the same number the load then waits under, so the two can't drift.
+    """
+    return default if timeout is None else timeout
 
 
 class BrowserFetcher:
     """``Fetcher`` over a :class:`~src.worker.browser.DocumentLoader`."""
 
-    def __init__(self, loader: DocumentLoader, *, default_wait_seconds: float, max_bytes: int):
+    def __init__(
+        self,
+        loader: DocumentLoader,
+        *,
+        default_wait_seconds: float,
+        max_bytes: int,
+        wait: Wait | None = None,
+    ):
         self._loader = loader
         self._default_wait = default_wait_seconds
         self._max_bytes = max_bytes
+        self._wait = wait
+
+    def waiting(self, wait: Wait | None) -> "BrowserFetcher":
+        """This fetcher, bound to one command's validated ``wait`` (#285).
+
+        ``FetchContent`` has no ``wait``, and ``Fetcher`` is the HTTP driver's
+        protocol too, so the handler binds the condition here rather than teaching
+        the shared seam about one implementation (design decision 10).
+        """
+        return BrowserFetcher(
+            self._loader,
+            default_wait_seconds=self._default_wait,
+            max_bytes=self._max_bytes,
+            wait=wait,
+        )
 
     async def execute(self, effect: FetchContent) -> FetchResult:
         """Load ``effect.url``. ``effect.headers`` holds at most ``user-agent`` here.
 
         The handler refused anything else before this was called, so the one header
         becomes the browser's user agent, on every request the page makes.
-        ``effect.timeout``, the issuer's per-operation bound, bounds ``commit`` and
-        ``load`` each; the handler's deadline still bounds the whole.
+        ``effect.timeout``, the issuer's per-operation bound, bounds ``commit``,
+        ``load`` and the bound wait condition each; the handler's deadline still
+        bounds the whole.
         """
         request = LoadRequest(
             url=effect.url,
             user_agent=(effect.headers or {}).get("user-agent"),
-            max_wait_seconds=self._default_wait if effect.timeout is None else effect.timeout,
+            max_wait_seconds=stage_bound(effect.timeout, self._default_wait),
             max_bytes=self._max_bytes,
+            wait=self._wait,
         )
         started = time.monotonic()
         try:
@@ -81,6 +122,18 @@ class BrowserFetcher:
         except DocumentTooLargeError as exc:
             raise PermanentFetchError(
                 f"{effect.url}: {exc}", reason=FailureReason.TOO_LARGE
+            ) from exc
+        except WaitTimeoutError as exc:
+            if exc.stage == "load":
+                raise  # unclassified, as before #285: the asymmetry is decision 4's
+            raise PermanentFetchError(
+                f"{effect.url}: {exc}; nothing stored", reason=FailureReason.WAIT_TIMEOUT
+            ) from exc
+        except InvalidSelectorError as exc:
+            # After the navigation, the one such refusal (operator call 11A).
+            raise PermanentFetchError(
+                f"the wait's selector is not one the browser accepts: {exc}",
+                reason=FailureReason.INVALID_REQUEST_OPTIONS,
             ) from exc
         headers: dict[str, str] = {}
         if loaded.media_type is not None:

@@ -8,11 +8,8 @@ Replicator's behaviour exactly as the contract does — this file is not comment
 half of the reference — [`content-fetch-issuer-reference.md`](content-fetch-issuer-reference.md) —
 carries what Replicator will send on an issuer's behalf, what it refuses before the origin is
 contacted, and the trust posture underneath both. This file is the **outcome half**: what an issuer
-looks up once a command has been published. Both facts field by field, and why the enriched
-`blob_available` fields are shaped the way they are; the condition-by-condition failure taxonomy;
-the conditions that report nothing at all and the one that reports nothing *yet*; the dead-letter
-queue; and the blob TTL clock. The two references were one file until
-they outgrew a single read.
+looks up once a command has been published. The two references were one file until they
+outgrew a single read.
 
 **Changing this document.** The rule is the request half's, unchanged: a change to the failure
 taxonomy, to the silent conditions, or to what an issuer is told to do about a reason token is
@@ -135,7 +132,7 @@ are the whole value of the six:
 | `detail` | `str \| None` | Free text for the journal. **Never branch on it**, and never show it to an end user — on `handler_error` it is an unanticipated exception's text, so unbounded |
 
 The tokens emitted today are `http_status`, `not_modified`, `not_fetchable`, `too_large`,
-`destination_refused`, `credential_unknown`, `credential_refused`, `unsupported_schema_version`, `invalid_request_options` and `handler_error` —
+`destination_refused`, `credential_unknown`, `credential_refused`, `unsupported_schema_version`, `invalid_request_options`, `wait_timeout` and `handler_error` —
 one per row of the [failure taxonomy](#failure-taxonomy-what-happens-and-what-the-issuer-sees)
 below, which states each one's condition. Why the list is additive, why `wrong_payload_type` never
 appears and why every one is `terminal=True`: [Reading the failure fact](#reading-the-failure-fact).
@@ -155,7 +152,8 @@ appears and why every one is `terminal=True`: [Reading the failure fact](#readin
 | HTTP 304 Not Modified — a conditional GET that **succeeded** (#17) | fact, ack, and **no DLQ entry**; the dedupe key is written | `fetch_failed` · `not_modified` (+ `status_code=304`) |
 | URL not fetchable (bad scheme / invalid URL; under `browser`, a download or non-HTML document) | fact, then `content.fetch.dlq` | `fetch_failed` · `not_fetchable` |
 | Body over `REPLICATOR_MAX_BLOB_BYTES` (default 64 MiB) | fact, then `content.fetch.dlq` — since #104 **Replicator stops reading at the ceiling**, or before any byte when `Content-Length` declares more | `fetch_failed` · `too_large` |
-| Unsendable `headers` / `timeout_seconds` / `render` | fact, then `content.fetch.dlq`, **before the fetch** | `fetch_failed` · `invalid_request_options` |
+| Unsendable `headers` / `timeout_seconds` / `render` / `wait` | fact, then `content.fetch.dlq`, **before the fetch**, bar a `wait` selector the browser rejects (#285) | `fetch_failed` · `invalid_request_options` |
+| Under `browser`, a `wait` unmet at the bound (#285) | fact, then `content.fetch.dlq`; nothing stored | `fetch_failed` · `wait_timeout` |
 | A credential reference unbound here, or used off its binding, **redirect hops** included (#216) | fact, then `content.fetch.dlq`, before the hop | `credential_unknown` / `credential_refused` |
 | Destination in a range this host will not fetch from — loopback, RFC 1918, link-local, ULA, the tailnet's CGNAT `100.64.0.0/10` (#95), an IANA special-purpose range (#161), or an IPv6 address embedding one (#156) | fact, then `content.fetch.dlq`, **before the request goes out**, and on **each redirect hop** | `fetch_failed` · `destination_refused` |
 | HTTP 5xx / 408 / 429, a network error, or a fetch still running at `REPLICATOR_MAX_FETCH_SECONDS` (default 120 s, #104) | retry indefinitely, default ~60 s cadence | delayed fact, or **nothing while it retries** |

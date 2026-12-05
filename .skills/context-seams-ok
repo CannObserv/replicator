@@ -591,3 +591,6 @@ tests/test_destinations.py :: # `co-gcs-replication` — the bucket. Named in `d
 docs/SOCRATICODE.md :: silent-skip modes and each sibling's state on this VM (#92)
 docs/INFRASTRUCTURE.md :: than stubs: [SOCRATICODE.md](SOCRATICODE.md#cross-repo-search).
 # @run end
+
+# --- #285: the wait section mirrors render's "(#63)" heading; the contract links the anchor.
+docs/contracts/content-fetch-issuer-reference.md :: `wait`: the condition after `load` (#285)

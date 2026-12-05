@@ -285,28 +285,28 @@ wheels = [
 
 [[package]]
 name = "co-core"
-version = "0.54.1"
+version = "0.54.2"
 source = { registry = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/" }
 dependencies = [
     { name = "dateparser" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core/co_core-0.54.1.tar.gz", hash = "sha256:5e36073a7053036916d16f67c9bdb40b196cf7423b581632cef58bd585e9e8a0" }
+sdist = { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core/co_core-0.54.2.tar.gz", hash = "sha256:c6a70f37a5dedef9da3b4bfe3732faf9ef8da9d60ef9e3969ea1090c6e1bf143" }
 wheels = [
-    { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core/co_core-0.54.1-py3-none-any.whl", hash = "sha256:c056f03108028a5f1c8611a95193eb3b5820dc23357411a55421b8ba887764f4" },
+    { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core/co_core-0.54.2-py3-none-any.whl", hash = "sha256:12ee4b4b6b243864c0804c5e411defa74348643503c4c42b63b113242a7da6f0" },
 ]
 
 [[package]]
 name = "co-core-aio"
-version = "0.54.1"
+version = "0.54.2"
 source = { registry = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/" }
 dependencies = [
     { name = "co-core" },
     { name = "httpx" },
 ]
-sdist = { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core-aio/co_core_aio-0.54.1.tar.gz", hash = "sha256:95b7972db3fcd40197809e0adda8b9cce2e1b606d7d1a5b2c0ea4d7ded97b85d" }
+sdist = { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core-aio/co_core_aio-0.54.2.tar.gz", hash = "sha256:725ccc33d6cea2efa3f42c1bac32ca1ba197fb77c7b65aff75b3868ebeeebac8" }
 wheels = [
-    { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core-aio/co_core_aio-0.54.1-py3-none-any.whl", hash = "sha256:c04a595e3a098acbfb252b114677e142ce4f293f993c85d948ab944d8ae3bb70" },
+    { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core-aio/co_core_aio-0.54.2-py3-none-any.whl", hash = "sha256:f6ff67f545b7344278b50c592ed7e69ef48b1dde07c0b80f2ffc5e96c2ea84ff" },
 ]
 
 [package.optional-dependencies]
@@ -320,16 +320,16 @@ gcs = [
 
 [[package]]
 name = "co-core-sync"
-version = "0.54.1"
+version = "0.54.2"
 source = { registry = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/" }
 dependencies = [
     { name = "co-core" },
     { name = "requests" },
     { name = "urllib3" },
 ]
-sdist = { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core-sync/co_core_sync-0.54.1.tar.gz", hash = "sha256:e0cdc9b7a277fc113a764af06ea0f1a335d96c094515fb2771b9cc174ef7675b" }
+sdist = { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core-sync/co_core_sync-0.54.2.tar.gz", hash = "sha256:0232025c3e8a269b66312589fccb47d3f83d33ce8624cbde985e366625f6351a" }
 wheels = [
-    { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core-sync/co_core_sync-0.54.1-py3-none-any.whl", hash = "sha256:837cdb8c398e42f6152dcaebbb6c4be8b90a91adaa31e5e18ac8891a5977f2db" },
+    { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core-sync/co_core_sync-0.54.2-py3-none-any.whl", hash = "sha256:16439adf2bdc28408aa0a4897fcd311fffec62d4e7f63956057017273685a6af" },
 ]
 
 [package.optional-dependencies]
@@ -1409,9 +1409,9 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "co-core", specifier = ">=0.54.1,<0.55", index = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/" },
-    { name = "co-core-aio", extras = ["bus", "gcs"], specifier = ">=0.54.1,<0.55", index = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/" },
-    { name = "co-core-sync", extras = ["gcs"], specifier = ">=0.54.1,<0.55", index = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/" },
+    { name = "co-core", specifier = ">=0.54.2,<0.55", index = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/" },
+    { name = "co-core-aio", extras = ["bus", "gcs"], specifier = ">=0.54.2,<0.55", index = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/" },
+    { name = "co-core-sync", extras = ["gcs"], specifier = ">=0.54.2,<0.55", index = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/" },
     { name = "fastapi", specifier = ">=0.165.0,<1" },
     { name = "playwright", specifier = "==1.65.2" },
     { name = "pydantic", specifier = ">=2.14.4,<3" },

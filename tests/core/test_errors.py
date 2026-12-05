@@ -114,6 +114,7 @@ def test_the_reason_tokens_are_the_wire_tokens():
         "not_modified",
         "too_large",
         "unsupported_schema_version",
+        "wait_timeout",
         "handler_error",
     }
 

@@ -93,6 +93,13 @@ class FakeFetcher:
         # what headers and timeout reach the driver, and those are only
         # observable here.
         self.effects: list[FetchContent] = []
+        # The wait each command was bound to, when this fakes the browser (#285).
+        self.waits: list = []
+
+    def waiting(self, wait):
+        """The browser fetcher's binding (#285): this fake ignores it, and records it."""
+        self.waits.append(wait)
+        return self
 
     async def execute(self, effect: FetchContent) -> FetchResult:
         self.urls.append(effect.url)
@@ -187,6 +194,7 @@ def command(
     info_source_id: str = INFO_SOURCE_ID,
     render: str | None = None,
     credential_headers: dict[str, str] | None = None,
+    wait: dict | None = None,
 ) -> ContentFetchCommand:
     """A decoded ``content.fetch`` command, as the handler receives it.
 
@@ -205,6 +213,7 @@ def command(
         info_source_id=info_source_id,
         render=render,
         credential_headers=credential_headers,
+        wait=wait,
     )
 
 

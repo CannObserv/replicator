@@ -149,11 +149,24 @@ class FailureReason(StrEnum):
     """Body over ``REPLICATOR_MAX_BLOB_BYTES``."""
 
     INVALID_REQUEST_OPTIONS = "invalid_request_options"
-    """The command's ``headers`` or ``timeout_seconds`` are not sendable (#11).
+    """The command's request options are not sendable (#11; ``render`` #63, ``wait`` #285).
+
+    Refused before any request, with one exception: a selector the browser itself
+    rejects is only found after the navigation (#285, operator call 11A).
 
     One token for both fields deliberately: the issuer's remedy is identical
     either way — fix the command and re-issue it under a fresh ``command_id`` —
     and ``detail`` carries which guard refused it for the journal.
+    """
+
+    WAIT_TIMEOUT = "wait_timeout"
+    """A ``render="browser"`` fetch's ``wait`` condition was unmet at the bound (#285).
+
+    capture's token, on fetch since cannobserv#820. **Nothing is stored**: the page as
+    it stood can't be told from one that met its condition, and on a page that
+    renders after ``load`` it is a false change. Terminal, as on capture: a retry is
+    a whole render on the serial path. Only the condition: an unmet ``load`` stays
+    unclassified and closes ``handler_error`` (#63's operator call 4).
     """
 
     UNSUPPORTED_SCHEMA_VERSION = "unsupported_schema_version"

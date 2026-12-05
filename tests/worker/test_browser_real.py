@@ -622,6 +622,85 @@ async def test_a_refused_subresource_closes_a_browser_fetch(
     assert canary.tcp == 0
 
 
+# A page whose row arrives after ``load``, the shape of #285's Blazor Server page: the
+# document at ``load`` is the header alone.
+LATE_ROW = (
+    "<html><body><table id='t'><tr><th>bill</th></tr></table><script>"
+    "addEventListener('load', () => setTimeout(() => document.getElementById('t')"
+    ".insertAdjacentHTML('beforeend', '<tr id=row><td>late row</td></tr>'), 700));"
+    "</script></body></html>"
+)
+ROW = b'<tr id="row">'
+# And one whose row comes over the network after ``load``, which ``networkidle`` waits out.
+FETCHED_ROW = (
+    "<html><body><table id='t'><tr><th>bill</th></tr></table><script>"
+    "addEventListener('load', () => fetch('/rows').then(r => r.text()).then(rows =>"
+    " document.getElementById('t').insertAdjacentHTML('beforeend', rows)));"
+    "</script></body></html>"
+)
+
+
+async def _stored(handle, client, tmp_path, **fields) -> bytes:
+    await handle(command(render="browser", **fields))
+    (fact,) = await published_facts(client)
+    return LocalBlobStore(tmp_path).open(fact.content_fingerprint)
+
+
+async def test_without_a_wait_a_late_row_is_missing(renderer, site, tmp_path, fake_redis):
+    """The control for the two below: at ``load`` the row isn't there yet (#285)."""
+    site.pages["/"] = (200, {}, LATE_ROW)
+    handle, _ = _fetch_handler(renderer, tmp_path, fake_redis)
+
+    # The serialized element, quoted: the script's own text carries ``id=row`` unquoted.
+    assert ROW not in await _stored(handle, fake_redis, tmp_path, url=site.url("/"))
+
+
+async def test_a_selector_wait_stores_the_row_that_arrived_after_load(
+    renderer, site, tmp_path, fake_redis
+):
+    site.pages["/"] = (200, {}, LATE_ROW)
+    handle, _ = _fetch_handler(renderer, tmp_path, fake_redis)
+
+    document = await _stored(
+        handle, fake_redis, tmp_path, url=site.url("/"),
+        wait={"kind": "selector", "selector": "#row"},
+    )  # fmt: skip
+
+    assert ROW in document
+
+
+async def test_a_networkidle_wait_stores_what_the_page_fetched_after_load(
+    renderer, site, tmp_path, fake_redis
+):
+    site.pages["/"] = (200, {}, FETCHED_ROW)
+    site.pages["/rows"] = (200, {}, "<tr><td>fetched row</td></tr>")
+    site.delays["/rows"] = 0.8
+    handle, _ = _fetch_handler(renderer, tmp_path, fake_redis)
+
+    document = await _stored(
+        handle, fake_redis, tmp_path, url=site.url("/"), wait={"kind": "networkidle"}
+    )
+
+    assert b"fetched row" in document
+
+
+async def test_a_condition_unmet_at_the_bound_is_wait_timeout_and_nothing_is_stored(
+    renderer, site, tmp_path, fake_redis
+):
+    site.pages["/"] = (200, {}, LATE_ROW)
+    handle, _ = _fetch_handler(renderer, tmp_path, fake_redis)
+
+    with pytest.raises(PermanentFetchError) as closed:
+        await handle(
+            command(url=site.url("/"), render="browser", timeout_seconds=1,
+                    wait={"kind": "selector", "selector": "#never"})
+        )  # fmt: skip
+
+    assert closed.value.reason is FailureReason.WAIT_TIMEOUT
+    assert await fake_redis.xlen(streams.CONTENT_BLOBS) == 0
+    assert not [p for p in tmp_path.rglob("*") if p.is_file()]
+
+
 async def test_concurrent_loads_take_turns_rather_than_killing_each_other(renderer, site):
     """Operator call 5. Without the lock the first teardown's ``cgroup.kill`` takes the
     second, slower load's browser with it: the group is shared, the kill is not scoped."""

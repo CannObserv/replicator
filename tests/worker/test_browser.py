@@ -21,6 +21,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from co_core.pure.models.changes import CaptureWait
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
@@ -47,6 +48,7 @@ from src.worker.browser import (
     WaitTimeoutError,
     pinned_shell,
     png_dimensions,
+    wait_condition,
 )
 from src.worker.egress import DestinationGuard, blocked_networks
 from tests.worker._browser_shell import (
@@ -941,3 +943,139 @@ async def test_the_renderer_itself_never_navigates_to_a_url_the_guard_cannot_see
         await rig.renderer.render(_request(url=url))
 
     assert not any(entry.startswith("goto") for entry in rig.log)
+
+
+# --------------------------------------------------------------------------- wait (#285)
+
+
+NEEDS_SECONDS = "a delay wait needs a finite number of seconds over zero"
+
+
+class Refused(Exception):
+    """The caller's own error: capture and the browser fetch each pass theirs."""
+
+
+def _condition_of(wait, bound=30, ceiling="capture ceiling"):
+    spec = None if wait is None else CaptureWait(**wait)
+    return wait_condition(spec, bound, invalid=Refused, ceiling=ceiling)
+
+
+@pytest.mark.parametrize(
+    ("wait", "message"),
+    [
+        (
+            {"kind": "screenshot-now"},
+            "wait kind 'screenshot-now' is not one of ['delay', 'networkidle', 'selector']",
+        ),
+        ({"kind": ""}, "wait kind '' is not one of ['delay', 'networkidle', 'selector']"),
+        ({"kind": "selector"}, "a selector wait needs a selector"),
+        ({"kind": "selector", "selector": "   "}, "a selector wait needs a selector"),
+        ({"kind": "delay"}, NEEDS_SECONDS),
+        ({"kind": "delay", "seconds": 0}, NEEDS_SECONDS),
+        ({"kind": "delay", "seconds": -1}, NEEDS_SECONDS),
+        (
+            {"kind": "delay", "seconds": float("nan")},
+            NEEDS_SECONDS,
+        ),
+        (
+            {"kind": "delay", "seconds": float("inf")},
+            NEEDS_SECONDS,
+        ),
+        ({"kind": "delay", "seconds": 30.5}, "a 30.5s delay is over the 30s capture ceiling"),
+    ],
+)
+def test_an_unusable_wait_is_the_callers_refusal_in_capture_s_words(wait, message):
+    """Capture's messages, byte for byte, now that the browser fetch shares them (#285)."""
+    with pytest.raises(Refused) as refused:
+        _condition_of(wait)
+
+    assert str(refused.value) == message
+
+
+def test_the_over_bound_message_names_the_callers_ceiling():
+    with pytest.raises(Refused, match=r"^a 10s delay is over the 5s browser fetch's wait bound$"):
+        _condition_of(
+            {"kind": "delay", "seconds": 10}, bound=5, ceiling="browser fetch's wait bound"
+        )
+
+
+@pytest.mark.parametrize(
+    ("wait", "expected"),
+    [
+        (None, None),
+        ({"kind": "networkidle"}, Wait("networkidle")),
+        ({"kind": "networkidle", "seconds": 5}, Wait("networkidle")),
+        ({"kind": "delay", "seconds": 30}, Wait("delay", seconds=30.0)),
+        ({"kind": "selector", "selector": " #a "}, Wait("selector", selector=" #a ")),
+    ],
+)
+def test_a_usable_wait_becomes_the_renderers(wait, expected):
+    assert _condition_of(wait) == expected
+
+
+async def test_a_load_waits_for_its_condition_between_the_type_and_size_checks(rig):
+    """After ``document.contentType``, so a JSON viewer is ``not_fetchable`` and never
+    sits out a selector wait; before the size check and the serialization, so both
+    measure the document the condition admitted (#285, design decision 6)."""
+    await rig.renderer.load(_load(wait=Wait("networkidle"), max_wait_seconds=20))
+
+    steps = [e for e in rig.log if e.split()[0] in {"goto", "load_state", "evaluate", "content"}]
+    assert steps == [
+        "goto https://example.org/ commit 20000",
+        "load_state load 20000",
+        "evaluate",  # document.contentType
+        "load_state networkidle 20000",
+        "evaluate",  # the document's size
+        "content",
+    ]
+
+
+async def test_a_load_without_a_wait_waits_for_nothing_after_load(rig):
+    await rig.renderer.load(_load())
+
+    assert [e for e in rig.log if e.startswith("load_state")] == ["load_state load 30000"]
+    assert not any(e.startswith("selector") for e in rig.log)
+
+
+async def test_a_selector_load_asks_for_visible(rig):
+    await rig.renderer.load(_load(wait=Wait("selector", selector="#ready")))
+
+    assert rig.log.index("selector #ready visible") < rig.log.index("content")
+
+
+async def test_a_load_whose_condition_is_unmet_is_a_wait_timeout_at_that_stage(rig):
+    rig.page.selector_error = PlaywrightTimeoutError("Timeout 30000ms exceeded.")
+
+    with pytest.raises(WaitTimeoutError) as failed:
+        await rig.renderer.load(_load(wait=Wait("selector", selector="#never")))
+
+    assert failed.value.stage == "selector"
+    assert "content" not in rig.log
+
+
+async def test_a_load_with_an_unparseable_selector_says_so(rig):
+    rig.page.selector_error = PlaywrightError(
+        'Unexpected token "<" while parsing css selector "<<". Did you mean to CSS.escape it?'
+    )
+
+    with pytest.raises(InvalidSelectorError):
+        await rig.renderer.load(_load(wait=Wait("selector", selector="<<")))
+
+
+@pytest.mark.parametrize("status", [404, 503])
+async def test_a_non_2xx_load_never_waits_for_its_condition(rig, status):
+    rig.page.status = status
+
+    loaded = await rig.renderer.load(_load(wait=Wait("networkidle")))
+
+    assert loaded.status == status
+    assert not any(e.startswith("load_state") for e in rig.log)
+
+
+async def test_a_non_document_never_waits_for_its_condition(rig):
+    rig.page.content_type = "application/json"
+
+    with pytest.raises(NotADocumentError):
+        await rig.renderer.load(_load(wait=Wait("selector", selector="#a")))
+
+    assert not any(e.startswith("selector") for e in rig.log)

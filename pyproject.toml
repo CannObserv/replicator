@@ -7,8 +7,54 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
-    # Floor is 0.54.1 (#264), and it carries no new feature: a one-minor catch-up.
-    # The lock takes 0.54.1, the index's newest with the bound opened to `<1`
+    # Floor is 0.54.2 (#285), for cannobserv#820: `ContentFetchCommand.wait`, the
+    # browser fetch's wait condition. **A silent floor**: under `extra="ignore"` an
+    # older wheel decodes the field away and the fetch stores the document at
+    # `load`, the false change the field exists to prevent.
+    # `tests/test_co_core_pin.py` guards it. The lock takes 0.54.2, the index's
+    # newest with the bound opened to `<1` [measured 2026-12-05]. `co-core-aio`
+    # and `co-core-sync` 0.54.2 require `co-core>=0.54.2,<0.55`, so the three move
+    # together.
+    #
+    # **`scripts/co_core_closure_diff.py 0.54.1 0.54.2`** (#145), verbatim, from
+    # the wheels this lock pins (their sha256 matched against `uv.lock`):
+    #
+    # ## Import closure, 0.54.1 → 0.54.2
+    #
+    # Roots `src`, `scripts`; packages `co_core`, `co_core_aio`, `co_core_sync`.
+    #
+    # 58 files at 0.54.1, 58 at 0.54.2. 4 not identical:
+    #
+    # - `version-only` co_core/__init__.py
+    # - `changed` co_core/pure/models/changes.py
+    # - `version-only` co_core_aio/__init__.py
+    # - `version-only` co_core_sync/__init__.py
+    #
+    # **Requires-Dist:**
+    #
+    # - co_core: unchanged
+    # - co_core_aio: removed `co-core<0.55,>=0.54.1`; added `co-core<0.55,>=0.54.2`
+    # - co_core_sync: removed `co-core<0.55,>=0.54.1`; added `co-core<0.55,>=0.54.2`
+    #
+    # **Third-party imports** (at 0.54.2): `google`, `google_auth_oauthlib`, `googleapiclient`, `httpx`, `pydantic`, `redis`, `requests`, `urllib3`.
+    #
+    # **Dynamic imports, not followed:**
+    #
+    # - co_core_sync/drivers/__init__.py:89 `import_module(f"{__name__}.{module}")`
+    # - co_core_sync/drivers/blobstore/__init__.py:32 `import_module(f"{__name__}.{module}")`
+    #
+    # Read by hand (`--diff`): `pure/models/changes.py` only.
+    # `ContentFetchCommand` gains `wait: CaptureWait | None = None`, and `CaptureWait`
+    # moves above it, unchanged. `ContentFetchCommandEmit` narrows `wait` to
+    # `CaptureWaitEmit` and refuses it beside any `render` but `browser`.
+    # `RegistryAnnouncementState`/`Emit` gain `wait: dict | None`. The capture
+    # classes `capture.py` decodes are identical. Docstrings: the `wait` paragraph
+    # and `FetchFailedEvent`'s `wait_timeout` token.
+    #
+    # Previously:
+    #
+    # Floor was 0.54.1 (#264), and it carried no new feature: a one-minor catch-up.
+    # The lock took 0.54.1, the index's newest with the bound opened to `<1`
     # [measured 2026-12-02]. `co-core-aio` and `co-core-sync` 0.54.1 require
     # `co-core>=0.54.1,<0.55`, so the three move together. 0.53.3's cannobserv#782
     # and 0.53.0's cannobserv#629 (below) are still what the code depends on.
@@ -747,9 +793,9 @@ dependencies = [
     # at module load, so a skew cannot reach a running worker at all. Additive over
     # 0.8.0 for everything the fetch path uses — no field on ContentFetchCommand,
     # BlobAvailableEvent or FetchFailedEvent moved between the two.
-    "co-core>=0.54.1,<0.55",
-    "co-core-aio[bus,gcs]>=0.54.1,<0.55",
-    "co-core-sync[gcs]>=0.54.1,<0.55",
+    "co-core>=0.54.2,<0.55",
+    "co-core-aio[bus,gcs]>=0.54.2,<0.55",
+    "co-core-sync[gcs]>=0.54.2,<0.55",
     "fastapi>=0.165.0,<1",
     "pydantic>=2.14.4,<3",
     "pydantic-settings>=2.16.3,<3",

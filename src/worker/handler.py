@@ -37,7 +37,8 @@ from src.core.errors import (
 )
 from src.core.logging import get_logger
 from src.storage.sweeper import BlobUsage
-from src.worker.browser import RenderDeadlineError
+from src.worker.browser import RenderDeadlineError, Wait, wait_condition
+from src.worker.browser_fetch import WAIT_BOUND, stage_bound
 from src.worker.credentials import (
     UNCREDENTIALED_HEADERS,
     FetchCredentialTable,
@@ -141,12 +142,23 @@ class RequestOptions(NamedTuple):
     # Header name, as the issuer spelled it, to a ``fetch-<role>`` reference (#216).
     # References only: values are resolved from the host's table, never carried here.
     credential_headers: dict[str, str] | None = None
+    # The condition after ``load``, validated; only ever set under ``browser`` (#285).
+    wait: Wait | None = None
 
 
 class Fetcher(Protocol):
     """The fetch seam — ``co_core_aio.fetch.AsyncFetchDriver`` in production."""
 
     async def execute(self, effect: FetchContent) -> FetchResult: ...
+
+
+class BrowserFetch(Protocol):
+    """What ``render="browser"`` reaches: a ``Fetcher`` bound to one command's wait (#285).
+
+    ``src.worker.browser_fetch.BrowserFetcher`` in production.
+    """
+
+    def waiting(self, wait: Wait | None) -> Fetcher: ...
 
 
 class Paced(Protocol):
@@ -172,7 +184,7 @@ def build_handler(
     park_above_seconds: float | None = None,
     stop: asyncio.Event | None = None,
     blobs_topic: str = streams.CONTENT_BLOBS,
-    browser_fetcher: Fetcher | None = None,
+    browser_fetcher: BrowserFetch | None = None,
     credentials: FetchCredentialTable | None = None,
 ) -> Handler:
     """Wire the byte path into a handler the loop can dispatch to.
@@ -246,7 +258,9 @@ def build_handler(
         # ceiling raise is *transient* and parks the message in the PEL until a
         # sweep frees space. A command that can never succeed must not wait a
         # sweep interval to reach a conclusion available immediately.
-        options = _request_options(command, settings.max_fetch_timeout_seconds)
+        options = _request_options(
+            command, settings.max_fetch_timeout_seconds, settings.capture_max_wait_seconds
+        )
         # Pure too, against the frozen table, and ahead of the ceiling for the same
         # reason: a reference nobody provisioned stays unprovisioned until a restart.
         scoped = _resolve_credentials(options, command, credentials)
@@ -394,6 +408,8 @@ def build_handler(
                 "credential_headers": dict(options.credential_headers or {}),
                 "request_timeout_seconds": options.timeout,
                 "render": options.render,
+                # The condition's kind, as capture logs it (#285); None = at ``load``.
+                "wait": None if options.wait is None else options.wait.kind,
                 # Politeness, on the line that already exists rather than one of
                 # its own (CR #3): without it a mechanism that caps per-host
                 # throughput is absent from the journal, and an operator seeing a
@@ -457,7 +473,9 @@ async def _publish(
         raise
 
 
-def _request_options(command: ContentFetchCommand, max_timeout: float) -> RequestOptions:
+def _request_options(
+    command: ContentFetchCommand, max_timeout: float, default_wait: float
+) -> RequestOptions:
     """Validate the command's per-fetch options and shape them for the driver.
 
     Every refusal here is a :class:`PermanentFetchError`: an issuer that sent an
@@ -468,12 +486,33 @@ def _request_options(command: ContentFetchCommand, max_timeout: float) -> Reques
     """
     headers = _request_headers(command.headers)
     credential_headers = _request_credential_names(command.credential_headers, headers)
+    timeout = _request_timeout(command.timeout_seconds, max_timeout)
+    render = _request_render(command.render, headers, credential_headers)
     return RequestOptions(
         headers=headers,
-        timeout=_request_timeout(command.timeout_seconds, max_timeout),
-        render=_request_render(command.render, headers, credential_headers),
+        timeout=timeout,
+        render=render,
         credential_headers=credential_headers,
+        wait=_request_wait(command, render, stage_bound(timeout, default_wait)),
     )
+
+
+def _request_wait(command: ContentFetchCommand, render: str, bound: float) -> Wait | None:
+    """The command's ``wait``, or the refusal that closes it (#285, cannobserv#820).
+
+    After every ``render`` rule, as co-core orders it. Beside ``"http"`` or ``None`` it
+    is **refused, not ignored**: a plain request has no page to wait on, and ignoring
+    it would hand the issuer bytes it asked to be conditioned on something. Under
+    ``browser``, capture's checks, against this command's own per-stage bound: the
+    one the load then waits each stage under.
+    """
+    if command.wait is None:
+        return None
+    if render != RENDER_BROWSER:
+        raise _invalid_options(
+            f"wait beside render={command.render!r}: a plain request has no page to wait on"
+        )
+    return wait_condition(command.wait, bound, invalid=_invalid_options, ceiling=WAIT_BOUND)
 
 
 def _request_credential_names(
@@ -631,7 +670,7 @@ def _select_fetcher(
     options: RequestOptions,
     command: ContentFetchCommand,
     fetcher: Fetcher,
-    browser_fetcher: Fetcher | None,
+    browser_fetcher: BrowserFetch | None,
 ) -> Fetcher:
     """The HTTP driver, or the browser; a ``browser`` command never falls back (#63).
 
@@ -655,7 +694,7 @@ def _select_fetcher(
         raise TransientFetchError(
             f"{command.url}: render='browser' and there is no browser on this worker"
         )
-    return browser_fetcher
+    return browser_fetcher.waiting(options.wait)
 
 
 def _request_headers(headers: dict[str, str] | None) -> dict[str, str] | None:
