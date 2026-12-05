@@ -227,7 +227,7 @@ then reads missing, and no deploy re-enables it.
 
 **The operator's, once, as root:** the monitor (3,600 s, 5,400 s grace), its id in `monitor`;
 its key at `/etc/replicator/status-checkin.key`, `root:root 0400`, read only through
-`LoadCredential=`; the `tag:status:9000` rule ([tailscale.md](reference/tailscale.md)). Prove
+`LoadCredential=` (the `co-replicator` tenant's, which the disk sensor sends too: status#170); the `tag:status:9000` rule ([tailscale.md](reference/tailscale.md)). Prove
 the channel with `--test-alert` ([COMMANDS.md](COMMANDS.md#deploy)). GitHub is read
 anonymously: 60 requests an hour per address, the deploy's CI gate included.
 
