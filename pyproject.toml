@@ -929,6 +929,8 @@ exclude = ["skills-vendor/"]
 # missing here, not a script a unit runs through /bin/bash: add those by hand.
 [tool.deploying-releases.drift]
 repo = "CannObserv/replicator"
+# co-replicator-drift, tenant co-replicator (CannObserv/status#170). Not a secret.
+monitor = "01M93WY0XB12QZRNE735VHDBHX"
 runtime_paths = [
     "src/*",
     "deploy/replicator*",
