@@ -56,7 +56,8 @@ HOST_CONFIGS=(
   "system.slice.d/replicator-memory.conf=/etc/systemd/system/system.slice.d/replicator-memory.conf"
   "tailscaled.service.d/memory.conf=/etc/systemd/system/tailscaled.service.d/memory.conf"
 )
-ENABLE_NEW=()
+# The drift timer (#288), once: its co-status monitor existed first (DEPLOYMENT.md).
+ENABLE_NEW=(replicator-drift.timer)
 # Zero spares. The core keeps the live release and the one it replaced whatever
 # KEEP says, so a one-step rollback needs none, and any older deployable commit
 # rebuilds (`scripts/deploy.sh <sha12>`). Chosen on the 20 GiB root, where two

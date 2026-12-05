@@ -899,8 +899,9 @@ module-root = ""
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-# The installed co-pypi minter is a marked copy: a --fix or format would break its marker.
-extend-exclude = ["skills-vendor/", "scripts/co_pypi_token.py"]
+# The installed co-pypi minter and drift check are marked copies: a --fix or format
+# would break their markers.
+extend-exclude = ["skills-vendor/", "scripts/co_pypi_token.py", "scripts/deploy_drift.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "W", "UP", "B904", "PLC0415", "FAST", "ASYNC"]
@@ -916,3 +917,25 @@ known-first-party = ["src"]
 # signal. Mirrors ruff's skills-vendor/ exclude.
 [tool.ty.src]
 exclude = ["skills-vendor/"]
+
+# The drift check (deploying-releases' references/drift.md, #288): hourly, does the
+# live release lag main in code that runs? repo and workflow are the deploy hooks'
+# GITHUB_REPO and CI_WORKFLOW. runtime_paths is explicit, not scripts/*: a dev-only
+# script (seed_*.py, rcli.sh, load_env.sh) never reaches production, and an edit
+# to one would alert. pyproject.toml and uv.lock always count. What a release runs:
+# the worker and its units; the units' ExecStartPre and OnFailure= scripts; the
+# browser exec wrapper (src/worker/browser.py); patching-hosts' scripts.inflight;
+# the check itself. The copied test catches a unit's python or -m module that is
+# missing here, not a script a unit runs through /bin/bash: add those by hand.
+[tool.deploying-releases.drift]
+repo = "CannObserv/replicator"
+runtime_paths = [
+    "src/*",
+    "deploy/replicator*",
+    "scripts/__init__.py",
+    "scripts/browser_exec.sh",
+    "scripts/check_redis_floor.sh",
+    "scripts/deploy_drift.py",
+    "scripts/inflight.py",
+    "scripts/notify_failure.sh",
+]
