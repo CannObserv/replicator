@@ -65,3 +65,18 @@ def test_the_manifest_names_the_pin():
     ]
     assert len(descriptions) == 1, "one manifest artifact describes the co-core pins"
     assert f"pins ({the_pin()} since" in descriptions[0]
+
+
+def test_the_floor_carries_the_fetch_wait():
+    """0.54.2 adds ``ContentFetchCommand.wait`` (cannobserv#820), which #285 honours.
+
+    Under ``extra="ignore"`` an older wheel decodes a command and drops the field, so
+    a browser fetch stores the document at ``load``: the false change ``wait`` exists
+    to prevent, and nothing fails. The floor is what makes that skew unreachable.
+    """
+    from co_core.pure.models.changes import ContentFetchCommand
+
+    floor = re.fullmatch(r">=(\d+)\.(\d+)\.(\d+),<.*", the_pin())
+    assert floor, the_pin()
+    assert tuple(map(int, floor.groups())) >= (0, 54, 2), the_pin()
+    assert "wait" in ContentFetchCommand.model_fields
