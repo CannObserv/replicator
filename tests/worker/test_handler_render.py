@@ -11,6 +11,7 @@ import pytest
 
 from src.core.errors import FailureReason, PermanentFetchError, TransientFetchError
 from src.storage.sweeper import BlobUsage
+from src.worker.browser import Wait
 from src.worker.pacing import HostPacer
 from tests.worker.conftest import FakeFetcher, command
 
@@ -120,3 +121,83 @@ async def test_a_render_refusal_comes_before_the_ceiling(handler):
 
     with pytest.raises(PermanentFetchError):
         await handler(http, usage=usage, ceiling_bytes=1)(command(render="pdf"))
+
+
+# --------------------------------------------------------------------------- wait (#285)
+
+
+@pytest.mark.parametrize("render", [None, "http"])
+async def test_a_wait_beside_a_plain_request_is_refused(handler, render):
+    """co-core's rule (cannobserv#820): refused, not ignored. A plain request has no page."""
+    await assert_refused(
+        handler,
+        command(render=render, wait={"kind": "networkidle"}),
+        match=rf"wait beside render={render!r}: a plain request has no page to wait on$",
+    )
+
+
+async def test_the_render_rules_come_before_the_wait_rule(handler):
+    """co-core orders the wait rule after every header rule; the earlier message wins."""
+    await assert_refused(
+        handler, command(render="pdf", wait={"kind": "networkidle"}), match="render='pdf'"
+    )
+    await assert_refused(
+        handler,
+        command(render="browser", headers={"If-None-Match": '"a"'}, wait={"kind": "bogus"}),
+        match="a validator",
+    )
+
+
+@pytest.mark.parametrize(
+    ("wait", "timeout_seconds", "match"),
+    [
+        ({"kind": "screenshot-now"}, None, "wait kind 'screenshot-now' is not one of"),
+        ({"kind": "selector", "selector": " "}, None, "a selector wait needs a selector"),
+        ({"kind": "delay", "seconds": 0}, None, "finite number of seconds over zero"),
+        (
+            {"kind": "delay", "seconds": 30.5},
+            None,
+            r"a 30\.5s delay is over the 30s browser fetch's wait bound$",
+        ),
+        # The command's own bound, not the default: timeout_seconds bounds each stage.
+        ({"kind": "delay", "seconds": 10}, 5, r"a 10s delay is over the 5s browser fetch"),
+    ],
+)
+async def test_an_unusable_wait_under_browser_is_refused(handler, wait, timeout_seconds, match):
+    await assert_refused(
+        handler,
+        command(render="browser", wait=wait, timeout_seconds=timeout_seconds),
+        match=match,
+    )
+
+
+@pytest.mark.parametrize(
+    ("wait", "expected"),
+    [
+        (None, None),
+        ({"kind": "networkidle"}, Wait("networkidle")),
+        ({"kind": "selector", "selector": "#ready"}, Wait("selector", selector="#ready")),
+        ({"kind": "delay", "seconds": 30}, Wait("delay", seconds=30.0)),
+    ],
+)
+async def test_a_browser_commands_wait_reaches_the_browser_fetcher(handler, wait, expected):
+    http, browser = FakeFetcher(), FakeFetcher()
+
+    await handler(http, browser_fetcher=browser)(command(render="browser", wait=wait))
+
+    assert browser.waits == [expected]
+    assert len(browser.effects) == 1 and http.effects == []
+
+
+@pytest.mark.parametrize(
+    ("wait", "logged"), [(None, None), ({"kind": "networkidle"}, "networkidle")]
+)
+async def test_the_stored_line_names_the_wait_beside_the_render(handler, caplog, wait, logged):
+    """Capture's field, on fetch's success line (design decision 7)."""
+    with caplog.at_level("INFO", logger="src.worker.handler"):
+        await handler(FakeFetcher(), browser_fetcher=FakeFetcher())(
+            command(render="browser", wait=wait)
+        )
+
+    (record,) = [r for r in caplog.records if r.getMessage().startswith("stored a blob")]
+    assert (record.render, record.wait) == ("browser", logged)

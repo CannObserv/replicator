@@ -23,12 +23,14 @@ from src.worker.browser import (
     BrowserKilledError,
     DestinationRefusedError,
     DocumentTooLargeError,
+    InvalidSelectorError,
     Loaded,
     LoadRequest,
     NavigationFailedError,
     NavigationImpossibleError,
     NotADocumentError,
     RenderDeadlineError,
+    Wait,
     WaitTimeoutError,
 )
 from src.worker.browser_fetch import BrowserFetcher
@@ -264,3 +266,57 @@ async def test_the_deadline_under_browser_is_unclassified_not_transient(
 
     with pytest.raises(RenderDeadlineError, match="0.05"):
         await browser_handler(loader)(command(render="browser"))
+
+
+# --------------------------------------------------------------------------- wait (#285)
+
+
+async def test_the_load_carries_the_commands_wait(browser_handler):
+    loader = FakeLoader()
+
+    await browser_handler(loader)(
+        command(render="browser", wait={"kind": "selector", "selector": "#t"}, timeout_seconds=9)
+    )
+
+    (request,) = loader.requests
+    assert request.wait == Wait("selector", selector="#t")
+    assert request.max_wait_seconds == 9
+
+
+@pytest.mark.parametrize("stage", ["networkidle", "selector"])
+async def test_an_unmet_condition_is_wait_timeout_and_nothing_is_stored(
+    browser_handler, fake_redis, tmp_path, stage
+):
+    """Terminal, as on capture: the page as it stood is the false change (cannobserv#820)."""
+    loader = FakeLoader(error=WaitTimeoutError(stage, 30))
+
+    with pytest.raises(PermanentFetchError, match=f"{stage} not reached within 30s") as closed:
+        await browser_handler(loader)(
+            command(render="browser", wait={"kind": stage, "selector": "#t"})
+        )
+
+    assert closed.value.reason is FailureReason.WAIT_TIMEOUT
+    assert closed.value.status_code is None
+    assert await published_facts(fake_redis) == []
+    assert not [p for p in tmp_path.rglob("*") if p.is_file()]
+
+
+async def test_an_unmet_load_stays_unclassified_even_with_a_wait(browser_handler):
+    """The asymmetry, kept (design decision 4): only the condition is ``wait_timeout``."""
+    loader = FakeLoader(error=WaitTimeoutError("load", 30))
+
+    with pytest.raises(WaitTimeoutError):
+        await browser_handler(loader)(command(render="browser", wait={"kind": "networkidle"}))
+
+
+async def test_a_selector_the_browser_rejects_is_invalid_request_options(browser_handler):
+    """Operator call 11A: capture's token, though it arrives after the navigation."""
+    loader = FakeLoader(error=InvalidSelectorError('while parsing css selector "<<"'))
+
+    with pytest.raises(PermanentFetchError, match="selector") as refused:
+        await browser_handler(loader)(
+            command(render="browser", wait={"kind": "selector", "selector": "<<"})
+        )
+
+    assert refused.value.reason is FailureReason.INVALID_REQUEST_OPTIONS
+    assert refused.value.status_code is None
