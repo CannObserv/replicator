@@ -194,9 +194,8 @@ done
 # Disposal, once a frame is triaged and its command closed. One entry at a
 # time by id, which is the whole point of the XDEL selector
 # (INFRASTRUCTURE.md): a drain cannot become a
-# wipe. Resting state for every queue is 0 — content.persist.dlq at 0 when its
-# stream was created, 2026-09-26; the other two verified 2026-09-11, both at
-# XLEN 0 (broker#12). The id comes from the XRANGE above.
+# wipe. Resting state for every queue is 0 (broker#12). The id comes from the
+# XRANGE above.
 ENTRY_ID=1789074122299-0
 rcli XDEL content.replicate.dlq "$ENTRY_ID"
 
@@ -423,6 +422,13 @@ scripts/deploy.sh --verify <sha12>                      # restart and verify a b
 journalctl -t replicator-deploy -n 20                   # what the deploys did
 readlink /srv/replicator/live; cat /run/replicator/build-id.env   # which build is live, and which one started
 bash skills/deploying-releases/scripts/install.sh --check     # the installed core against the vendored skill
+bash skills/deploying-releases/scripts/install.sh --drift --check   # and the drift check's
+
+# The drift check (#288): its runs, then one deliberate alert.
+journalctl -u replicator-drift -n 5 -o cat
+sudo systemd-run --wait --pipe -p DynamicUser=yes -p WorkingDirectory=/srv/replicator/live \
+  -p LoadCredential=status-checkin-key:/etc/replicator/status-checkin.key \
+  /srv/replicator/live/.venv/bin/python scripts/deploy_drift.py --test-alert
 
 bash scripts/notify_failure.sh replicator.service       # what OnFailure= runs; records, never dispatches unset
 
@@ -431,9 +437,7 @@ sudo install -D -m 644 deploy/tailscaled.service.d/memory.conf /etc/systemd/syst
 sudo install -D -m 644 deploy/system.slice.d/replicator-memory.conf /etc/systemd/system/system.slice.d/replicator-memory.conf
 sudo systemctl daemon-reload
 sudo systemctl restart tailscaled                       # its OOMScoreAdjust= applies at exec only (#113)
-# Without the two drop-ins tailscaled sits at adj 0 and both MemoryLow= are
-# inert, and only the live checks in tests/test_deploy.py notice. The others
-# and their reload: DEPLOYMENT.md's lifecycle table.
+# Without them both MemoryLow= are inert. The others: DEPLOYMENT.md's lifecycle table.
 diff /etc/systemd/system/tailscaled.service.d/memory.conf deploy/tailscaled.service.d/memory.conf
 diff /etc/systemd/system/system.slice.d/replicator-memory.conf deploy/system.slice.d/replicator-memory.conf
 diff /etc/needrestart/conf.d/replicator.conf deploy/needrestart.conf.d/replicator.conf
@@ -442,7 +446,5 @@ diff /etc/sysctl.d/99-co-replicator-memory.conf deploy/99-co-replicator-memory.c
 
 sudo journalctl -u replicator -f
 journalctl -t replicator -n 20                          # its ExecStartPre lines too (#276)
-journalctl -t replicator-failure                        # what the OnFailure= handler reported
-# NOT -u replicator-failure-notify@replicator.service: %n keeps the suffix, so
-# it matches nothing. SyslogIdentifier= is why -t works.
+journalctl -t replicator-failure                        # what OnFailure= reported; never -u (%n doubles the suffix)
 ```

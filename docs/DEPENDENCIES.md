@@ -100,6 +100,22 @@ Pin the current minor — `>=0.54.2,<0.55`, on all three. The **patch** floor is
 
 **Diff the import closure before every pin move**, a single minor included: #136 needed it for one. The version distance is not the risk, the moved surface is, and the import lines are not the surface. At 0.19 → 0.36 (#140), `changes.py`'s import of `extract.canonical` brought in the `pure/extract` package, which had changed (cannobserv#523), and no import line in Replicator names it. `scripts/co_core_closure_diff.py OLD NEW` (#145) walks the closure from `src/` and `scripts/` through all three wheels at each version, fetched first ([Moving the pin](#moving-the-pin)). It prints the counts, a verdict per file that isn't identical, the Requires-Dist delta and the closure's third-party imports, and `--diff` adds each changed file's code diff. Paste the report into the pin comment and write the reasons around it by hand. `version-only` and `docstrings-only` need no reading. `changed` does, a model under `extra="ignore"` above all. `added` and `removed` are modules joining or leaving the closure. An **Unresolved imports** line names a module that is imported but isn't in the wheel, which fails at import. A **Not parsed** line names a file whose imports the walk couldn't follow. Each prints only when there's something to list. The walk follows `TYPE_CHECKING` imports and lists dynamic ones without following them. At 0.54.1 that's co-core-sync's two lazy `__getattr__` sites in `drivers/` and `drivers/blobstore/`. Both are expected, because each target is named again under `TYPE_CHECKING`. A new site whose targets aren't named there is a gap to read by hand. Flags: `--root`, `--package`, `--wheels` (required); the defaults are this repo's.
 
+### Required fields make a co-core bump a two-repo deploy
+
+A half-deployed cluster does not degrade, it dead-letters: a Replicator on the
+new wheel fails `from_wire` on any command from an issuer still on the old one,
+and that failure destroys the `command_id` correlator before any fact can name
+it. The two sides may be worked in parallel; they must land together.
+
+0.8.0 did this with `info_source_id` (#28), shipped with
+[CannObserv/watcher#252](https://github.com/CannObserv/watcher/issues/252). The
+wire was pre-production then, so `schema_version` stayed 1 and the v1 messages
+were discarded rather than branched on: `content.fetch`, `content.blobs` and
+**both `.dlq` streams** were flushed first — a v1 dead-letter cannot be replayed
+under 0.8.0 — plus `replicator:cmd:*` where a `command_id` would be reused.
+**Not** `content.fetch-policy`: a groupless state stream, whose flush leaves every
+worker with an empty policy map until the next republish.
+
 ## The build backend's bound, and CI's uv
 
 `[build-system]` requires `uv_build>=0.13.0,<0.14`: **one minor, the host's uv's.**
