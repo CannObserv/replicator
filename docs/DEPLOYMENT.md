@@ -17,7 +17,7 @@ The design, its decisions and the measured disk budget: [the #151 design doc](pl
 
 ## Releases (#151)
 
-Both units run `/srv/replicator/live`, a link into `releases/<sha12>`: a read-only,
+Every unit runs `/srv/replicator/live`, a link into `releases/<sha12>`: a read-only,
 root-owned `git archive` of one commit on `origin/main`, with its own venv
 (`uv sync --locked --no-dev`, through `scripts/co-pypi.sh`). **Nothing done in the
 checkout reaches the service** until `scripts/deploy.sh` puts it there: not its
@@ -202,8 +202,34 @@ world-readable, so `-m browser` still runs as `exedev`.
 - Install a host config. The five in `deploy/` (`HOST_CONFIGS` in the hooks) are
   compared after every deploy and named when they differ; the operator installs
   them, with the commands below.
-- Enable a new unit (`ENABLE_NEW` is empty), or remove one the release lacks.
+- Enable a unit it didn't just add (`ENABLE_NEW` names the drift timer, [below](#the-drift-check-288)),
+  or remove one the release lacks.
 - Restart anything under `--no-restart`.
+
+### The drift check (#288)
+
+**`replicator-drift.timer` asks hourly whether live lags `main` in code that runs**, and
+checks in to a co-status monitor: `ok`, or `alert` once code has waited past the 8 h grace
+(or live is off `main`, or unstamped). When GitHub can't answer, the key is missing or
+co-status refuses, it exits 1 and sends nothing, so the monitor reads missing. It is
+deploying-releases' v1 ([drift.md](../skills/deploying-releases/references/drift.md): every
+verdict and exit), adopted unmodified: `install.sh --drift` installs `scripts/deploy_drift.py`,
+which reads `pyproject.toml`'s `[tool.deploying-releases.drift]`, and
+`tests/deploy/test_deploy_drift.py` holds both.
+
+**`runtime_paths` is explicit:** `src/`, the `deploy/replicator*` units and the scripts a
+release runs, so a test, doc or dev-only script never alerts. `uv.lock` always counts: a merged
+dev-group bump alerts until it's deployed. **The copied test misses a script a unit runs
+through `/bin/bash`:** add a new one by hand.
+
+**To keep a lag on purpose,** `sudo systemctl disable --now replicator-drift.timer`. The monitor
+then reads missing, and no deploy re-enables it.
+
+**The operator's, once, as root:** the monitor (3,600 s, 5,400 s grace), its id in `monitor`;
+its key at `/etc/replicator/status-checkin.key`, `root:root 0400`, read only through
+`LoadCredential=` (the `co-replicator` tenant's, which the disk sensor sends too: status#170); the `tag:status:9000` rule ([tailscale.md](reference/tailscale.md)). Prove
+the channel with `--test-alert` ([COMMANDS.md](COMMANDS.md#deploy)). GitHub is read
+anonymously: 60 requests an hour per address, the deploy's CI gate included.
 
 ## Server Lifecycle
 
@@ -216,7 +242,7 @@ world-readable, so `-m browser` still runs as `exedev`.
 | Which build is live | `readlink /srv/replicator/live`, `cat /run/replicator/build-id.env`, or the `"worker ready"` line's `build` |
 | Testing a worktree/branch | `uv run python -m src.worker.main` (set distinct `REPLICATOR_CONSUMER_NAME` **and** `REPLICATOR_REPLICATE_CONSUMER_NAME` — **required** while the service runs, since #77 makes both loops derive the names the unit registers under). It builds no provider writer: see [the release check](#the-release-check--only-a-release-builds-a-writer-52-151) |
 | Debugging the live service | `journalctl -u replicator -f` (`exedev` reads the system journal through `adm`) |
-| After editing either unit in `deploy/` | Merge it and deploy: the core installs every unit that differs, `daemon-reload`s, and restarts the worker (never the handler, a template nothing runs until a unit fails) |
+| After editing a unit in `deploy/` | Merge it and deploy: the core installs every unit that differs, `daemon-reload`s, and restarts the worker (never the handler, a template nothing runs until a unit fails) |
 | After editing `deploy/99-co-replicator-memory.conf` | `sudo cp deploy/99-co-replicator-memory.conf /etc/sysctl.d/ && sudo sysctl --system` — **`sysctl --system`, not `daemon-reload`**, which does not read this file |
 | After editing `deploy/tailscaled.service.d/memory.conf` | `sudo install -D -m 644 deploy/tailscaled.service.d/memory.conf /etc/systemd/system/tailscaled.service.d/memory.conf && sudo systemctl daemon-reload && sudo systemctl restart tailscaled` — the **restart** is for `OOMScoreAdjust=`, which applies at exec; read `/proc/$(systemctl show -p MainPID --value tailscaled)/oom_score_adj`, never `systemctl show -p OOMScoreAdjust`. It drops the tailnet briefly — 3 s on 2026-09-24, and the worker logged nothing |
 | After editing `deploy/system.slice.d/replicator-memory.conf` | `sudo install -D -m 644 deploy/system.slice.d/replicator-memory.conf /etc/systemd/system/system.slice.d/replicator-memory.conf && sudo systemctl daemon-reload` — **no restart**; read `/sys/fs/cgroup/system.slice/memory.low` |
@@ -246,7 +272,7 @@ deployed is not drift. A hand edit under `/etc/systemd/system` is.
 
 **Eight starts in two hours, and an iterative session will spend them.** `StartLimitIntervalSec=7200` with `StartLimitBurst=8` is sized against `worst_case_outage_seconds` so a permanently unreachable Redis surfaces as a *stopped unit* rather than a hot restart loop. The cost is that a ninth `systemctl restart` inside two hours — ordinary when shipping several commits in one sitting — fails with `Start request repeated too quickly` and `Result: start-limit-hit`, which reads as a broken deploy and is not one: the previous instance stops cleanly and logs `worker stopped` on its way out. `sudo systemctl reset-failed replicator` clears the counter; then `start` as normal. Check `systemctl status` for `start-limit-hit` before debugging the build — #77 hit this twice in one session.
 
-**Why eight and not three (#94, #134).** Three starts absorbed 30 minutes of broker outage. On 2026-09-16 the broker was away for 58, and the only reason this unit was not asked to survive the whole of it is that the network degraded from ~14:28 while the worker's cycles did not fail *continuously* until ~15:00. #94 raised it to six, sized at `worst_case_outage_seconds` (~10 min) a start — an upper bound. Against a broker that refuses instantly a start absorbs only its backoff waits, ~7.5 min, with ~35 s of `RestartSec` and floor-check wait between starts. The burst counts every start, the deploy that started the running worker included, so an outage within two hours of a deploy gets one restart fewer: six covered ~48 min at that floor, seven ~56, eight ~64 (#134). `tests/test_deploy.py` pins that floor, not the ceiling, against `WORST_OBSERVED_CLUSTER_OUTAGE_SECONDS` — the worst outage this cluster has actually had — rather than against internal consistency alone. Raise that constant when a worse one happens and the test will tell you whether the unit still covers it. Before #133, later starts exited on their first `ensure_group` (six absorbed ~12 min). Widening the fuse is safer than it was, because the other half finally exists: before #94 a unit that gave up was discovered by whoever next looked, and a longer fuse on a silent failure would be the wrong trade.
+**Why eight and not three** (#94, #134), and the outage `tests/test_deploy.py` holds it to: [FAILURE-NOTIFICATION.md](FAILURE-NOTIFICATION.md#why-the-unit-gives-up-after-eight-starts-94-134).
 
 Rehearse reconnection before changing the start budget — the loop's half in pytest, systemd's in `scripts/rehearse_reconnect.sh`: [TESTING.md](TESTING.md#rehearsing-reconnection).
 
@@ -293,22 +319,6 @@ unpushed commits, after a 2026-08-14 restart deployed a feature branch. That gua
 turned a mis-deploy into a failed start, which is still an outage (#94). It was
 deleted, not ported: the release is the evidence now, and the git verdicts it drew
 could not be asked of a tree with no `.git`.
-
-### Required fields make a co-core bump a two-repo deploy
-
-A half-deployed cluster does not degrade, it dead-letters: a Replicator on the
-new wheel fails `from_wire` on any command from an issuer still on the old one,
-and that failure destroys the `command_id` correlator before any fact can name
-it. The two sides may be worked in parallel; they must land together.
-
-0.8.0 did this with `info_source_id` (#28), shipped with
-[CannObserv/watcher#252](https://github.com/CannObserv/watcher/issues/252). The
-wire was pre-production then, so `schema_version` stayed 1 and the v1 messages
-were discarded rather than branched on: `content.fetch`, `content.blobs` and
-**both `.dlq` streams** were flushed first — a v1 dead-letter cannot be replayed
-under 0.8.0 — plus `replicator:cmd:*` where a `command_id` would be reused.
-**Not** `content.fetch-policy`: a groupless state stream, whose flush leaves every
-worker with an empty policy map until the next republish.
 
 ### Dedupe keys carry a stream segment
 
