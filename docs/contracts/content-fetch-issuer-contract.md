@@ -82,7 +82,8 @@ never on the envelope key. What its value *is* for:
 | `info_source_id` | `str` | **Required.** The domain object this fetch is for. Echoed onto both facts, read by nothing here (#28) |
 | `headers` | `dict[str, str] \| None` | **Honoured since #11.** Merged over the fetcher's defaults, issuer wins. Guards below |
 | `timeout_seconds` | `float \| None` | **Honoured since #11.** Seconds, **per operation** — the connect, and each read separately — not the whole fetch; bounded above. `None` = the driver default. The whole fetch has its own ceiling, the operator's (#104) |
-| `render` | `str \| None` | **Honoured since #63** (co-core ≥ 0.40.1). `None` / `"http"` = today's fetch; `"browser"` stores the page's DOM at `load`. Its refusals and outcomes: [the reference](content-fetch-issuer-reference.md#render-the-browser-mode-63) |
+| `render` | `str \| None` | **Honoured since #63** (co-core ≥ 0.40.1). `None` / `"http"` = today's fetch; `"browser"` stores the page's DOM at `load`. Refusals, outcomes: [reference](content-fetch-issuer-reference.md#render-the-browser-mode-63) |
+| `wait` | `CaptureWait \| None` | **Honoured since #285** (co-core ≥ 0.54.2). `"browser"` only: a condition after `load`; unmet, `wait_timeout`, nothing stored. [reference](content-fetch-issuer-reference.md#wait-the-condition-after-load-285) |
 
 > **`occurred_at` must carry a timezone.** An `AwareDatetime` on every payload since co-core
 > v0.7.2 (cannobserv#273): a **naive** value is rejected rather than assumed to be UTC, which would
@@ -98,13 +99,13 @@ byte — so an issuer that sends neither is unaffected by any of this. Two rules
 
 - **Everything on the refusal list is refused, not adjusted.** A refusal is a terminal
   `fetch_failed` · `invalid_request_options` plus the DLQ, arriving **before any request goes
-  out** — a refused command never reaches the origin at all.
+  out** — a refused command never reaches the origin at all, bar one: a `wait` selector the browser
+  rejects (#285).
 - **Neither field touches identity.** `command_id` remains the sole dedupe key and correlator: two
   commands differing only in options are two fetch occasions, and a *redelivery* carrying different
   options is still the same command.
 
-The refusal list itself — hop-by-hop and derived headers, the rules on names and values, the
-ceilings, the timeout bounds, the header-name folding rule, and the reasoning behind each — is in
+The refusal list itself, and the reasoning behind each rule, is in
 [the reference](content-fetch-issuer-reference.md#request-options-what-replicator-will-send-and-what-it-refuses-11).
 
 `credential_headers` (#216) carries **references, never values**, resolved only where the operator
