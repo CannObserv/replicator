@@ -285,3 +285,16 @@ async def test_a_redirect_hops_verify_failure_names_the_hop(handler, fake_redis,
 
     assert f"redirected to {hop}" in str(caught.value)
     assert str(caught.value).startswith(PUBLIC_URL)
+
+
+async def test_a_verify_failure_without_its_attributes_keeps_its_message(
+    handler, fake_redis, monkeypatch
+):
+    """CR 3: only ``_ssl`` sets ``verify_code``/``verify_message``; a hand-built one lacks both."""
+    bare = ssl.SSLCertVerificationError(1, "[SSL: CERTIFICATE_VERIFY_FAILED] built elsewhere")
+    error = as_httpx_raises_it(bare)
+    monkeypatch.setattr(httpx, "AsyncHTTPTransport", lambda: httpx.MockTransport(raising(error)))
+
+    async with build_fetch_client(get_settings()) as client:
+        with pytest.raises(CertificateVerifyError, match="built elsewhere"):
+            await handler(AsyncFetchDriver(client))(command(url=PUBLIC_URL))

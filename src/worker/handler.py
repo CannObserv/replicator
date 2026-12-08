@@ -826,9 +826,12 @@ def _raise_if_unverified(url: str, exc: BaseException) -> None:
     link: BaseException | None = exc
     while link is not None and id(link) not in seen:
         if isinstance(link, ssl.SSLCertVerificationError):
+            # Only ``_ssl`` sets these two; a verify error built elsewhere has neither (CR 3).
+            code = getattr(link, "verify_code", None)
+            message = getattr(link, "verify_message", None) or str(link)
             raise CertificateVerifyError(
                 f"{url}{_failing_hop(url, exc)}: the origin's TLS certificate failed "
-                f"verification (verify_code {link.verify_code}: {link.verify_message})"
+                f"verification (verify_code {code}: {message})"
             ) from exc
         seen.add(id(link))
         link = link.__cause__ if link.__cause__ is not None else link.__context__
