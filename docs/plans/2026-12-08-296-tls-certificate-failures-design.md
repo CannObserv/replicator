@@ -173,7 +173,7 @@ unbounded run of warnings. No new log line.
   - Row `:159` (the transient row) excludes certificate failures.
   - Row `:161` (the unclassified row) gains "a TLS certificate that fails verification (#296)".
   - `:180` already counts the unclassified row among the closing ones, so it stays.
-  - The "still retrying" paragraph at `:248` gets the same exclusion.
+  - The "still retrying" paragraph at `:248` is left alone: the doc is at 9986 of its 10000-token budget, and row `:159` already excludes the case.
 - **`docs/STREAMS.md` and `docs/CONVENTIONS.md`: no change.** STREAMS' fetch-outcomes line
   classifies by status only, and CONVENTIONS' classification bullets are about broker errors.
 - **The issuer reference: no edit**, since it's over budget (#294) and the browser sentence becomes
