@@ -1,7 +1,7 @@
 ---
 title: TLS certificate failures on the fetch path — bounded, not transient
 date: 2026-12-08
-status: proposed — awaiting the operator's call (A / B / C)
+status: approved 2026-12-08 (B; recovery split to #298)
 issue: "#296 (epic #154)"
 ---
 

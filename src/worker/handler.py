@@ -798,6 +798,42 @@ def _invalid_options(detail: str) -> PermanentFetchError:
     )
 
 
+class CertificateVerifyError(RuntimeError):
+    """The origin's TLS certificate failed verification (#296).
+
+    Not transient, which would retry it forever: the origin sends the same chain on
+    every retry until its operator fixes it, and each pending retry held the patching
+    gate (#131) and told the issuer nothing. Not terminal either, which would close a
+    whole host's fetches at once on a fault of *this* host's (a broken trust store, a
+    skewed clock) and blame every origin. Left unclassified, so the delivery ceiling
+    closes it ``handler_error``: the browser path's rule for ``ERR_CERT_*`` (#138 CR 15),
+    and ``RenderDeadlineError``'s pattern.
+
+    Covers every ``verify_code`` (an incomplete chain, expired, self-signed, an
+    untrusted root, a hostname mismatch) and only ``ssl.SSLCertVerificationError``: a
+    plain handshake ``ssl.SSLError`` includes the EOF and reset cases, which are transient.
+    """
+
+
+def _raise_if_unverified(url: str, exc: BaseException) -> None:
+    """Raise :class:`CertificateVerifyError` if a verify failure is anywhere in ``exc``'s chain.
+
+    Walks ``__context__`` as well as ``__cause__``: httpcore's pool re-raises its
+    ``ConnectError`` ``from None``, so the ssl error survives as context alone
+    (measured for #296, httpcore 1.0.9).
+    """
+    seen: set[int] = set()
+    link: BaseException | None = exc
+    while link is not None and id(link) not in seen:
+        if isinstance(link, ssl.SSLCertVerificationError):
+            raise CertificateVerifyError(
+                f"{url}: the origin's TLS certificate failed verification "
+                f"(verify_code {link.verify_code}: {link.verify_message})"
+            ) from exc
+        seen.add(id(link))
+        link = link.__cause__ if link.__cause__ is not None else link.__context__
+
+
 async def _fetch(
     fetcher: Fetcher,
     command: ContentFetchCommand,
@@ -825,6 +861,9 @@ async def _fetch(
     to ``ReadError``, and is not mounted here: its re-sends and ``Retry-After``
     sleeps would hit the origin behind the host pacer's back and duplicate the
     reclaim's retry, and its own deadline would compete with this one.
+
+    **A certificate that fails verification is not (#296):** :class:`CertificateVerifyError`,
+    left to the delivery ceiling, from either arm.
 
     **The whole fetch runs under one deadline (#104).** ``options.timeout`` is
     httpx's, and httpx applies it per operation — connect, pool, write, and each
@@ -858,8 +897,10 @@ async def _fetch(
             f"{command.url} is not fetchable: {exc}", reason=FailureReason.NOT_FETCHABLE
         ) from exc
     except httpx.HTTPError as exc:
+        _raise_if_unverified(command.url, exc)
         raise TransientFetchError(f"{command.url} failed to fetch: {exc}") from exc
     except ssl.SSLError as exc:
+        _raise_if_unverified(command.url, exc)
         raise TransientFetchError(f"{command.url} failed over TLS: {exc}") from exc
     except TimeoutError as exc:
         if not deadline.expired():
