@@ -803,7 +803,7 @@ dependencies = [
     "cryptography>=50.0.0,<51",
     "fastapi>=0.165.0,<1",
     "pydantic>=2.14.4,<3",
-    "pydantic-settings>=2.16.3,<3",
+    "pydantic-settings>=2.16.4,<3",
     "python-json-logger>=4.2.0,<5",
     "python-ulid>=4.2.0,<5",
     # Viewport capture's renderer (#138). **Pinned exact, not a range**: each
