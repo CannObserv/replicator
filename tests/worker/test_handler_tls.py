@@ -221,18 +221,26 @@ async def _process_a_verify_failure(handler, fake_redis, consumer, settings, mon
 
 
 async def test_below_the_ceiling_a_verify_failure_retries_silently(
-    handler, fake_redis, consumer, settings, monkeypatch
+    handler, fake_redis, consumer, settings, monkeypatch, caplog
 ):
-    """An origin fixed within the ceiling's window still succeeds."""
+    """An origin fixed within the ceiling's window still succeeds.
+
+    The journal line is the assertion that tells this apart from the transient arm
+    (CR 2): both return ``RETRY`` with nothing reported, and only one ever stops.
+    """
     reports = collected_reports()
 
-    outcome = await _process_a_verify_failure(
-        handler, fake_redis, consumer, settings, monkeypatch, reports
-    )
+    with caplog.at_level("WARNING", logger="src.worker.loop"):
+        outcome = await _process_a_verify_failure(
+            handler, fake_redis, consumer, settings, monkeypatch, reports
+        )
 
     assert outcome is Outcome.RETRY
     assert reports.reports == []
     assert await fake_redis.xlen(dlq_name(TOPIC)) == 0
+    messages = [record.message for record in caplog.records]
+    assert "unclassified failure — leaving the message pending for redelivery" in messages
+    assert not any(message.startswith("transient failure") for message in messages)
 
 
 async def test_at_the_ceiling_a_verify_failure_closes_as_handler_error(
