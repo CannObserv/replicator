@@ -308,3 +308,128 @@ async def test_a_verify_failure_without_its_attributes_keeps_its_message(
     async with build_fetch_client(get_settings()) as client:
         with pytest.raises(CertificateVerifyError, match="built elsewhere"):
             await handler(AsyncFetchDriver(client))(command(url=PUBLIC_URL))
+
+
+# --------------------------------------------------------------------------- #298
+#
+# An incomplete chain (codes 20 and 2) is handed to the AIA completer once; if it
+# learned anything the fetch is retried once, inside the same deadline. Every other
+# verify failure is #296's, untouched.
+
+
+class FakeCompleter:
+    """``ChainCompleter``'s seam: learns ``learns`` certificates per call, and records it."""
+
+    def __init__(self, learns: int) -> None:
+        self.learns = learns
+        self.calls: list[tuple[str, int]] = []
+
+    async def complete(self, host: str, port: int) -> int:
+        self.calls.append((host, port))
+        return self.learns
+
+
+def failing_until_completed(completer: FakeCompleter, code: int, message: str):
+    """The origin fails verification until the completer has learned something."""
+    requests: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        requests.append(str(request.url))
+        if completer.calls and completer.learns:
+            return httpx.Response(200, headers={"content-type": "text/html"}, content=b"<p>ok</p>")
+        raise as_httpx_raises_it(verify_failure(code, message))
+
+    return answer, requests
+
+
+@pytest.mark.parametrize(
+    ("code", "message"),
+    [(20, "unable to get local issuer certificate"), (2, "unable to get issuer certificate")],
+)
+async def test_an_incomplete_chain_is_completed_and_the_fetch_retried_once(
+    handler, fake_redis, monkeypatch, code, message
+):
+    completer = FakeCompleter(learns=1)
+    answer, requests = failing_until_completed(completer, code, message)
+    monkeypatch.setattr(httpx, "AsyncHTTPTransport", lambda **_: httpx.MockTransport(answer))
+
+    async with build_fetch_client(get_settings()) as client:
+        await handler(AsyncFetchDriver(client), completer=completer)(command(url=PUBLIC_URL))
+
+    assert completer.calls == [("93.184.216.34", 443)]
+    assert requests == [PUBLIC_URL, PUBLIC_URL]
+    (fact,) = await published_facts(fake_redis)
+    assert fact.url == PUBLIC_URL
+
+
+async def test_a_chain_the_completer_cannot_complete_stays_296s(handler, fake_redis, monkeypatch):
+    completer = FakeCompleter(learns=0)
+    answer, requests = failing_until_completed(
+        completer, 20, "unable to get local issuer certificate"
+    )
+    monkeypatch.setattr(httpx, "AsyncHTTPTransport", lambda **_: httpx.MockTransport(answer))
+
+    async with build_fetch_client(get_settings()) as client:
+        with pytest.raises(CertificateVerifyError, match="verify_code 20"):
+            await handler(AsyncFetchDriver(client), completer=completer)(command(url=PUBLIC_URL))
+
+    assert completer.calls == [("93.184.216.34", 443)]
+    assert requests == [PUBLIC_URL]
+
+
+@pytest.mark.parametrize(("code", "message"), MEASURED_VERIFY_FAILURES[1:], ids=lambda v: str(v))
+async def test_a_failure_no_intermediate_fixes_is_never_chased(
+    handler, fake_redis, monkeypatch, code, message
+):
+    completer = FakeCompleter(learns=1)
+    error = as_httpx_raises_it(verify_failure(code, message))
+    monkeypatch.setattr(
+        httpx, "AsyncHTTPTransport", lambda **_: httpx.MockTransport(raising(error))
+    )
+
+    async with build_fetch_client(get_settings()) as client:
+        with pytest.raises(CertificateVerifyError, match=f"verify_code {code}"):
+            await handler(AsyncFetchDriver(client), completer=completer)(command(url=PUBLIC_URL))
+
+    assert completer.calls == []
+
+
+async def test_a_retry_that_still_fails_is_not_chased_again(handler, fake_redis, monkeypatch):
+    """One chase and one retry per handle: the completer learned the wrong thing."""
+    completer = FakeCompleter(learns=1)
+    error = as_httpx_raises_it(verify_failure(20, "unable to get local issuer certificate"))
+    monkeypatch.setattr(
+        httpx, "AsyncHTTPTransport", lambda **_: httpx.MockTransport(raising(error))
+    )
+
+    async with build_fetch_client(get_settings()) as client:
+        with pytest.raises(CertificateVerifyError):
+            await handler(AsyncFetchDriver(client), completer=completer)(command(url=PUBLIC_URL))
+
+    assert completer.calls == [("93.184.216.34", 443)]
+
+
+async def test_the_chase_is_for_the_hop_that_failed(handler, fake_redis, monkeypatch):
+    completer = FakeCompleter(learns=0)
+    hop = "https://93.184.216.35:8443/elsewhere"
+    error = as_httpx_raises_it(verify_failure(20, "unable to get local issuer certificate"))
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == PUBLIC_URL:
+            return httpx.Response(302, headers={"location": hop})
+        raise error
+
+    monkeypatch.setattr(httpx, "AsyncHTTPTransport", lambda **_: httpx.MockTransport(answer))
+
+    async with build_fetch_client(get_settings()) as client:
+        with pytest.raises(CertificateVerifyError):
+            await handler(AsyncFetchDriver(client), completer=completer)(command(url=PUBLIC_URL))
+
+    assert completer.calls == [("93.184.216.35", 8443)]
+
+
+def test_an_error_no_client_attached_a_request_to_names_no_hop():
+    """``RequestError.request`` raises until a client attaches one: no hop, not a crash."""
+    from src.worker.handler import _hop
+
+    assert _hop(httpx.ConnectError("raised by a transport alone")) is None

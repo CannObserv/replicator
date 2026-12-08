@@ -52,6 +52,13 @@ def test_the_context_holds_certifis_roots_and_the_bundle():
     assert not context.verify_flags & ssl.VERIFY_X509_PARTIAL_CHAIN
 
 
+def test_a_bundle_with_a_malformed_header_stops_the_build(tmp_path):
+    path = tmp_path / "bundle.pem"
+    path.write_text("# source: https://ccadb.example.test/report\n# certificates: many\n")
+    with pytest.raises(ValueError, match="header is incomplete or malformed"):
+        build_verify_context(path)
+
+
 def test_a_missing_bundle_stops_the_build(tmp_path):
     with pytest.raises(FileNotFoundError):
         build_verify_context(tmp_path / "absent.pem")

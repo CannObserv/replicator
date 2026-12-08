@@ -253,6 +253,7 @@ def handler(fake_redis, tmp_path):
         browser_fetcher=None,
         pacer: HostPacer | None = None,
         credentials: FetchCredentialTable | None = None,
+        completer=None,
     ):
         return build_handler(
             fetcher=fetcher or FakeFetcher(),
@@ -268,6 +269,7 @@ def handler(fake_redis, tmp_path):
             browser_fetcher=browser_fetcher,
             pacer=pacer,
             **({} if credentials is None else {"credentials": credentials}),
+            **({} if completer is None else {"completer": completer}),
         )
 
     return build

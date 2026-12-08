@@ -86,7 +86,7 @@ from src.worker.replicate import build_replicate_handler
 from src.worker.replicate_reporter import build_completion_publisher, build_replicate_reporter
 from src.worker.reporter import build_failure_reporter
 from src.worker.retention import run_sweeper
-from src.worker.tls import verify_context
+from src.worker.tls import ChainCompleter, verify_context
 
 logger = get_logger(__name__)
 
@@ -938,6 +938,8 @@ async def run(
     # client and the pool would leak. Bound here for the same reason ``fetcher``
     # is: the finally must be able to name it however the try failed.
     fetch_client: httpx.AsyncClient | None = None
+    # The AIA completer's issuer client is ours too (#298), for the same reason.
+    completer: ChainCompleter | None = None
     # Bound before the try for the same reason ``fetcher`` is: the finally block
     # below iterates it, and a failure between here and its assignment would
     # raise NameError over the real error.
@@ -951,6 +953,11 @@ async def run(
         # not the driver's to close (CR 1).
         fetch_client = build_fetch_client(settings, verify=verify_context())
         fetcher = AsyncFetchDriver(fetch_client)
+        # On the *same* context (#298): an intermediate it learns from a leaf's AIA
+        # URL is only useful in the store the fetch transport handshakes with.
+        completer = ChainCompleter(
+            verify_context(), blocked=blocked_networks(settings.blocked_destination_cidrs)
+        )
         # Installed inside the try so the handlers are always removed again —
         # outside it, a failure between install and the try would leak global
         # signal state (harmless for a dying process, not for an in-process test).
@@ -1216,6 +1223,7 @@ async def run(
                     # render="browser" (#63). None: parked, never fetched over HTTP.
                     browser_fetcher=browser_fetcher,
                     credentials=fetch_credentials,
+                    completer=completer,
                 ),
                 # The other outcome of a command, on the same stream: an issuer
                 # closes a pending entry off one consumer group either way (#9,
@@ -1349,6 +1357,8 @@ async def run(
             # future co-core that does own an injected client must not find this
             # one already closed out from under it.
             await fetch_client.aclose()
+        if completer is not None:
+            await completer.aclose()
         for alias, writer in writers.items():
             # Ours because we built them: the driver closes the transport it
             # owns, and a client left open holds an HTTP session past shutdown.

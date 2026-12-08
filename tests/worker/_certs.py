@@ -64,9 +64,15 @@ def issue(
     not_after: datetime.datetime | None = None,
     san_ip: str | None = None,
     san_dns: str | None = None,
+    key: ec.EllipticCurvePrivateKey | None = None,
+    basic_constraints: bool = True,
 ) -> Issued:
-    """A certificate for ``common_name``, self-signed when ``issuer`` is ``None``."""
-    key = ec.generate_private_key(ec.SECP256R1())
+    """A certificate for ``common_name``, self-signed when ``issuer`` is ``None``.
+
+    ``key`` reuses another certificate's key: a re-issue of the same CA, which verifies
+    whatever the original signed.
+    """
+    key = key or ec.generate_private_key(ec.SECP256R1())
     subject = _name(common_name)
     builder = (
         x509.CertificateBuilder()
@@ -76,7 +82,6 @@ def issue(
         .serial_number(x509.random_serial_number())
         .not_valid_before(not_before or NOW - datetime.timedelta(hours=1))
         .not_valid_after(not_after or NOW + datetime.timedelta(days=365))
-        .add_extension(x509.BasicConstraints(ca=ca, path_length=None), critical=True)
         .add_extension(
             x509.KeyUsage(
                 digital_signature=True,
@@ -93,6 +98,10 @@ def issue(
         )
         .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), False)
     )
+    if basic_constraints:
+        builder = builder.add_extension(
+            x509.BasicConstraints(ca=ca, path_length=None), critical=True
+        )
     if issuer is not None:
         builder = builder.add_extension(
             x509.AuthorityKeyIdentifier.from_issuer_public_key(issuer.key.public_key()), False

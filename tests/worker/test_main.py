@@ -32,6 +32,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import NoPermissionError
 
 import src.worker.main
+import src.worker.main as main_module
 import src.worker.retention
 from src.core.config import Settings, get_settings
 from src.core.logging import configure_logging
@@ -53,7 +54,7 @@ from src.worker.main import (
     run,
     warn_if_unreachable,
 )
-from src.worker.tls import verify_context
+from src.worker.tls import ChainCompleter, verify_context
 from tests.worker.conftest import make_command, now
 
 
@@ -1966,3 +1967,26 @@ async def test_run_fetches_with_the_shared_verify_context(monkeypatch, fake_redi
 
     assert contexts == [verify_context()]
     assert verify_context().cert_store_stats()["x509_ca"] > 1500
+
+
+async def test_run_hands_the_byte_path_a_completer_on_the_same_context(
+    monkeypatch, fake_redis, tmp_path
+):
+    """A certificate the completer learns is only useful in the context the fetch uses."""
+    monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
+    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    completers = []
+    real = main_module.build_handler
+
+    def recording(**kwargs):
+        completers.append(kwargs.get("completer"))
+        return real(**kwargs)
+
+    monkeypatch.setattr("src.worker.main.build_handler", recording)
+
+    await run(_stopped())
+
+    (completer,) = completers
+    assert isinstance(completer, ChainCompleter)
+    assert completer._context is verify_context()
+    assert completer._client.is_closed, "the completer's issuer client is ours to close"
