@@ -254,13 +254,11 @@ loopback bind.
 The broker runs on its own node (`co-broker`, CannObserv/broker#1) and Replicator on another
 (`co-replicator`, #88), so what holds the line is **per-service Redis ACL users** — who may `XADD`
 to `content.fetch` is a broker grant (CannObserv/broker#2) — and the **Tailscale ACL**, which admits
-only the bus participants to the broker at all. **That grant was wider than declared until
-2026-09-18** (#90): `replicator` could `XADD` the stream too — its read pattern meeting the `+xadd`
-its fact streams need — a gap CannObserv/broker#14 closed with per-service selectors, not a second
-issuer. CannObserv/broker#43 closed the mirror image on 2026-10-06: no producer can take delivery
-in, or `XACK` out of, its consumer's group. This section named "the moment the bus
-spans hosts" as the point where message signing or a URL allowlist becomes the conversation. That
-moment passed, the conversation was #89, and it concluded in **neither of those**:
+only the bus participants to the broker at all. **Until 2026-09-18 that grant was wider than
+declared** (#90): `replicator` could `XADD` the stream too, until CannObserv/broker#14's
+per-service selectors. CannObserv/broker#43 closed the mirror image on 2026-10-06: no producer can take delivery
+in, or `XACK` out of, its consumer's group. Once the bus spanned hosts, #89 weighed message
+signing and a URL allowlist, and chose **neither**:
 
 - **No message signing.** Nothing is added to the frame and there is still no issuer identity on
   it. The grant that is too wide is a *broker* grant, and CannObserv/broker#14's per-service
@@ -290,6 +288,9 @@ the transport, which resolves again. Closing that window means pinning the addre
 connection, which is materially more machinery than the threat justifies while both the tailnet ACL
 and the broker's grants bound who can aim a command at a hostile origin.
 
+**One more request (#298):** to complete a chain, a GET of the CA Issuers URL the origin's
+certificate names: guarded, ≤ 64 KiB, no credentials, nothing stored, as Chromium does under `browser`.
+
 **`headers` widens that capability, and the widening is bounded here rather than by the broker.**
 A bus writer can now attach an arbitrary header — an `Authorization` among them — to a host of its
 own choosing. The trust model is the one above — broker grants, not a signed frame — so the guards
@@ -303,11 +304,11 @@ Two properties an issuer can rely on: a refused command is refused **before** an
 and header **values never reach the journal** — only names are logged, so an `Authorization` an
 issuer attaches is not re-exposed one layer down.
 
-Relatedly: Watcher is the only issuer, and `seed_fetch.py` requires `--production` for the one
-target the live worker consumes. A frame on that stream is fetched for real.
+Watcher is the only issuer; `seed_fetch.py` needs `--production` for the live stream, whose frames
+are fetched for real.
 
 **`content.replicate` does not inherit this section.** A write is bounded by nothing a read is, so
-the argument — and an earlier escalation trigger — is made again in
+the argument, and an escalation trigger, is made again in
 [`content-replicate-issuer-contract.md`](content-replicate-issuer-contract.md) (#34).
 
 ---

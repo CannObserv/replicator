@@ -4,7 +4,7 @@
 # repo-wide figure in .skills/context-token-ratio, falling back to it for a
 # file never counted exactly or since drifted far from the size recorded here.
 14067 5960 AGENTS.md
-8108 3091 docs/ARCHITECTURE.md
+8706 3332 docs/ARCHITECTURE.md
 25099 9992 docs/COMMANDS.md
 26543 9896 docs/CONVENTIONS.md
 14334 5710 docs/DEPENDENCIES.md
@@ -22,8 +22,8 @@
 25982 9869 docs/TESTING.md
 11775 4680 docs/contracts/content-capture-issuer-contract.md
 27311 10000 docs/contracts/content-fetch-issuer-contract.md
-29027 10447 docs/contracts/content-fetch-issuer-reference.md
-26346 9986 docs/contracts/content-fetch-outcome-reference.md
+28943 10445 docs/contracts/content-fetch-issuer-reference.md
+26379 9998 docs/contracts/content-fetch-outcome-reference.md
 10179 3814 docs/contracts/content-persist-issuer-contract.md
 28024 9999 docs/contracts/content-replicate-issuer-contract.md
 12475 4331 docs/contracts/content-replicate-issuer-reference.md

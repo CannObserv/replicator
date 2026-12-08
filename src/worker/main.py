@@ -16,6 +16,7 @@ and closes it on the way out.
 import asyncio
 import functools
 import signal
+import ssl
 import stat
 from collections.abc import Coroutine
 from pathlib import Path
@@ -85,6 +86,7 @@ from src.worker.replicate import build_replicate_handler
 from src.worker.replicate_reporter import build_completion_publisher, build_replicate_reporter
 from src.worker.reporter import build_failure_reporter
 from src.worker.retention import run_sweeper
+from src.worker.tls import ChainCompleter, verify_context
 
 logger = get_logger(__name__)
 
@@ -93,7 +95,9 @@ logger = get_logger(__name__)
 _STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT)
 
 
-def build_fetch_client(settings: Settings) -> httpx.AsyncClient:
+def build_fetch_client(
+    settings: Settings, *, verify: ssl.SSLContext | bool = True
+) -> httpx.AsyncClient:
     """The worker's fetch client, behind the destination guard (#95).
 
     Built here rather than inside ``AsyncFetchDriver`` because the guard is a
@@ -133,11 +137,18 @@ def build_fetch_client(settings: Settings) -> httpx.AsyncClient:
     scope, and cookies live there for one command's redirect chain. The client's
     own jar never stores, which is what makes them per command rather than per
     worker. Outermost so a scope refusal costs no DNS lookup.
+
+    **Innermost, the trust store** (#298): ``verify`` is the context the transport
+    handshakes with. The worker passes :func:`src.worker.tls.verify_context`, certifi's
+    roots plus the vendored Mozilla intermediates; ``True`` is httpx's own certifi
+    default, for callers that never handshake.
     """
     return httpx.AsyncClient(
         transport=CommandScopeTransport(
             GuardedTransport(
-                BodyCeilingTransport(httpx.AsyncHTTPTransport(), max_bytes=settings.max_blob_bytes),
+                BodyCeilingTransport(
+                    httpx.AsyncHTTPTransport(verify=verify), max_bytes=settings.max_blob_bytes
+                ),
                 blocked=blocked_networks(settings.blocked_destination_cidrs),
             )
         ),
@@ -927,6 +938,8 @@ async def run(
     # client and the pool would leak. Bound here for the same reason ``fetcher``
     # is: the finally must be able to name it however the try failed.
     fetch_client: httpx.AsyncClient | None = None
+    # The AIA completer's issuer client is ours too (#298), for the same reason.
+    completer: ChainCompleter | None = None
     # Bound before the try for the same reason ``fetcher`` is: the finally block
     # below iterates it, and a failure between here and its assignment would
     # raise NameError over the real error.
@@ -938,8 +951,13 @@ async def run(
         # finally as the Redis client — both are ours because we opened them.
         # The *client* is released separately, just below: an injected one is
         # not the driver's to close (CR 1).
-        fetch_client = build_fetch_client(settings)
+        fetch_client = build_fetch_client(settings, verify=verify_context())
         fetcher = AsyncFetchDriver(fetch_client)
+        # On the *same* context (#298): an intermediate it learns from a leaf's AIA
+        # URL is only useful in the store the fetch transport handshakes with.
+        completer = ChainCompleter(
+            verify_context(), blocked=blocked_networks(settings.blocked_destination_cidrs)
+        )
         # Installed inside the try so the handlers are always removed again —
         # outside it, a failure between install and the try would leak global
         # signal state (harmless for a dying process, not for an in-process test).
@@ -1205,6 +1223,7 @@ async def run(
                     # render="browser" (#63). None: parked, never fetched over HTTP.
                     browser_fetcher=browser_fetcher,
                     credentials=fetch_credentials,
+                    completer=completer,
                 ),
                 # The other outcome of a command, on the same stream: an issuer
                 # closes a pending entry off one consumer group either way (#9,
@@ -1338,6 +1357,8 @@ async def run(
             # future co-core that does own an injected client must not find this
             # one already closed out from under it.
             await fetch_client.aclose()
+        if completer is not None:
+            await completer.aclose()
         for alias, writer in writers.items():
             # Ours because we built them: the driver closes the transport it
             # owns, and a client left open holds an HTTP session past shutdown.

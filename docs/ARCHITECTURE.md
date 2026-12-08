@@ -39,6 +39,7 @@ src/worker/loop.py   — The consume path: poll → dispatch → ack, DLQ, dedup
 src/worker/handler.py — The byte path behind the Handler seam: fetch → fingerprint → store → publish
 src/worker/headers.py — The request-header rules: names, values, the refused set, the count and byte bounds; shared by the handler's `headers` guards and the fetch credential table (#11, #216)
 src/worker/egress.py — The destination guard: a transport refusing loopback, private, tailnet and IANA special-purpose addresses per redirect hop (#95, #161); an answer it cannot check retries, never passes (#100). Beside it, the body ceiling: every hop's body counted on the wire and not read past `REPLICATOR_MAX_BLOB_BYTES` (#104). Outside both, the command scope (#216): every hop reads its command's scope from a `ContextVar` the handler sets, carries that command's cookies only, and carries a fetch credential only when `https`, port 443 and the host are in every binding's scope — otherwise `credential_refused`, never sent bare
+src/worker/tls.py — The fetch client's trust store (#298): one process-wide context, certifi's roots plus the vendored Mozilla intermediates (`src/worker/certs/`, written by `scripts/refresh_intermediates.py`, self-signed rows dropped: they'd be anchors); and ChainCompleter, which on verify codes 20/2 fetches the leaf's AIA `CA Issuers` URL through the guard and adds the issuer to that context, so the handler retries once
 src/worker/browser.py — The renderer behind the Renderer seam: one pinned headless Chromium per render, sandboxed, scrubbed env, one at a time; a screenshot (render) or the serialized document (load, #63); says what happened to the page, never the wire reason (#138)
 src/worker/browser_fetch.py — BrowserFetcher, the Fetcher behind render="browser": load (after the command's wait, #285) → a FetchResult describing the stored document, render errors in fetch's vocabulary (#63)
 src/worker/browser_egress.py — The browser's egress guard: a per-render SOCKS5 listener vetting every connection a page opens with egress.py's DestinationGuard, dialling the address it checked (#138)
@@ -66,10 +67,11 @@ src/worker/checkout.py — Is this checkout main's code? Asked before a write id
 src/core/logging.py  — build_json_formatter() + ColorMessageFilter + configure_logging() + get_logger()
 src/core/log_config.json — uvicorn --log-config; routes uvicorn's own loggers through that formatter
 src/core/config.py   — Settings / env access (see Environment Variables)
-scripts/        — co-pypi.sh + co_pypi_token.py (deploying-releases' copies, never edited), co_pypi_wheels.py, co_core_closure_diff.py, check_redis_floor.sh, rcli.sh, load_env.sh, deploy.sh (the deploying-releases core, never edited) + deploy_hooks.sh, notify_failure.sh, browser_exec.sh, seed_fetch.py, seed_capture.py, inflight.py, rehearse_reconnect.sh
+scripts/        — co-pypi.sh + co_pypi_token.py (deploying-releases' copies, never edited), co_pypi_wheels.py, co_core_closure_diff.py, check_redis_floor.sh, rcli.sh, load_env.sh, deploy.sh (the deploying-releases core, never edited) + deploy_hooks.sh, notify_failure.sh, browser_exec.sh, seed_fetch.py, seed_capture.py, inflight.py, refresh_intermediates.py, rehearse_reconnect.sh
 scripts/rcli.sh  — sourced: valkey-cli (#256) with the URL's credential in REDISCLI_AUTH, never argv (#127)
 scripts/load_env.sh — sourced: parses both env files into the shell, never runs them (#170)
 scripts/notify_failure.sh — the OnFailure= handler's body: records the incident, dispatches it when configured (#94)
+scripts/refresh_intermediates.py — rewrites `src/worker/certs/mozilla-intermediates.pem` from the CCADB; run by hand, reviewed as a PR (#298)
 scripts/seed_fetch.py — the seed harness; publishes content.fetch to scratch streams, --watch tails the facts
 tests/          — Mirrors src/ structure; integration tests in `@pytest.mark.integration`
 tests/ci/       — pins .github/: the Dependabot config, the action SHA pins, the runner, the uv cache prune, `--locked` (#76), the timeouts (#180), the per-commit concurrency group (#44), the OOM-suite step (#83), the browser job (#138)

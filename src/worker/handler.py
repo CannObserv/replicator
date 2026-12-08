@@ -56,6 +56,7 @@ from src.worker.headers import (
 )
 from src.worker.loop import Handler, park
 from src.worker.pacing import HostPacer, HostPolicy
+from src.worker.tls import CHAIN_CODES
 
 logger = get_logger(__name__)
 
@@ -161,6 +162,17 @@ class BrowserFetch(Protocol):
     def waiting(self, wait: Wait | None) -> Fetcher: ...
 
 
+class ChainCompletion(Protocol):
+    """What an incomplete chain is handed to (#298).
+
+    ``src.worker.tls.ChainCompleter`` in production: it learns the missing
+    intermediates from the leaf's AIA URLs into the fetch transport's own context,
+    and returns how many it added.
+    """
+
+    async def complete(self, host: str, port: int) -> int: ...
+
+
 class Paced(Protocol):
     """What pacing reads off a command: fetch's and capture's alike (#138)."""
 
@@ -186,6 +198,7 @@ def build_handler(
     blobs_topic: str = streams.CONTENT_BLOBS,
     browser_fetcher: BrowserFetch | None = None,
     credentials: FetchCredentialTable | None = None,
+    completer: ChainCompletion | None = None,
 ) -> Handler:
     """Wire the byte path into a handler the loop can dispatch to.
 
@@ -237,6 +250,10 @@ def build_handler(
     preflight failed. Such a command is parked, **never** fetched over HTTP.
 
     ``credentials`` is the host's fetch credential table (#216), read at boot.
+
+    ``completer`` completes an incomplete chain from its AIA URLs (#298); an HTTP
+    fetch whose verify failure an intermediate can fix is chased once and retried
+    once. ``None`` leaves every verify failure to #296's ceiling.
     ``None`` means nothing is provisioned: a command carrying ``credential_headers``
     is refused ``credential_unknown``, never fetched without them.
     """
@@ -278,6 +295,8 @@ def build_handler(
             options,
             deadline_seconds=settings.max_fetch_seconds,
             credentials=scoped,
+            # Chromium completes chains itself, through the SOCKS guard (#298).
+            completer=completer if options.render == RENDER_HTTP else None,
         )
         # Stamped here rather than at publish: occurred_at is when the fact went
         # onto the bus, which under a reclaim is minutes after the bytes were on
@@ -815,8 +834,8 @@ class CertificateVerifyError(RuntimeError):
     """
 
 
-def _raise_if_unverified(url: str, exc: BaseException) -> None:
-    """Raise :class:`CertificateVerifyError` if a verify failure is anywhere in ``exc``'s chain.
+def _verify_failure(exc: BaseException) -> ssl.SSLCertVerificationError | None:
+    """The verify failure anywhere in ``exc``'s chain, if there is one.
 
     Walks ``__context__`` as well as ``__cause__``: httpcore's pool re-raises its
     ``ConnectError`` ``from None``, so the ssl error survives as context alone
@@ -826,28 +845,68 @@ def _raise_if_unverified(url: str, exc: BaseException) -> None:
     link: BaseException | None = exc
     while link is not None and id(link) not in seen:
         if isinstance(link, ssl.SSLCertVerificationError):
-            # Only ``_ssl`` sets these two; a verify error built elsewhere has neither (CR 3).
-            code = getattr(link, "verify_code", None)
-            message = getattr(link, "verify_message", None) or str(link)
-            raise CertificateVerifyError(
-                f"{url}{_failing_hop(url, exc)}: the origin's TLS certificate failed "
-                f"verification (verify_code {code}: {message})"
-            ) from exc
+            return link
         seen.add(id(link))
         link = link.__cause__ if link.__cause__ is not None else link.__context__
+    return None
+
+
+def _raise_if_unverified(url: str, exc: BaseException) -> None:
+    """Raise :class:`CertificateVerifyError` if a verify failure is anywhere in ``exc``'s chain."""
+    failure = _verify_failure(exc)
+    if failure is None:
+        return
+    # Only ``_ssl`` sets these two; a verify error built elsewhere has neither (CR 3).
+    code = getattr(failure, "verify_code", None)
+    message = getattr(failure, "verify_message", None) or str(failure)
+    raise CertificateVerifyError(
+        f"{url}{_failing_hop(url, exc)}: the origin's TLS certificate failed "
+        f"verification (verify_code {code}: {message})"
+    ) from exc
+
+
+def _hop(exc: BaseException) -> httpx.URL | None:
+    """The URL of the hop that raised, which ``AsyncClient`` attaches to a ``RequestError``."""
+    try:
+        return exc.request.url if isinstance(exc, httpx.RequestError) else None
+    except RuntimeError:  # the getter raises when no request was attached
+        return None
 
 
 def _failing_hop(url: str, exc: BaseException) -> str:
-    """``" (redirected to <hop>)"`` when a redirect hop failed, not the submitted URL (CR 1).
+    """``" (redirected to <hop>)"`` when a redirect hop failed, not the submitted URL (CR 1)."""
+    hop = _hop(exc)
+    return "" if hop is None or str(hop) == url else f" (redirected to {hop})"
 
-    ``AsyncClient`` attaches each hop's request to its ``RequestError``. The getter
-    raises when none is attached (a raw ``ssl.SSLError``, a transport's own raise).
+
+async def _execute(
+    fetcher: Fetcher,
+    command: ContentFetchCommand,
+    options: RequestOptions,
+    completer: ChainCompletion | None,
+) -> FetchResult:
+    """One fetch, plus one retry when the completer fixed an incomplete chain (#298).
+
+    Only for the codes an intermediate can fix (``tls.CHAIN_CODES``), only for the hop
+    that failed, and only once: a retry that fails again is left to ``_fetch``'s arms,
+    which make it #296's ``CertificateVerifyError``. The failed attempt never got past
+    its handshake, so the origin had seen no request; the retry is its first.
     """
+    effect = FetchContent(command.url, headers=options.headers, timeout=options.timeout)
     try:
-        hop = str(exc.request.url) if isinstance(exc, httpx.RequestError) else url
-    except RuntimeError:
-        hop = url
-    return "" if hop == url else f" (redirected to {hop})"
+        return await fetcher.execute(effect)
+    except httpx.RequestError as exc:
+        failure = _verify_failure(exc)
+        if (
+            completer is None
+            or failure is None
+            or getattr(failure, "verify_code", None) not in CHAIN_CODES
+        ):
+            raise
+        hop = _hop(exc) or httpx.URL(command.url)
+        if not await completer.complete(hop.host, hop.port or 443):
+            raise
+    return await fetcher.execute(effect)
 
 
 async def _fetch(
@@ -857,6 +916,7 @@ async def _fetch(
     *,
     deadline_seconds: float,
     credentials: tuple[Resolved, ...] = (),
+    completer: ChainCompletion | None = None,
 ) -> FetchResult:
     """Fetch the command's URL, mapping httpx's failures into the loop's vocabulary.
 
@@ -879,7 +939,9 @@ async def _fetch(
     reclaim's retry, and its own deadline would compete with this one.
 
     **A certificate that fails verification is not (#296):** :class:`CertificateVerifyError`,
-    left to the delivery ceiling, from either arm.
+    left to the delivery ceiling, from either arm. **Unless an intermediate fixes it
+    (#298):** ``completer`` is given the chain once, and the fetch retried once, inside
+    this deadline (:func:`_execute`).
 
     **The whole fetch runs under one deadline (#104).** ``options.timeout`` is
     httpx's, and httpx applies it per operation — connect, pool, write, and each
@@ -905,9 +967,7 @@ async def _fetch(
     try:
         with command_scope(credentials):
             async with asyncio.timeout(deadline_seconds) as deadline:
-                return await fetcher.execute(
-                    FetchContent(command.url, headers=options.headers, timeout=options.timeout)
-                )
+                return await _execute(fetcher, command, options, completer)
     except (httpx.UnsupportedProtocol, httpx.InvalidURL) as exc:
         raise PermanentFetchError(
             f"{command.url} is not fetchable: {exc}", reason=FailureReason.NOT_FETCHABLE

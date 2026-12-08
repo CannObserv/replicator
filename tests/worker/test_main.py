@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import signal
+import ssl
 import stat
 import tempfile
 import threading
@@ -31,6 +32,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import NoPermissionError
 
 import src.worker.main
+import src.worker.main as main_module
 import src.worker.retention
 from src.core.config import Settings, get_settings
 from src.core.logging import configure_logging
@@ -52,6 +54,7 @@ from src.worker.main import (
     run,
     warn_if_unreachable,
 )
+from src.worker.tls import ChainCompleter, verify_context
 from tests.worker.conftest import make_command, now
 
 
@@ -1918,3 +1921,72 @@ async def test_the_boot_reads_the_fetch_credential_table(monkeypatch, fake_redis
     [loaded] = [line for line in lines if line.get("message") == "fetch credentials loaded"]
     assert list(loaded["provisioned"]) == ["fetch-wa-leg-api"]
     assert value not in out
+
+
+def _innermost_ssl_context(client: httpx.AsyncClient):
+    """The ``SSLContext`` the worker's real transport handshakes with (#298).
+
+    Through the private chain for #95 CR 8's reason: no public accessor exists,
+    and a context nobody composes in is a bundle with passing tests and no effect.
+    """
+    transport = client._transport
+    while hasattr(transport, "_inner"):
+        transport = transport._inner
+    assert isinstance(transport, httpx.AsyncHTTPTransport)
+    return transport._pool._ssl_context
+
+
+def test_the_fetch_client_handshakes_with_the_context_it_is_given(monkeypatch):
+    monkeypatch.delenv("REPLICATOR_BLOCKED_DESTINATIONS", raising=False)
+    context = ssl.create_default_context()
+
+    client = build_fetch_client(Settings(), verify=context)
+
+    assert _innermost_ssl_context(client) is context
+
+
+async def test_run_fetches_with_the_shared_verify_context(monkeypatch, fake_redis, tmp_path):
+    """certifi plus the Mozilla intermediates, once per process, shared with the completer."""
+    monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
+    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    contexts = []
+
+    class RecordingDriver:
+        def __init__(self, client):
+            contexts.append(_innermost_ssl_context(client))
+
+        async def execute(self, effect):
+            raise AssertionError("no fetch expected in this test")
+
+        async def aclose(self):
+            pass
+
+    monkeypatch.setattr("src.worker.main.AsyncFetchDriver", RecordingDriver)
+
+    await run(_stopped())
+
+    assert contexts == [verify_context()]
+    assert verify_context().cert_store_stats()["x509_ca"] > 1500
+
+
+async def test_run_hands_the_byte_path_a_completer_on_the_same_context(
+    monkeypatch, fake_redis, tmp_path
+):
+    """A certificate the completer learns is only useful in the context the fetch uses."""
+    monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
+    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    completers = []
+    real = main_module.build_handler
+
+    def recording(**kwargs):
+        completers.append(kwargs.get("completer"))
+        return real(**kwargs)
+
+    monkeypatch.setattr("src.worker.main.build_handler", recording)
+
+    await run(_stopped())
+
+    (completer,) = completers
+    assert isinstance(completer, ChainCompleter)
+    assert completer._context is verify_context()
+    assert completer._client.is_closed, "the completer's issuer client is ours to close"
