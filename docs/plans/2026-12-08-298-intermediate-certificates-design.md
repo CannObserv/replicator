@@ -253,3 +253,34 @@ only if the bundle missed, so it shouldn't appear for leg.wa.gov.
 
 - A production AIA walk happens only when an origin's intermediate isn't in the bundle. leg.wa.gov's
   is, so the bundle path is what the readback can prove live.
+
+## Found during implementation (changes to the approved decisions)
+
+- **Mozilla's intermediate report holds self-signed roots.** On 2026-12-08 it had four: Microsec
+  e-Szigno Root CA 2009 (twice), SSL.com EV Root Certification Authority RSA R2, and TunTrust Root
+  CA. Each one's own key verifies its signature, and **none is in certifi**.
+  - In a verify store, a self-signed certificate is a trust anchor (pinned in
+    `test_a_self_signed_certificate_in_the_store_is_an_anchor`). So loading the report as-is
+    would have quietly added four roots, which breaks this doc's first goal.
+  - The refresh script now **drops** these rows and names each one: they're legitimately in the
+    report, so it doesn't refuse it. `build_verify_context` refuses any bundle that holds one. The
+    bundle is **1708** certificates, not 1712.
+  - The same rule is in the completer: a certificate served at an AIA URL is never added if it's
+    self-signed.
+- **The completer also checks the signature.** A candidate must have signed its child
+  (`verify_directly_issued_by`), not merely carry the matching name. Together with "not
+  self-signed", that's what keeps a hostile origin from planting an anchor: a self-signed
+  certificate that really did sign the leaf passes every other check. A test covers it.
+- **`certifi` became a direct dependency too**, since `tls.py` imports it. With two new runtime
+  dependencies, Dependabot's uv `open-pull-requests-limit` went from 10 to 12, the bound
+  `tests/ci/test_dependabot.py` derives.
+- **`verify_context()` is cached per process.** That's the one-context design. It also keeps the 89
+  `run()` tests from paying ~0.64 s each.
+- **The handler's chase runs only under `render="http"`.** Chromium already does its own.
+- **Measured live in scratch, after implementation,** with the production composition (`_fetch`,
+  the guarded client, the shared context and the completer):
+  - leg.wa.gov returned 200 from the bundle, with nothing learned.
+  - `incomplete-chain.badssl.com` returned 200 after learning one certificate, `YR2`. `Root YR`
+    was already in the bundle.
+  - expired, self-signed, untrusted-root and wrong.host each gave `CertificateVerifyError`, with
+    codes 10, 18, 19 and 62.
