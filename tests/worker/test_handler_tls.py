@@ -80,7 +80,7 @@ async def test_a_tls_error_after_the_handshake_is_transient(
     handler, fake_redis, monkeypatch, answer
 ):
     """A peer's broken record is the network's fault for now, not the command's forever."""
-    monkeypatch.setattr(httpx, "AsyncHTTPTransport", lambda: httpx.MockTransport(answer))
+    monkeypatch.setattr(httpx, "AsyncHTTPTransport", lambda **_: httpx.MockTransport(answer))
 
     async with build_fetch_client(get_settings()) as client:
         with pytest.raises(TransientFetchError, match="BAD_RECORD_MAC") as caught:
@@ -160,7 +160,9 @@ async def test_a_certificate_verify_failure_is_left_to_the_ceiling(
 ):
     """Not transient: the origin sends the same chain on every retry."""
     error = as_httpx_raises_it(verify_failure(code, message))
-    monkeypatch.setattr(httpx, "AsyncHTTPTransport", lambda: httpx.MockTransport(raising(error)))
+    monkeypatch.setattr(
+        httpx, "AsyncHTTPTransport", lambda **_: httpx.MockTransport(raising(error))
+    )
 
     async with build_fetch_client(get_settings()) as client:
         with pytest.raises(CertificateVerifyError, match=f"verify_code {code}") as caught:
@@ -177,7 +179,9 @@ async def test_a_raw_certificate_verify_failure_is_left_to_the_ceiling(
 ):
     """Through #173's ``ssl.SSLError`` arm too, should one ever arrive unwrapped."""
     error = verify_failure(20, "unable to get local issuer certificate")
-    monkeypatch.setattr(httpx, "AsyncHTTPTransport", lambda: httpx.MockTransport(raising(error)))
+    monkeypatch.setattr(
+        httpx, "AsyncHTTPTransport", lambda **_: httpx.MockTransport(raising(error))
+    )
 
     async with build_fetch_client(get_settings()) as client:
         with pytest.raises(CertificateVerifyError, match="verify_code 20"):
@@ -191,7 +195,9 @@ async def test_a_handshake_failure_that_is_not_verification_stays_transient(
     error = as_httpx_raises_it(
         ssl.SSLError(1, "[SSL: SSLV3_ALERT_HANDSHAKE_FAILURE] sslv3 alert handshake failure")
     )
-    monkeypatch.setattr(httpx, "AsyncHTTPTransport", lambda: httpx.MockTransport(raising(error)))
+    monkeypatch.setattr(
+        httpx, "AsyncHTTPTransport", lambda **_: httpx.MockTransport(raising(error))
+    )
 
     async with build_fetch_client(get_settings()) as client:
         with pytest.raises(TransientFetchError, match="HANDSHAKE_FAILURE"):
@@ -206,7 +212,9 @@ def test_a_certificate_verify_failure_reaches_the_unclassified_arm():
 
 async def _process_a_verify_failure(handler, fake_redis, consumer, settings, monkeypatch, reports):
     error = as_httpx_raises_it(verify_failure(20, "unable to get local issuer certificate"))
-    monkeypatch.setattr(httpx, "AsyncHTTPTransport", lambda: httpx.MockTransport(raising(error)))
+    monkeypatch.setattr(
+        httpx, "AsyncHTTPTransport", lambda **_: httpx.MockTransport(raising(error))
+    )
     await fake_redis.xadd(TOPIC, make_command(command_id="cmd-bad-chain", url=PUBLIC_URL))
     message = (await poll_once(fake_redis, consumer, settings, group=GROUP))[0]
     async with build_fetch_client(get_settings()) as client:
@@ -277,7 +285,7 @@ async def test_a_redirect_hops_verify_failure_names_the_hop(handler, fake_redis,
             return httpx.Response(302, headers={"location": hop})
         raise error
 
-    monkeypatch.setattr(httpx, "AsyncHTTPTransport", lambda: httpx.MockTransport(answer))
+    monkeypatch.setattr(httpx, "AsyncHTTPTransport", lambda **_: httpx.MockTransport(answer))
 
     async with build_fetch_client(get_settings()) as client:
         with pytest.raises(CertificateVerifyError) as caught:
@@ -293,7 +301,9 @@ async def test_a_verify_failure_without_its_attributes_keeps_its_message(
     """CR 3: only ``_ssl`` sets ``verify_code``/``verify_message``; a hand-built one lacks both."""
     bare = ssl.SSLCertVerificationError(1, "[SSL: CERTIFICATE_VERIFY_FAILED] built elsewhere")
     error = as_httpx_raises_it(bare)
-    monkeypatch.setattr(httpx, "AsyncHTTPTransport", lambda: httpx.MockTransport(raising(error)))
+    monkeypatch.setattr(
+        httpx, "AsyncHTTPTransport", lambda **_: httpx.MockTransport(raising(error))
+    )
 
     async with build_fetch_client(get_settings()) as client:
         with pytest.raises(CertificateVerifyError, match="built elsewhere"):

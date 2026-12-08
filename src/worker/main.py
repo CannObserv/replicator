@@ -16,6 +16,7 @@ and closes it on the way out.
 import asyncio
 import functools
 import signal
+import ssl
 import stat
 from collections.abc import Coroutine
 from pathlib import Path
@@ -85,6 +86,7 @@ from src.worker.replicate import build_replicate_handler
 from src.worker.replicate_reporter import build_completion_publisher, build_replicate_reporter
 from src.worker.reporter import build_failure_reporter
 from src.worker.retention import run_sweeper
+from src.worker.tls import verify_context
 
 logger = get_logger(__name__)
 
@@ -93,7 +95,9 @@ logger = get_logger(__name__)
 _STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT)
 
 
-def build_fetch_client(settings: Settings) -> httpx.AsyncClient:
+def build_fetch_client(
+    settings: Settings, *, verify: ssl.SSLContext | bool = True
+) -> httpx.AsyncClient:
     """The worker's fetch client, behind the destination guard (#95).
 
     Built here rather than inside ``AsyncFetchDriver`` because the guard is a
@@ -133,11 +137,18 @@ def build_fetch_client(settings: Settings) -> httpx.AsyncClient:
     scope, and cookies live there for one command's redirect chain. The client's
     own jar never stores, which is what makes them per command rather than per
     worker. Outermost so a scope refusal costs no DNS lookup.
+
+    **Innermost, the trust store** (#298): ``verify`` is the context the transport
+    handshakes with. The worker passes :func:`src.worker.tls.verify_context`, certifi's
+    roots plus the vendored Mozilla intermediates; ``True`` is httpx's own certifi
+    default, for callers that never handshake.
     """
     return httpx.AsyncClient(
         transport=CommandScopeTransport(
             GuardedTransport(
-                BodyCeilingTransport(httpx.AsyncHTTPTransport(), max_bytes=settings.max_blob_bytes),
+                BodyCeilingTransport(
+                    httpx.AsyncHTTPTransport(verify=verify), max_bytes=settings.max_blob_bytes
+                ),
                 blocked=blocked_networks(settings.blocked_destination_cidrs),
             )
         ),
@@ -938,7 +949,7 @@ async def run(
         # finally as the Redis client — both are ours because we opened them.
         # The *client* is released separately, just below: an injected one is
         # not the driver's to close (CR 1).
-        fetch_client = build_fetch_client(settings)
+        fetch_client = build_fetch_client(settings, verify=verify_context())
         fetcher = AsyncFetchDriver(fetch_client)
         # Installed inside the try so the handlers are always removed again —
         # outside it, a failure between install and the try would leak global
