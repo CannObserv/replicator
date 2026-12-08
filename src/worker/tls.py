@@ -237,20 +237,25 @@ class ChainCompleter:
             _could_not(host, f"the leaf could not be read: {type(exc).__name__}: {exc}")
             return 0
         learned = 0
-        for _ in range(MAX_DEPTH):
-            if cert.issuer in self._known:
-                return learned
-            if self._learned >= self._max_learned:
-                _could_not(host, f"the learned-certificate cap ({self._max_learned}) is reached")
-                return learned
-            issuer = await self._issuer_of(cert, host)
-            if issuer is None:
-                return learned
-            self._context.load_verify_locations(cadata=issuer.public_bytes(Encoding.DER))
-            self._known.add(issuer.subject)
-            self._learned += 1
-            learned += 1
-            cert = issuer
+        try:
+            for _ in range(MAX_DEPTH):
+                if cert.issuer in self._known:
+                    return learned
+                if self._learned >= self._max_learned:
+                    _could_not(
+                        host, f"the learned-certificate cap ({self._max_learned}) is reached"
+                    )
+                    return learned
+                issuer = await self._issuer_of(cert, host)
+                if issuer is None:
+                    return learned
+                self._context.load_verify_locations(cadata=issuer.public_bytes(Encoding.DER))
+                self._known.add(issuer.subject)
+                self._learned += 1
+                learned += 1
+                cert = issuer
+        except ValueError as exc:  # parsed lazily: a leaf can load, then refuse a field (#311)
+            _could_not(host, f"the leaf could not be parsed: {type(exc).__name__}: {exc}")
         return learned
 
     async def _issuer_of(self, child: x509.Certificate, host: str) -> x509.Certificate | None:

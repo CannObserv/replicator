@@ -8,6 +8,7 @@ Nothing reaches the internet.
 """
 
 import asyncio
+import datetime
 import logging
 import ssl
 
@@ -230,6 +231,57 @@ async def test_an_unreadable_leaf_completes_nothing(monkeypatch):
         anchored(issue("Test Root")), blocked=None, read_leaf=read_leaf
     ) as chain:
         assert await chain.complete("leaf.test", 443) == 0
+
+
+def _leaf_with_an_empty_san() -> bytes:
+    """A leaf that loads but whose extensions don't parse.
+
+    cryptography reads extensions lazily, and since 51 it rejects an empty
+    ``GeneralNames`` (RFC 5280 4.2.1.6), so the leaf loads and ``.extensions`` raises.
+    """
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import ExtensionOID, NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "leaf.test")])
+    now = datetime.datetime.now(datetime.UTC)
+    empty_san = x509.UnrecognizedExtension(ExtensionOID.SUBJECT_ALTERNATIVE_NAME, b"\x30\x00")
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Unknown CA")]))
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(now)
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(empty_san, critical=False)
+        .sign(key, hashes.SHA256())
+    )
+    return cert.public_bytes(serialization.Encoding.DER)
+
+
+async def test_a_leaf_whose_extensions_dont_parse_completes_nothing(monkeypatch, caplog):
+    """Best effort, like an unreadable leaf: the verify failure stands (#311).
+
+    Escaping as a ``ValueError`` would land in the loop's unclassified arm and burn the
+    command's delivery budget instead of failing it as a verify failure at once.
+    """
+    der = _leaf_with_an_empty_san()
+
+    async def read_leaf(host: str, port: int) -> bytes:
+        return der
+
+    asked = serving(monkeypatch, {})
+    with caplog.at_level(logging.WARNING):
+        async with ChainCompleter(
+            anchored(issue("Test Root")), blocked=None, read_leaf=read_leaf
+        ) as chain:
+            assert await chain.complete("leaf.test", 443) == 0
+
+    assert asked == []
+    assert any("ValueError" in str(getattr(r, "reason", "")) for r in caplog.records)
 
 
 async def test_the_leaf_reader_refuses_a_private_origin():

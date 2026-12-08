@@ -798,12 +798,14 @@ dependencies = [
     "co-core-sync[gcs]>=0.54.2,<0.55",
     # The fetch client's trust store (#298): certifi's roots, the anchors, plus
     # the vendored Mozilla intermediates. Direct because src/worker/tls.py
-    # imports both; certifi was httpx's, cryptography google-auth's (50.0.0).
-    "certifi>=2026.10.19",
-    "cryptography>=50.0.0,<51",
-    "fastapi>=0.165.0,<1",
+    # imports both; certifi was httpx's, cryptography google-auth's. Capped at the
+    # next major: each can tighten X.509 parsing, and the completer parses origins'
+    # leaves (51 refuses an empty SAN on first field access, after a clean load; #311).
+    "certifi>=2026.11.20",
+    "cryptography>=51.0.1,<52",
+    "fastapi>=0.165.2,<1",
     "pydantic>=2.14.4,<3",
-    "pydantic-settings>=2.16.3,<3",
+    "pydantic-settings>=2.16.4,<3",
     "python-json-logger>=4.2.0,<5",
     "python-ulid>=4.2.0,<5",
     # Viewport capture's renderer (#138). **Pinned exact, not a range**: each
@@ -814,8 +816,8 @@ dependencies = [
     # switch (#228, docs/DEPLOYMENT.md), so Dependabot proposes bumps and CI's
     # `browser` job proves them.
     # Bundles its own Node (the driver): an outside-apt runtime for patching.
-    "playwright==1.65.2",
-    "uvicorn[standard]>=0.54.0,<1",
+    "playwright==1.65.3",
+    "uvicorn[standard]>=0.55.0,<1",
 ]
 
 [project.scripts]
@@ -841,7 +843,7 @@ dev = [
 # The shared co-pypi wrapper's minter runs from this group alone, --frozen,
 # before any token exists, so it holds nothing from the index (#201,
 # tests/test_co_pypi.py). Not a default group: neither a release nor CI syncs it.
-co-pypi = ["google-auth[requests]>=2.63.1,<3"]
+co-pypi = ["google-auth[requests]>=2.63.3,<3"]
 
 # co-core, co-core-aio and co-core-sync resolve from cannobserv's co-pypi
 # Artifact Registry index ("Path C", #183), and only they do: `explicit` means
