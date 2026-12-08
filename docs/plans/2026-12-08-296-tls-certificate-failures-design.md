@@ -156,8 +156,10 @@ makes a host-side fault survivable.
 
 - **Not a subclass** of `TransientError`, `PermanentError` or `CompletedWithoutBlobError`, and not
   a `ConnectionError`. A test pins that it reaches the loop's `except Exception` arm.
-- **Message:** `<url>: the origin's TLS certificate failed verification (verify_code <n>: <message>)`.
-  This is the fact's `detail` and the DLQ frame's error.
+- **Message:** `<url>[ (redirected to <hop>)]: the origin's TLS certificate failed verification
+  (verify_code <n>: <message>)`. This is the fact's `detail` and the DLQ frame's error. The hop is
+  named when a redirect landed on the broken host (CR 1): httpx attaches each hop's request to its
+  `RequestError`.
 - **Raised `from` the original httpx error**, so the journal's traceback keeps the whole chain.
 
 ### 3. The journal

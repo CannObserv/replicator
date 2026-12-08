@@ -253,3 +253,27 @@ async def test_at_the_ceiling_a_verify_failure_closes_as_handler_error(
     assert report.attempts == 1
     assert "CertificateVerifyError" in report.detail
     assert "verify_code 20" in report.detail
+
+
+async def test_a_redirect_hops_verify_failure_names_the_hop(handler, fake_redis, monkeypatch):
+    """CR 1: ``detail`` is the only place the cause lives, so it names the host that failed.
+
+    ``AsyncClient`` attaches each hop's request to its ``RequestError``, which is how
+    the hop is known; the submitted URL's origin is fine here.
+    """
+    hop = "https://93.184.216.35/elsewhere"
+    error = as_httpx_raises_it(verify_failure(20, "unable to get local issuer certificate"))
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == PUBLIC_URL:
+            return httpx.Response(302, headers={"location": hop})
+        raise error
+
+    monkeypatch.setattr(httpx, "AsyncHTTPTransport", lambda: httpx.MockTransport(answer))
+
+    async with build_fetch_client(get_settings()) as client:
+        with pytest.raises(CertificateVerifyError) as caught:
+            await handler(AsyncFetchDriver(client))(command(url=PUBLIC_URL))
+
+    assert f"redirected to {hop}" in str(caught.value)
+    assert str(caught.value).startswith(PUBLIC_URL)

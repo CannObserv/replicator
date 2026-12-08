@@ -827,11 +827,24 @@ def _raise_if_unverified(url: str, exc: BaseException) -> None:
     while link is not None and id(link) not in seen:
         if isinstance(link, ssl.SSLCertVerificationError):
             raise CertificateVerifyError(
-                f"{url}: the origin's TLS certificate failed verification "
-                f"(verify_code {link.verify_code}: {link.verify_message})"
+                f"{url}{_failing_hop(url, exc)}: the origin's TLS certificate failed "
+                f"verification (verify_code {link.verify_code}: {link.verify_message})"
             ) from exc
         seen.add(id(link))
         link = link.__cause__ if link.__cause__ is not None else link.__context__
+
+
+def _failing_hop(url: str, exc: BaseException) -> str:
+    """``" (redirected to <hop>)"`` when a redirect hop failed, not the submitted URL (CR 1).
+
+    ``AsyncClient`` attaches each hop's request to its ``RequestError``. The getter
+    raises when none is attached (a raw ``ssl.SSLError``, a transport's own raise).
+    """
+    try:
+        hop = str(exc.request.url) if isinstance(exc, httpx.RequestError) else url
+    except RuntimeError:
+        hop = url
+    return "" if hop == url else f" (redirected to {hop})"
 
 
 async def _fetch(
