@@ -1,7 +1,7 @@
 ---
 title: Supplying a missing intermediate certificate — a shipped bundle, then AIA
 date: 2026-12-08
-status: proposed — the approach (both) is the operator's call, 2026-12-08; the decisions below await approval
+status: approved 2026-12-08 (both approaches; decisions 1-5 as written)
 issue: "#298 (follows #296; epic #154)"
 ---
 
@@ -32,8 +32,14 @@ every fetch, even though a browser loads it.
 
 ### Non-goals
 
-- **The browser path.** Chromium has its own verifier, and whether it chases AIA through the guard
-  isn't measured.
+- **The browser path.** It already recovers: Chromium chases AIA, and through the guard [measured
+  2026-12-08, the production renderer and `DestinationGuard`, no cgroup].
+  - leg.wa.gov returned 200 (456 KB), with the guard vetting `secure.globalsign.com:80`.
+  - `incomplete-chain.badssl.com` returned 200 at depth 2, with the guard vetting
+    `yr2.i.lencr.org:80` and `yr.i.lencr.org:80`.
+  - `expired.badssl.com` still fails, with `ERR_CERT_DATE_INVALID`.
+  - So decision 3's egress is the posture the browser path already has, and this brings the HTTP
+    path into line with it. Until this ships, `render="browser"` is an issuer-side workaround.
 - **Revocation** (OCSP, CRL, OneCRL). There's none on the HTTP path today, and this changes nothing.
 - **Plain handshake failures**, which #296 left transient.
 
@@ -245,6 +251,5 @@ only if the bundle missed, so it shouldn't appear for leg.wa.gov.
 
 ## Verification debt (expected)
 
-- The browser path's behaviour on an incomplete chain isn't measured.
 - A production AIA walk happens only when an origin's intermediate isn't in the bundle. leg.wa.gov's
   is, so the bundle path is what the readback can prove live.
