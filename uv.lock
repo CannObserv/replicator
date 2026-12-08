@@ -1377,9 +1377,11 @@ name = "replicator"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "certifi" },
     { name = "co-core" },
     { name = "co-core-aio", extra = ["bus", "gcs"] },
     { name = "co-core-sync", extra = ["gcs"] },
+    { name = "cryptography" },
     { name = "fastapi" },
     { name = "playwright" },
     { name = "pydantic" },
@@ -1409,9 +1411,11 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "certifi", specifier = ">=2026.10.19" },
     { name = "co-core", specifier = ">=0.54.2,<0.55", index = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/" },
     { name = "co-core-aio", extras = ["bus", "gcs"], specifier = ">=0.54.2,<0.55", index = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/" },
     { name = "co-core-sync", extras = ["gcs"], specifier = ">=0.54.2,<0.55", index = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/" },
+    { name = "cryptography", specifier = ">=50.0.0,<51" },
     { name = "fastapi", specifier = ">=0.165.0,<1" },
     { name = "playwright", specifier = "==1.65.2" },
     { name = "pydantic", specifier = ">=2.14.4,<3" },
