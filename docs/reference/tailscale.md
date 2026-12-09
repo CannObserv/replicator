@@ -51,7 +51,7 @@ exists, and no `autogroup:member` device is a peer — neither rule has a source
 device — so `PacketFilter` is `[]`, `SSHPolicy.rules` is `[]` and `tailscale status`
 warns that access controls let nobody in (measured 2026-12-03, #271). That is
 expected, not a lost grant. While an
-operator VM is joined (a cycle Tuesday, from the owner-approved 03:00 Pacific launch
+operator VM is joined (a cycle Tuesday, from the owner-approved 12:00 UTC launch
 until the run ends), expect a `tcp:22` entry and one SSH rule, sourced only from
 `tag:co-fleet-operator`, accepting `exedev`: since #284 it is the only SSH rule this
 node can receive. **After a policy edit that touches `ssh`, read
