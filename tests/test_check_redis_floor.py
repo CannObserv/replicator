@@ -245,6 +245,30 @@ def test_a_broker_that_resolves_during_the_wait_is_verified(tmp_path: Path) -> N
     assert _calls(calls) == 3
 
 
+def test_a_first_try_probe_that_crosses_a_second_says_nothing_of_a_wait(tmp_path: Path) -> None:
+    """No retry, no "reachable after" line, however long the one probe took (#293).
+
+    Bash's `SECONDS` ticks on the wall clock's whole seconds, so a first probe that
+    straddles a tick reads as a 1 s wait. The journal line #133's diagnostics read as
+    "the broker was down" must come from a retry, not from where the clock happened to be.
+    The stub holds its one answer until the wall clock's second has turned over.
+    """
+    binder = client_free_bin(tmp_path / "bin")
+    (binder / "valkey-cli").write_text(
+        "#!/usr/bin/env bash\n"
+        "printf -v start '%(%s)T' -1\n"
+        'while printf -v now \'%(%s)T\' -1; [ "$now" = "$start" ]; do sleep 0.05; done\n'
+        'case "$*" in *"INFO server"*) echo "redis_version:7.2.4" ;; esac\n'
+    )
+    (binder / "valkey-cli").chmod(0o755)
+    result = _run(binder, {**_URL, "REPLICATOR_REDIS_FLOOR_WAIT": "10"})
+
+    assert result.returncode == 0
+    assert result.stdout == (
+        "check_redis_floor: Redis 7.2.4 meets the >=7.2 floor (via valkey-cli)\n"
+    )
+
+
 def test_an_unreachable_broker_is_retried_until_the_wait_runs_out(tmp_path: Path) -> None:
     """Bounded, and still soft: the floor is reported UNVERIFIED, the start goes ahead."""
     bindir, calls = _flaky_client(tmp_path, fail_first=99, stderr=_NODATA)

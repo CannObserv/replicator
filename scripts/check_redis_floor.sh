@@ -156,7 +156,12 @@ probe_failure_kind() {
   esac
 }
 
+# `retries`, not the elapsed seconds, says whether a wait happened (#293):
+# `SECONDS` ticks on the wall clock's whole seconds, so a first probe that
+# straddles a tick reads as 1s without ever retrying - and #133's diagnostics
+# read the line below as "the broker was down". The seconds stay in the message.
 started=${SECONDS}
+retries=0
 while :; do
   redis_probe INFO server
   version="$(printf '%s\n' "${PROBE_OUT}" | sed -n 's/^redis_version:\(.*\)$/\1/p')"
@@ -164,9 +169,10 @@ while :; do
   [ "$(probe_failure_kind)" = unreachable ] || break
   [ $(( SECONDS - started )) -lt "${WAIT_SECS}" ] || break
   sleep 1
+  retries=$(( retries + 1 ))
 done
 waited=$(( SECONDS - started ))
-if [ -n "${version}" ] && [ "${waited}" -gt 0 ]; then
+if [ -n "${version}" ] && [ "${retries}" -gt 0 ]; then
   echo "check_redis_floor: broker reachable after ${waited}s"
 fi
 
