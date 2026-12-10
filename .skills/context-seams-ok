@@ -594,3 +594,17 @@ docs/INFRASTRUCTURE.md :: than stubs: [SOCRATICODE.md](SOCRATICODE.md#cross-repo
 
 # --- #285: the wait section mirrors render's "(#63)" heading; the contract links the anchor.
 docs/contracts/content-fetch-issuer-reference.md :: `wait`: the condition after `load` (#285)
+
+# --- #294: the version history and the trust posture's reasoning moved to the annex
+# docs/contracts/content-fetch-issuer-history.md. None of the lines below points at
+# what moved: the render, wait and credential anchors resolve in the request half,
+# unmoved; the annex's two lines are its own back-references to its parent. The
+# pointers at what did move (#version-history in the contract, ENVIRONMENT.md's
+# "Provenance and trust") still resolve: a stub heading and the section's summary
+# carry the link one hop on. Verified with a git grep, not only this sweep.
+docs/contracts/content-fetch-issuer-contract.md :: | `render` | `str \| None` | **Honoured since #63**
+docs/contracts/content-fetch-issuer-contract.md :: | `wait` | `CaptureWait \| None` | **Honoured since #285**
+docs/contracts/content-fetch-issuer-contract.md :: provisioned them: [the reference](content-fetch-issuer-reference.md#credential_headers-fetch-credential-references).
+docs/contracts/content-fetch-outcome-reference.md :: ([why](content-fetch-issuer-reference.md#render-the-browser-mode-63)).
+docs/contracts/content-fetch-issuer-history.md :: [`content-fetch-issuer-reference.md`](content-fetch-issuer-reference.md), moved out of it in #294 to
+docs/contracts/content-fetch-issuer-history.md :: The reasoning behind [Provenance and trust](content-fetch-issuer-reference.md#provenance-and-trust),
