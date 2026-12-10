@@ -495,7 +495,7 @@ docs/SKILLS.md :: check after an `init-socraticode` re-run are in
 # policy block and its Code Exploration Notes; neither moved.
 docs/SOCRATICODE.md :: The skill replaces `docs/SOCRATICODE.md` between its `socraticode-doc` markers and the `AGENTS.md`
 docs/SOCRATICODE.md :: | `codebase_update` | `AGENTS.md` and every doc here are registered artifacts; nothing re-embeds them |
-docs/SOCRATICODE.md :: silent-skip modes with its pointer into `docs/INFRASTRUCTURE.md` (#92) — and `AGENTS.md`'s under
+docs/SOCRATICODE.md :: silent-skip modes and each sibling's state on this VM (#92) — and `AGENTS.md`'s under
 # The capped SocratiCode invocations stay in COMMANDS.md; both moved paragraphs
 # and MEMORY-PROTECTION.md point at them there.
 docs/SOCRATICODE.md :: [COMMANDS.md](COMMANDS.md) is wrapped in a `systemd-run` memory cap, and
@@ -573,9 +573,6 @@ docs/contracts/content-fetch-outcome-reference.md :: `docs/INFRASTRUCTURE.md` re
 docs/contracts/content-persist-issuer-contract.md :: ([INFRASTRUCTURE.md](../INFRASTRUCTURE.md#the-captures-bucket-189)).
 docs/reference/tailscale.md :: | `tag:replicator → tag:index:6333,11434` | SocratiCode's store — Qdra
 docs/reference/tailscale.md :: | `tag:replicator → tag:status:9000` | The host's disk-headroom sensor
-docs/DEPLOYMENT.md :: A PR's suite may be attested (#215)
-docs/DEPLOYMENT.md :: The headless shell (#228)
-docs/reference/tailscale.md :: The daily inventory report (#267)
 .github/workflows/ci.yml :: # (docs/INFRASTRUCTURE.md, "The GCS test bucket").
 .socraticodecontextartifacts.json :: "path": "./docs/INFRASTRUCTURE.md",
 .socraticodecontextartifacts.json :: "description": "How code reaches the systemd unit and the guards it st
@@ -588,7 +585,6 @@ tests/test_destinations.py :: # `co-gcs-replication` — the bucket. Named in `d
 # Code Exploration Notes, which did not move; INFRASTRUCTURE.md's pointer aims at the
 # section the linkedProjects block moved into.
 # @run base=c797bdabe455
-docs/SOCRATICODE.md :: silent-skip modes and each sibling's state on this VM (#92)
 docs/INFRASTRUCTURE.md :: than stubs: [SOCRATICODE.md](SOCRATICODE.md#cross-repo-search).
 # @run end
 
@@ -608,3 +604,25 @@ docs/contracts/content-fetch-issuer-contract.md :: provisioned them: [the refere
 docs/contracts/content-fetch-outcome-reference.md :: ([why](content-fetch-issuer-reference.md#render-the-browser-mode-63)).
 docs/contracts/content-fetch-issuer-history.md :: [`content-fetch-issuer-reference.md`](content-fetch-issuer-reference.md), moved out of it in #294 to
 docs/contracts/content-fetch-issuer-history.md :: The reasoning behind [Provenance and trust](content-fetch-issuer-reference.md#provenance-and-trust),
+
+# --- #319: six standing seams, acknowledged unstamped. Provenance headings and
+# back-references recur on every sweep that opens their class, so a stamped ack
+# stops counting once its run is on main (seam-accounting.md). #269 stamped the
+# #215, #228 and #267 acks below and SOCRATICODE.md's silent-skip line; those
+# leave its groups, and the last now sits unstamped in the #146 block, its ack
+# there updated in place to the line's post-#269 text.
+# The headings keep their issue numbers: renaming is the repo-wide decision #162
+# and #216 deferred, and every anchor but #215's is linked (git grep, 2026-12-10).
+# #215's has no in-repo link, but it sits among DEPLOYMENT.md's acknowledged
+# provenance headings above, and a PR or issue comment may link it.
+docs/DEPLOYMENT.md :: A PR's suite may be attested (#215)
+# Pinned as SHELL_INSTALL_DOC in src/worker/browser.py, in src/core/config.py and
+# two tests; renaming it is a code change.
+docs/DEPLOYMENT.md :: The headless shell (#228)
+# Linked from DEPLOYMENT.md's own ENABLE_NEW bullet and tailscale.md's ACL table.
+docs/DEPLOYMENT.md :: The drift check (#288)
+# Moved here from DEPLOYMENT.md by #288; DEPLOYMENT.md's "Why eight and not three"
+# links the anchor, and the two numbers are the three-six-eight history it tells.
+docs/FAILURE-NOTIFICATION.md :: Why the unit gives up after eight starts (#94, #134)
+# Linked from SKILLS.md's patching-hosts row.
+docs/reference/tailscale.md :: The daily inventory report (#267)
