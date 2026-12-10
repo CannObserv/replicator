@@ -2,8 +2,8 @@
 
 **Status:** normative, and an annex to
 [`content-fetch-issuer-reference.md`](content-fetch-issuer-reference.md), moved out of it in #294 to
-keep that file under its token budget. It binds as the reference does, and the reference's rule on
-changing it applies here too. It carries what an issuer looks up only to learn *when* or *why*: which
+keep that file under its token budget. It binds as the reference does, and a change here is
+announced on the issuer repos' trackers as a change there is. It carries what an issuer looks up only to learn *when* or *why*: which
 co-core release carries what, and how the trust posture was chosen.
 
 ---

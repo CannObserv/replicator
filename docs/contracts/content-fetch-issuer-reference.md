@@ -251,9 +251,12 @@ signing, no allowlist, and no issuer identity on the frame.
 
 Integrity rests on **bus access control plus a destination guard**, and that control is no longer a
 loopback bind.
-Who may `XADD` to `content.fetch` is a per-service broker grant, and the Tailscale ACL admits only
-the bus participants to the broker. #89 chose **no message signing** and **no URL allowlist**, and
-shipped a **destination guard** (#95) that bounds where a fetch may *point*, not who may issue one:
+The broker is on its own node (`co-broker`). Who may `XADD` to `content.fetch` is a per-service
+broker grant, and since CannObserv/broker#43 no producer can take delivery in, or `XACK` out of, its
+consumer's group; the Tailscale ACL admits only the bus participants to the broker. #89 chose **no
+message signing**, since a compromised writer holding a legitimate grant is not a threat this
+contract claims, **no URL allowlist**, and a **destination guard** instead (#95), which bounds where
+a fetch may *point*, not who may issue one:
 `destination_refused` in [the failure taxonomy](content-fetch-outcome-reference.md#failure-taxonomy-what-happens-and-what-the-issuer-sees).
 The grants' history and the reasons for each choice:
 [how the trust posture was chosen](content-fetch-issuer-history.md#how-the-trust-posture-was-chosen).
