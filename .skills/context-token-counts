@@ -22,10 +22,11 @@
 25982 9869 docs/TESTING.md
 11775 4680 docs/contracts/content-capture-issuer-contract.md
 27311 10000 docs/contracts/content-fetch-issuer-contract.md
-28943 10445 docs/contracts/content-fetch-issuer-reference.md
+4330 1624 docs/contracts/content-fetch-issuer-history.md
+26049 9337 docs/contracts/content-fetch-issuer-reference.md
 26379 9998 docs/contracts/content-fetch-outcome-reference.md
 10179 3814 docs/contracts/content-persist-issuer-contract.md
 28024 9999 docs/contracts/content-replicate-issuer-contract.md
 12475 4331 docs/contracts/content-replicate-issuer-reference.md
 28026 9983 docs/contracts/replicator-boundaries.md
-16472 6870 docs/reference/tailscale.md
+16468 6869 docs/reference/tailscale.md
