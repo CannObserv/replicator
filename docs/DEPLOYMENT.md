@@ -74,12 +74,12 @@ the design doc's *Disk* table.
 `.skills/merge_mode` is `pr`. shipping-work pushes the branch and opens a PR, and the
 merge happens on GitHub. The next "ship it" after the merge runs its post-merge pass:
 `git pull --ff-only` in the main checkout, then an offer to deploy (optional when no
-shipped code changed), then the issues it held open with `Refs #<n>`. Nothing *enforces* this yet: `main` has no
-ruleset, so a by-hand `git push origin main` still lands.
+shipped code changed), then the issues it held open with `Refs #<n>`. A no-bypass ruleset
+enforces it (#324): a PR merges once `lint`, `test`, `browser` and `gcs` pass on a head
+current with `main`.
 
-- **Merge with a merge commit.** It keeps each `#<n> type:` commit. Its own title is
-  GitHub's `Merge pull request #N from …`, and nothing here checks that title. A squash
-  title has to be written to the commit convention by hand.
+- **Merge commits only,** the ruleset's one method. It keeps each `#<n> type:` commit;
+  nothing checks its own `Merge pull request #N` title.
 - **Deploy and roll back to merge commits.** The push to `main` gives the merge commit its
   CI run. A commit *inside* a merged PR has no push run of its own, because its PR checks ran
   on GitHub's `refs/pull/N/merge`. So `scripts/deploy.sh <sha12>` refuses it: name a merge
@@ -89,9 +89,11 @@ ruleset, so a by-hand `git push origin main` still lands.
   - **The skills refresh hook** keeps one PR from `skills/submodule-refresh`
     ([SKILLS.md](SKILLS.md#maintenance)).
   - **The weekly cadence** keeps one from `context/weekly-measurement`. It opens that PR with
-    `GITHUB_TOKEN`, so no CI runs on the PR until a human closes and reopens it. GitHub's
-    merge button can't run the `context-counts` merge driver. If the PR shows a conflict,
-    re-run the workflow (`gh workflow run context-cadence.yml`), whose merge does run it.
+    `GITHUB_TOKEN`, so a bot head's checks never report: before merging, close and reopen
+    the PR, or (when behind `main`) `gh pr update-branch` with the PAT. GitHub's merge
+    button can't run the `context-counts` merge driver. If the PR shows a conflict, re-run
+    the workflow (`gh workflow run context-cadence.yml`), whose merge does run it, then
+    start the checks again.
     It needs *Allow GitHub Actions to create and approve pull requests* (Settings → Actions →
     General), on since 2026-11-17 by the operator's word.
 
