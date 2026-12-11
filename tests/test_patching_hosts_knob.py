@@ -65,6 +65,7 @@ def test_the_committed_knob_patches_and_reports() -> None:
     assert knob["report"]["vm"] == HOST
     assert knob["report"]["url"] == "http://provisioner:9000"
     assert knob["report"]["key_file"] == "/etc/patching-hosts/inventory-key"
+    assert knob["report"]["at"] == "11:40"
 
 
 def test_the_tuesday_window_fits_the_operators_cycle() -> None:

@@ -59,5 +59,5 @@ records CannObserv/replicator
 # The daily inventory reading for Provisioner's service, whose executor plans no
 # host with one older than 36 h (#267, gregoryfoster/skills#486). Its units run
 # the main checkout's report.sh as root (docs/reference/tailscale.md). The key
-# file is the owner's.
-report co-replicator http://provisioner:9000 /etc/patching-hosts/inventory-key
+# file is the owner's. At 11:40, 20 min before the 12:00 launch (skills#753, provisioner#301).
+report co-replicator http://provisioner:9000 /etc/patching-hosts/inventory-key at 11:40
