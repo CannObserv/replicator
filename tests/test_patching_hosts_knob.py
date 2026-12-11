@@ -71,23 +71,21 @@ def test_the_committed_knob_patches_and_reports() -> None:
 def test_the_tuesday_window_fits_the_operators_cycle() -> None:
     """Provisioner's operator plans this host on Tuesdays only in a window it can fit (#271).
 
-    The cycle launches at 03:00 Pacific, 11:00Z in winter and 10:00Z in
-    summer, and counts a window only if it opens at or after the launch and
-    closes within 24 hours of it; one that fits is enough. So some Tuesday
-    window must fit both launches. The ``00:00-23:59`` that the other days
-    carry opens before either, so the cycle left this host out with
-    ``no window this day``.
+    The cycle launches at 12:00 UTC, fixed in UTC since 2026-12-08 (#277;
+    before that, 03:00 Pacific), and counts a window only if it opens at or
+    after the launch and closes within 24 hours of it; one that fits is
+    enough. The ``00:00-23:59`` that the other days carry opens before it, so
+    the cycle left this host out with ``no window this day``.
     """
     tuesday = [w for w in _read_knob()["window"] if w["weekday"] == "Tue" and w["date"] is None]
-    assert any(all(_fits(w, launch) for launch in _LAUNCHES) for w in tuesday), (
+    assert any(_fits(w, _LAUNCH) for w in tuesday), (
         "no Tuesday window fits the operator's cycle, which plans a window only if it "
-        "opens at or after the 03:00 Pacific launch (11:00Z winter, 10:00Z summer) and "
-        "closes within 24 h of it (#271): "
+        "opens at or after the 12:00Z launch (#277) and closes within 24 h of it (#271): "
         + (", ".join(f"line {w['line']} {w['start']}-{w['end']}" for w in tuesday) or "none")
     )
 
 
-_LAUNCHES = (10 * 60, 11 * 60)  # the cycle's 03:00 Pacific launch, in UTC minutes
+_LAUNCH = 12 * 60  # the cycle's launch in UTC minutes, fixed in UTC since 2026-12-08 (#277)
 
 
 def _minutes(hhmm: str) -> int:
@@ -102,13 +100,19 @@ def _fits(window: dict, launch: int) -> bool:
     return launch <= start and end <= launch + 24 * 60
 
 
+def test_a_window_opening_before_the_launch_misses_the_cycle(tmp_path: Path) -> None:
+    """Opening at 11:30 fit the 03:00 Pacific launch; since #277 it misses 12:00Z."""
+    window = _read_knob(_knob_with(tmp_path, "window Tue 11:30-23:59"))["window"][0]
+    assert not _fits(window, _LAUNCH)
+
+
 def test_the_tuesday_rule_is_the_operators(tmp_path: Path) -> None:
     """``_fits`` admits a wrapping window inside 24 h, refuses one past it or opening early."""
     late_wrap, long_wrap, early = (
         _read_knob(_knob_with(tmp_path, line))["window"][0]
         for line in ("window Tue 14:00-02:00", "window Tue 14:00-12:00", "window Tue 10:30-23:59")
     )
-    assert all(_fits(late_wrap, launch) for launch in _LAUNCHES)
+    assert _fits(late_wrap, _LAUNCH)
     assert not _fits(long_wrap, 10 * 60)
     assert _fits(early, 10 * 60) and not _fits(early, 11 * 60)
 
