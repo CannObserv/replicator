@@ -75,9 +75,11 @@ Measured 2026-12-03 for the collector port: an empty JSON export to
 ## The daily inventory report (#267)
 
 Provisioner's executor plans no host whose newest reading is over 36 h old, so
-`patching-hosts-report.timer` (`OnCalendar=daily`, up to 1 h late, `Persistent=true`)
-starts a root oneshot that sends one to `http://provisioner:9000`. The knob's
-`report` line names it, and `install-report.sh` renders the units
+`patching-hosts-report.timer` (11:40 UTC daily, up to 5 min late at a fixed offset,
+`Persistent=true`) starts a root oneshot that sends one to `http://provisioner:9000`.
+The knob's `report` line names it, and its `at 11:40` sets the time (#322, skills#753):
+20 min before the cycle's 12:00Z launch, so its plan reads a report minutes old, not
+up to a day. `install-report.sh` renders the units
 ([report.md](../../skills/patching-hosts/references/report.md)). Its key is
 `/etc/patching-hosts/inventory-key`, root's, `0600`, handed over by `LoadCredential=`.
 
