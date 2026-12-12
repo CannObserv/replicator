@@ -75,8 +75,8 @@ the design doc's *Disk* table.
 merge happens on GitHub. The next "ship it" after the merge runs its post-merge pass:
 `git pull --ff-only` in the main checkout, then an offer to deploy (optional when no
 shipped code changed), then the issues it held open with `Refs #<n>`. A no-bypass ruleset
-(#324) refuses any push to `main`: a PR merges once `lint`, `test`, `browser` and `gcs` pass
-on a head current with `main`.
+(#324) refuses any push to `main`: a PR merges once `ci.yml`'s `lint`, `test`, `browser` and
+`gcs` jobs pass on a head current with `main`.
 
 - **Merge commits only,** the ruleset's one method. It keeps each `#<n> type:` commit;
   nothing checks its own `Merge pull request #N` title.
