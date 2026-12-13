@@ -71,8 +71,8 @@ the design doc's *Disk* table.
 
 ### `main` takes pull requests (#208)
 
-`.skills/merge_mode` is `pr`. shipping-work pushes the branch and opens a PR, and the
-merge happens on GitHub. The next "ship it" after the merge runs its post-merge pass:
+`.skills/merge_mode` is `pr` and `.skills/pr_merge` `on-green`: one "ship it" opens the PR,
+merges it on GitHub once every check on its head is green, then runs the post-merge pass:
 `git pull --ff-only` in the main checkout, then an offer to deploy (optional when no
 shipped code changed), then the issues it held open with `Refs #<n>`. A no-bypass ruleset
 (#324) refuses any push to `main`: a PR merges once `ci.yml`'s `lint`, `test`, `browser` and
