@@ -1,0 +1,4 @@
+# shipping-work merges the PR once every check on its head is green, then runs the post-merge
+# pass in the same "ship it" (skills#760): docs/DEPLOYMENT.md "main takes pull requests".
+# One word: review or on-green.
+on-green
