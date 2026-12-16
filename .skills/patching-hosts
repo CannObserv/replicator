@@ -61,3 +61,9 @@ records CannObserv/replicator
 # the main checkout's report.sh as root (docs/reference/tailscale.md). The key
 # file is the owner's. At 11:40, 20 min before the 12:00 launch (skills#753, provisioner#301).
 report co-replicator http://provisioner:9000 /etc/patching-hosts/inventory-key at 11:40
+
+# The hourly patch-due check's co-status monitor, co-replicator-patch-due
+# (#339, status#198, gregoryfoster/skills#625). It checks in with the tenant key
+# at the default /etc/patching-hosts/status-checkin.key, a root 0600 copy of the
+# drift check's. It never starts a run.
+patch-due 01M9XKAEMVPMQV3TGY65PPPN6Z
