@@ -8,7 +8,7 @@ bash scripts/co-pypi.sh uv lock                 # every relock, even a PyPI-only
 # every pin move: fetch the wheels, then diff the closure
 bash scripts/co-pypi.sh uv run --no-project python scripts/co_pypi_wheels.py \
   --dest DIR --version OLD --version NEW co-core co-core-aio co-core-sync
-uv run --no-project python scripts/co_core_closure_diff.py OLD NEW --wheels DIR
+uv run --no-project python scripts/co_pypi_closure_diff.py OLD NEW --wheels DIR
 uv run pre-commit install
 ```
 
