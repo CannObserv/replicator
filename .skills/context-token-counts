@@ -1,4 +1,4 @@
-# <bytes> <tokens> <path> — per-file token calibration (#145)
+# <bytes> <tokens> <path> — per-file token calibration (gregoryfoster/skills#145)
 # Written by measure-context.sh --exact; regenerate rather than hand-edit.
 # The offline estimators prefer a file's own last exact measurement to the
 # repo-wide figure in .skills/context-token-ratio, falling back to it for a
@@ -11,7 +11,7 @@
 25001 9983 docs/DEPLOYMENT.md
 24596 9991 docs/ENVIRONMENT.md
 10387 3846 docs/FAILURE-NOTIFICATION.md
-24354 9658 docs/INFRASTRUCTURE.md
+24681 9787 docs/INFRASTRUCTURE.md
 10405 4259 docs/MEMORY-PROTECTION.md
 22353 7958 docs/POLITENESS.md
 25846 9906 docs/SKILLS.md
@@ -29,4 +29,4 @@
 28024 9999 docs/contracts/content-replicate-issuer-contract.md
 12475 4331 docs/contracts/content-replicate-issuer-reference.md
 28026 9983 docs/contracts/replicator-boundaries.md
-16632 6934 docs/reference/tailscale.md
+17843 7409 docs/reference/tailscale.md
