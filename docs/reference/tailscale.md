@@ -33,10 +33,10 @@ which doesn't depend on the tailnet.
 | `tag:replicator → tag:broker:6379` | The bus |
 | `tag:replicator → tag:notifier:9000` | The `OnFailure=` handler's alerts, and nothing else (#108, notifier#70). `:9000` only: replicator has no dev process to point at notifier's `:9001` |
 | `tag:replicator → tag:index:6333,11434,4318` | SocratiCode's store — Qdrant and Ollama on `co-index` (notifier#57, [INFRASTRUCTURE.md](../INFRASTRUCTURE.md#the-semantic-index-is-co-index--a-store-this-repo-is-a-client-of)) — and, on `4318`, its OTLP collector: this VM's Claude Code sessions export usage telemetry there from the `OTEL_*` block in `~/.claude/settings.json` (#281, CannObserv/index#32). The grant is node-wide, and Ollama and the collector unauthenticated; what keeps a command from aiming the worker at any of the three ports is the fetch destination guard, which refuses the tailnet's `100.64.0.0/10` on every hop (#95) |
-| `tag:replicator → tag:status:9000` | The host's disk-headroom sensor (#148, status#67) and the hourly drift check ([#288](../DEPLOYMENT.md#the-drift-check-288)) checking in with co-status. A host unit, not the worker: [INFRASTRUCTURE.md](../INFRASTRUCTURE.md#the-hosts-disk-gc-is-the-cohorts-148) |
+| `tag:replicator → tag:status:9000` | Three host units check in with co-status, never the worker: the disk-headroom sensor (#148, status#67, [INFRASTRUCTURE.md](../INFRASTRUCTURE.md#the-hosts-disk-gc-is-the-cohorts-148)), the hourly drift check ([#288](../DEPLOYMENT.md#the-drift-check-288)) and the hourly patch-due check ([below](#the-hourly-patch-due-check-339)) |
 | `tag:replicator → tag:provisioner:9000` | The host's daily inventory reading to Provisioner's service (#267, [skills#486](https://github.com/gregoryfoster/skills/issues/486)). A host unit, not the worker: [below](#the-daily-inventory-report-267) |
 | The tailnet's `autogroup:member → *:*` | Network reach from members' own devices (watcher#296 D3). Its `ssh` half, admitting `autogroup:member` as `exedev` or `root`, was removed by the owner on 2026-12-04 [stated by the owner] (#284): a member device gets no Tailscale SSH here |
-| `tag:co-fleet-operator → tag:replicator:22`, plus an `ssh` accept as `exedev` | The cohort's Tuesday patch cycle (#271), the one tag that reaches this node. Its operator VM is ephemeral: it joins at launch, once the owner approves it, runs each step as `tailscale ssh exedev@replicator.taild0fb76.ts.net` with `sudo -n`, and is deleted after. Applied 2026-12-01; read from the live policy by Provisioner 2026-12-03 [stated]. Nothing listens on `tcp:22` here (sshd inactive), so Tailscale SSH is the only way in |
+| `tag:co-fleet-operator → tag:replicator:22`, plus an `ssh` accept as `exedev` | The cohort's Tuesday patch cycle (#271), the one tag that reaches this node. Its operator VM is ephemeral: it joins at launch, once the owner approves it, runs each step as `tailscale ssh exedev@replicator.taild0fb76.ts.net` with `sudo -n`, and is deleted after. Applied 2026-12-01; read from the live policy by Provisioner 2026-12-03, and in this node's netmap 2026-12-15 while the operator VM was joined: one `tcp:22` filter rule and one `ssh` rule accepting `exedev`, both from that VM's addresses alone [measured] (#277). Nothing listens on `tcp:22` here (sshd inactive), so Tailscale SSH is the only way in |
 
 Tailscale SSH needs **both** halves. Peer visibility follows `acls` rules, not
 `ssh` rules: without the network rule the node is absent from the peer's netmap,
@@ -100,6 +100,23 @@ sudo bash $P/skills-vendor/gregoryfoster-skills/skills/patching-hosts/scripts/in
 Exit 1 is a changed template, `report` line or path: re-run that command without
 `--check`. **Never re-run a worktree's copy:** `ExecStart=` pins whichever copy ran, so
 root's daily unit would follow a worktree that is later deleted.
+
+## The hourly patch-due check (#339)
+
+`patching-hosts-due.timer` (hourly at `:00:30`, enabled 2026-12-16) starts a root
+oneshot that checks in to co-status monitor `co-replicator-patch-due`. It reports
+`ok`/`due`, or an alert when a window closed with no run since
+([due.md](../../skills/patching-hosts/references/due.md)). The id is the knob's
+`patch-due` line. It never starts a run. Its key is
+`/etc/patching-hosts/status-checkin.key`, a `root:root 0600` copy of the tenant key
+the drift check sends, handed over by `LoadCredential=`. Like the report, it runs
+**the main checkout's** `patch-due.sh`, so the same pull-only rule holds;
+`install-due.sh --check`, with the main checkout's copy and knob, says whether the
+units are current.
+
+**Enabling the timer runs it at once.** `OnBootSec=5min` has long passed on a running
+host, so `enable --now` checks in a second time, straight after the hand start
+(skills#783). Harmless, since check-ins are idempotent.
 
 ## The path to the broker, measured
 
