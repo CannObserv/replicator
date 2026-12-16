@@ -210,19 +210,19 @@ world-readable, so `-m browser` still runs as `exedev`.
 
 ### The drift check (#288)
 
-**`replicator-drift.timer` asks hourly whether live lags `main` in code that runs**, and
-checks in to a co-status monitor: `ok`, or `alert` once code has waited past the 8 h grace
-(or live is off `main`, or unstamped). When GitHub can't answer, the key is missing or
-co-status refuses, it exits 1 and sends nothing, so the monitor reads missing. It is
-deploying-releases' v1 ([drift.md](../skills/deploying-releases/references/drift.md): every
-verdict and exit), adopted unmodified: `install.sh --drift` installs `scripts/deploy_drift.py`,
+**`replicator-drift.timer` asks hourly whether live lags `main` in code that runs, or the
+host differs from live** (#203), and checks in to a co-status monitor: `ok`, or `alert`.
+With nothing to send it exits 1, so the monitor reads missing. It is deploying-releases' v2
+([drift.md](../skills/deploying-releases/references/drift.md): every kind, exit and
+precedence), adopted unmodified: `install.sh --drift` installs `scripts/deploy_drift.py`,
 which reads `pyproject.toml`'s `[tool.deploying-releases.drift]`, and
-`tests/deploy/test_deploy_drift.py` holds both.
+`tests/deploy/test_deploy_drift.py` holds both, `host_configs` to the hooks' `HOST_CONFIGS`.
+It runs as a `DynamicUser`: a destination made unreadable alerts.
 
 **`runtime_paths` is explicit:** `src/`, the `deploy/replicator*` units and the scripts a
 release runs, so a test, doc or dev-only script never alerts. `uv.lock` always counts: a merged
-dev-group bump alerts until it's deployed. **The copied test misses a script a unit runs
-through `/bin/bash`:** add a new one by hand.
+dev-group bump alerts until it's deployed. **The copied test misses a script the worker
+launches** (`browser_exec.sh`): name one by hand.
 
 **To keep a lag on purpose,** `sudo systemctl disable --now replicator-drift.timer`. The monitor
 then reads missing, and no deploy re-enables it.
@@ -231,7 +231,7 @@ then reads missing, and no deploy re-enables it.
 its key at `/etc/replicator/status-checkin.key`, `root:root 0400`, read only through
 `LoadCredential=` (the `co-replicator` tenant's, which the disk sensor sends too: status#170); the `tag:status:9000` rule ([tailscale.md](reference/tailscale.md)). Prove
 the channel with `--test-alert` ([COMMANDS.md](COMMANDS.md#deploy)). GitHub is read
-anonymously: 60 requests an hour per address, the deploy's CI gate included.
+anonymously, sharing 60 requests an hour with the deploy's CI gate.
 
 ## Server Lifecycle
 
@@ -267,10 +267,10 @@ drains.
 `/run/replicator/build-id.env` (`build-id` before #202, [above](#the-service-user-202)),
 which outlives a failed start so the failure handler can still name the build.
 
-**The installed units are copies the deploy keeps in step.** Off the host, nothing
-compares them; on it, `tests/deploy/test_deploy_units.py` checks each installed unit
-against the **live release's** copy, never the working tree's, so a merge not yet
-deployed is not drift. A hand edit under `/etc/systemd/system` is.
+**The installed units are copies the deploy keeps in step**, and the hourly drift check
+compares each with the **live release's** copy, as `tests/deploy/test_deploy_units.py` does
+on the host: never the working tree's, so a merge not yet deployed is not drift. A hand edit
+under `/etc/systemd/system` is.
 
 **Eight starts in two hours, and an iterative session will spend them.** `StartLimitIntervalSec=7200` with `StartLimitBurst=8` is sized against `worst_case_outage_seconds` so a permanently unreachable Redis surfaces as a *stopped unit* rather than a hot restart loop. The cost is that a ninth `systemctl restart` inside two hours — ordinary when shipping several commits in one sitting — fails with `Start request repeated too quickly` and `Result: start-limit-hit`, which reads as a broken deploy and is not one: the previous instance stops cleanly and logs `worker stopped` on its way out. `sudo systemctl reset-failed replicator` clears the counter; then `start` as normal. Check `systemctl status` for `start-limit-hit` before debugging the build — #77 hit this twice in one session.
 

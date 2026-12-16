@@ -948,3 +948,12 @@ runtime_paths = [
     "scripts/inflight.py",
     "scripts/notify_failure.sh",
 ]
+# The hooks' HOST_CONFIGS, which the copied test holds this to (#203). Each must
+# stay world-readable: the check runs as a DynamicUser.
+host_configs = [
+    "99-co-replicator-memory.conf=/etc/sysctl.d/99-co-replicator-memory.conf",
+    "apt/preferences.d/tailscale.pref=/etc/apt/preferences.d/tailscale.pref",
+    "needrestart.conf.d/replicator.conf=/etc/needrestart/conf.d/replicator.conf",
+    "system.slice.d/replicator-memory.conf=/etc/systemd/system/system.slice.d/replicator-memory.conf",
+    "tailscaled.service.d/memory.conf=/etc/systemd/system/tailscaled.service.d/memory.conf",
+]
