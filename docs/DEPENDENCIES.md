@@ -77,15 +77,6 @@ redirects only: the index answers a file with a 307.
    uv run --no-project python scripts/co_pypi_closure_diff.py OLD NEW --wheels /tmp/co-core-wheels
    ```
 
-   **Until the old diff retires (#341 step 7)**, also run
-   `scripts/co_core_closure_diff.py` with the same arguments. Then compare the two
-   reports' file counts and verdicts. Explain any difference in the pin comment and
-   report it on gregoryfoster/skills#454. Both count and judge `.py` files only, so
-   one cause moves the counts legitimately: the shared diff follows
-   `from pkg import *` through a literal `__all__`. Its extra sections (non-`.py`
-   files, namespace packages) sit outside the counts. Once one pin move shows the
-   two diffs agree, the old diff retires. Its reproduction test stays.
-
 4. Paste the report into the pin comment and raise the floor by the rules below.
 
 **The fetcher** (#201) exists because uv has no download command and leaves no `.whl`
@@ -94,8 +85,10 @@ hands uv, so it holds no key of its own; packages and versions are arguments, th
 index is `pyproject.toml`'s `co-pypi`. Each file is checked against the index's sha256
 and renamed into place; a missing version or a mismatch exits 1 naming the file. Both
 it and the diff began here and are now deploying-releases' (gregoryfoster/skills#652,
-gregoryfoster/skills#454), never edited here (#341). The old diff's real-wheel test reads
-`REPLICATOR_TEST_CLOSURE_WHEELS`, a directory it filled at 0.36.0 and 0.37.0, and
+gregoryfoster/skills#454), never edited here (#341). Our own diff retired once both
+agreed on real wheels (0.54.2 → 0.54.8, #341). Its #136 reproduction, now run on the
+shared diff, reads `REPLICATOR_TEST_CLOSURE_WHEELS`, a directory filled at 0.36.0 and
+0.37.0, and
 skips without it, in CI too.
 
 **Ask the index, not a cache.** The #77 review reported 0.13.1 "not mirrored" from a
