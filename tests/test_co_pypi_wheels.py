@@ -2,9 +2,15 @@
 
 ``scripts/co_pypi_wheels.py`` runs under the co-pypi wrapper, as
 ``bash scripts/co-pypi.sh uv run --no-project python scripts/co_pypi_wheels.py``,
-and reads the credential pair the wrapper hands uv. These tests need nothing
-from the repo they sit in: the fetcher is loaded by path, the index is a fake
-opener, and each ``pyproject.toml`` is written here. No network, no key.
+and reads the credential pair the wrapper hands uv. Copied in with
+deploying-releases' ``install.sh --co-pypi`` (gregoryfoster/skills#652); the
+repo owns it after. The fetch tests need nothing from the repo they sit in: the
+fetcher is loaded by path, the index is a fake opener, and each
+``pyproject.toml`` is written here. No network, no key.
+
+Two read the repo, as ``test_co_pypi.py`` does for the pair: the fetcher
+matches its own sha256 marker, and the repo's ruff excludes it, since a
+``--fix`` or format pass would edit it and break that marker.
 """
 
 from __future__ import annotations
@@ -16,8 +22,10 @@ import http.client
 import importlib.util
 import io
 import os
+import re
 import subprocess
 import sys
+import tomllib
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -36,6 +44,7 @@ INDEX = f"https://{HOST}/acme/co-pypi/simple/"
 USER = "oauth2accesstoken"
 TOKEN = "ya29.sentinel-never-printed"
 PAIR = {"UV_INDEX_CO_PYPI_USERNAME": USER, "UV_INDEX_CO_PYPI_PASSWORD": TOKEN}
+MARK_SHA = "# deploying-releases-co-pypi-sha256: "
 
 
 @pytest.fixture(scope="module")
@@ -50,7 +59,8 @@ def _pyproject(tmp_path: Path, index: str | None = INDEX) -> Path:
     path = tmp_path / "pyproject.toml"
     body = '[project]\nname = "acme"\n'
     if index is not None:
-        body += f'\n[[tool.uv.index]]\nname = "co-pypi"\nurl = "{index}"\nexplicit = true\n'
+        table = f'[[tool.uv.index]]\nname = "co-pypi"\nurl = "{index}"\n'
+        body += f"\n{table}explicit = true\n"
     path.write_text(body)
     return path
 
@@ -66,12 +76,14 @@ def _index(packages, versions, *, host=HOST, bad="", no_digest=""):
                 name = f"{prefix}-{version}{suffix}"
                 data = f"bytes of {name}".encode()
                 files[name] = data
-                digest = hashlib.sha256(b"tampered" if name == bad else data).hexdigest()
+                served = b"tampered" if name == bad else data
+                digest = hashlib.sha256(served).hexdigest()
                 fragment = "" if name == no_digest else f"#sha256={digest}"
                 links.append(
                     f'<a href="https://{host}/acme/co-pypi/{page}/{name}{fragment}">{name}</a>'
                 )
-        pages[f"{INDEX}{page}/"] = ("<html><body>" + "\n".join(links) + "</body></html>").encode()
+        html = "<html><body>" + "\n".join(links) + "</body></html>"
+        pages[f"{INDEX}{page}/"] = html.encode()
     requests: list[urllib.request.Request] = []
 
     def opener(request):
@@ -90,10 +102,13 @@ def _index(packages, versions, *, host=HOST, bad="", no_digest=""):
 CO_CORE = [("co-core", "co_core"), ("co-core-aio", "co_core_aio")]
 
 
-def _fetch(fw, tmp_path, opener, packages=("co-core", "co-core-aio"), versions=("0.1.0", "0.2.0")):
-    return fw.fetch_wheels(
-        INDEX, (USER, TOKEN), list(packages), list(versions), tmp_path / "wheels", opener=opener
-    )
+BOTH = ("co-core", "co-core-aio")
+
+
+def _fetch(fw, tmp_path, opener, packages=BOTH, versions=("0.1.0", "0.2.0")):
+    packages, versions = list(packages), list(versions)
+    dest, auth = tmp_path / "wheels", (USER, TOKEN)
+    return fw.fetch_wheels(INDEX, auth, packages, versions, dest, opener=opener)
 
 
 # --- the fetch ---------------------------------------------------------------
@@ -104,7 +119,8 @@ def test_fetches_each_package_at_each_version_verified(fw, tmp_path):
     got = _fetch(fw, tmp_path, opener)
     want = sorted(n for n in files if n.endswith(".whl"))
     assert sorted(p.name for p in got) == want
-    assert sorted(p.name for p in (tmp_path / "wheels").iterdir()) == want, "no sdist, no temp file"
+    written = sorted(p.name for p in (tmp_path / "wheels").iterdir())
+    assert written == want, "no sdist, no temp file"
     for path in got:
         assert path.read_bytes() == files[path.name]
     basic = "Basic " + base64.b64encode(f"{USER}:{TOKEN}".encode()).decode()
@@ -130,7 +146,8 @@ def test_a_link_without_a_digest_is_refused(fw, tmp_path):
 
 def test_a_version_the_index_lacks_names_the_file(fw, tmp_path):
     opener, _, _ = _index(CO_CORE, ["0.2.0"])
-    with pytest.raises(fw.FetchError, match="co_core-0.1.0-py3-none-any.whl"):
+    wanted = re.escape("co_core-0.1.0-py3-none-any.whl")
+    with pytest.raises(fw.FetchError, match=wanted):
         _fetch(fw, tmp_path, opener)
 
 
@@ -158,7 +175,7 @@ def test_names_are_normalized(fw, tmp_path, package, page, prefix):
 
 def test_the_token_never_goes_to_another_host(fw, tmp_path):
     opener, requests, _ = _index(CO_CORE, ["0.1.0"], host="evil.example")
-    with pytest.raises(fw.FetchError, match="evil.example"):
+    with pytest.raises(fw.FetchError, match=re.escape("evil.example")):
         _fetch(fw, tmp_path, opener, versions=["0.1.0"])
     assert all(r.host == HOST for r in requests)
 
@@ -233,12 +250,12 @@ def test_a_pyproject_without_the_index_is_a_lookup_error(fw, tmp_path):
 
 
 def test_the_default_pyproject_is_the_checkouts_own(fw):
-    assert fw.PYPROJECT == SCRIPT.resolve().parent.parent / "pyproject.toml"
+    assert SCRIPT.resolve().parent.parent / "pyproject.toml" == fw.PYPROJECT
 
 
 # --- the command -------------------------------------------------------------
 
-ARGV = ["--dest", "DIR", "--version", "0.1.0", "--version", "0.2.0", "co-core", "co-core-aio"]
+ARGV = ["--dest", "DIR", "--version", "0.1.0", "--version", "0.2.0", *BOTH]
 
 
 class Fetch:
@@ -256,18 +273,24 @@ class Fetch:
 def test_main_fetches_with_the_wrappers_pair_and_prints_each_path(fw, tmp_path, capsys):
     paths = [tmp_path / "a.whl", tmp_path / "b.whl"]
     fetch = Fetch(result=paths)
-    rc = fw.main(ARGV, {**PAIR, "PATH": "/bin"}, fetch=fetch, pyproject=_pyproject(tmp_path))
+    environ = {**PAIR, "PATH": "/bin"}
+    rc = fw.main(ARGV, environ, fetch=fetch, pyproject=_pyproject(tmp_path))
     out = capsys.readouterr()
     assert rc == 0
     assert fetch.calls == [
-        (INDEX, (USER, TOKEN), ["co-core", "co-core-aio"], ["0.1.0", "0.2.0"], Path("DIR"))
+        (INDEX, (USER, TOKEN), list(BOTH), ["0.1.0", "0.2.0"], Path("DIR")),
     ]
     assert out.out.splitlines() == [str(p) for p in paths]
     assert TOKEN not in out.out + out.err
 
 
 @pytest.mark.parametrize("missing", sorted(PAIR))
-def test_outside_the_wrapper_it_exits_2_and_names_the_wrapper(fw, tmp_path, capsys, missing):
+def test_outside_the_wrapper_it_exits_2_and_names_the_wrapper(
+    fw,
+    tmp_path,
+    capsys,
+    missing,
+):
     environ = {k: v for k, v in PAIR.items() if k != missing}
     fetch = Fetch()
     assert fw.main(ARGV, environ, fetch=fetch, pyproject=_pyproject(tmp_path)) == 2
@@ -296,12 +319,18 @@ def test_usage_errors_exit_2_before_a_fetch(fw, tmp_path, argv):
 
 def test_no_co_pypi_index_exits_2(fw, tmp_path, capsys):
     fetch = Fetch()
-    assert fw.main(ARGV, PAIR, fetch=fetch, pyproject=_pyproject(tmp_path, index=None)) == 2
+    pyproject = _pyproject(tmp_path, index=None)
+    assert fw.main(ARGV, PAIR, fetch=fetch, pyproject=pyproject) == 2
     assert fetch.calls == [] and "co-pypi" in capsys.readouterr().err
 
 
-def test_a_failed_fetch_exits_1_names_the_file_and_prints_no_token(fw, tmp_path, capsys):
-    fetch = Fetch(error=fw.FetchError("sha256 mismatch for co_core-0.2.0-py3-none-any.whl"))
+def test_a_failed_fetch_exits_1_names_the_file_and_prints_no_token(
+    fw,
+    tmp_path,
+    capsys,
+):
+    error = fw.FetchError("sha256 mismatch for co_core-0.2.0-py3-none-any.whl")
+    fetch = Fetch(error=error)
     rc = fw.main(ARGV, PAIR, fetch=fetch, pyproject=_pyproject(tmp_path))
     out = capsys.readouterr()
     assert rc == 1
@@ -316,7 +345,7 @@ def test_end_to_end_through_main_with_a_fake_index(fw, tmp_path, capsys):
     def fetch(index, auth, packages, versions, dest):
         return fw.fetch_wheels(index, auth, packages, versions, dest, opener=opener)
 
-    argv = ["--dest", str(tmp_path / "w"), "--version", "0.1.0", "co-core", "co-core-aio"]
+    argv = ["--dest", str(tmp_path / "w"), "--version", "0.1.0", *BOTH]
     assert fw.main(argv, PAIR, fetch=fetch, pyproject=_pyproject(tmp_path)) == 0
     assert sorted(p.name for p in (tmp_path / "w").iterdir()) == sorted(
         n for n in files if n.endswith(".whl")
@@ -326,10 +355,40 @@ def test_end_to_end_through_main_with_a_fake_index(fw, tmp_path, capsys):
 def test_the_script_runs_as_a_command_and_refuses_without_the_pair(tmp_path):
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path)}
     script = [sys.executable, "-I", str(SCRIPT)]
-    assert subprocess.run([*script, "--help"], env=env, capture_output=True).returncode == 0
-    result = subprocess.run([*script, *ARGV], env=env, capture_output=True, text=True)
+    run = {"env": env, "capture_output": True, "text": True}
+    helped = subprocess.run([*script, "--help"], check=False, **run)
+    assert helped.returncode == 0
+    result = subprocess.run([*script, *ARGV], check=False, **run)
     assert result.returncode == 2
     assert "co-pypi.sh" in result.stderr
+
+
+# --- the installed copy ------------------------------------------------------
+
+
+def test_the_fetcher_is_the_installed_one_unedited():
+    text = SCRIPT.read_text()
+    match = re.search(rf"^{re.escape(MARK_SHA)}(\w+)$", text, flags=re.M)
+    assert match, f"{NAME} has no co-pypi marker: run install.sh --co-pypi"
+    zeroed = text.replace(match.group(0), MARK_SHA + "0" * 64, 1)
+    assert hashlib.sha256(zeroed.encode()).hexdigest() == match.group(1), (
+        f"{NAME} was edited by hand. Raise the change on gregoryfoster/skills, "
+        "then reinstall with install.sh --co-pypi"
+    )
+
+
+def test_the_repos_ruff_leaves_the_fetcher_alone():
+    """A `ruff --fix` or `ruff format` pass would edit the installed fetcher and
+    break its marker, so the repo's ruff excludes it."""
+    if SCRIPT.parent == HERE:
+        pytest.skip("beside its test: the skill's own copy, in no consumer repo")
+    pyproject = SCRIPT.parent.parent / "pyproject.toml"
+    ruff = tomllib.loads(pyproject.read_text()).get("tool", {}).get("ruff")
+    if ruff is None:
+        pytest.skip("no [tool.ruff] in pyproject.toml")
+    excluded = [*ruff.get("exclude", []), *ruff.get("extend-exclude", [])]
+    advice = f'add "scripts/{NAME}" to [tool.ruff] extend-exclude'
+    assert f"scripts/{NAME}" in excluded, advice
 
 
 # --- built to travel ---------------------------------------------------------
@@ -345,10 +404,11 @@ def test_the_fetcher_is_no_one_repos(fw):
 def test_the_fetcher_imports_the_standard_library_alone():
     """It runs under `uv run --no-project`: nothing to install, nothing resolved."""
     tree = ast.parse(SCRIPT.read_text())
-    tops = {
-        (alias.name if isinstance(node, ast.Import) else node.module or "").split(".")[0]
+    names = {
+        alias.name if isinstance(node, ast.Import) else node.module or ""
         for node in ast.walk(tree)
         if isinstance(node, ast.Import | ast.ImportFrom)
         for alias in node.names
-    } - {"__future__", ""}
+    }
+    tops = {name.split(".")[0] for name in names} - {"__future__", ""}
     assert tops <= set(sys.stdlib_module_names), tops - set(sys.stdlib_module_names)
