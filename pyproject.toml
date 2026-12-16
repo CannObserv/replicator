@@ -816,7 +816,7 @@ dependencies = [
     # switch (#228, docs/DEPLOYMENT.md), so Dependabot proposes bumps and CI's
     # `browser` job proves them.
     # Bundles its own Node (the driver): an outside-apt runtime for patching.
-    "playwright==1.65.3",
+    "playwright==1.66.0",
     "uvicorn[standard]>=0.56.0,<1",
 ]
 
