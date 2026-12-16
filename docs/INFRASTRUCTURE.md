@@ -21,6 +21,8 @@ The worker binds no port; 8000 is reserved for the API, 8001 is dev. No tailnet 
 
 The root is shared by the worker's temp blobs, the journal, and the dev sessions' tooling trees. Disk hygiene here is Provisioner's canonical GC and headroom sensor (`cannobserv-disk-gc.timer`, `cannobserv-disk-headroom.timer`), adopted through the [`maintaining-host-disk`](../skills/maintaining-host-disk/) skill and never built here. It's a host install, not a `deploy/` copy: the config and key live in `/etc/cannobserv/disk-gc/`, outside the repo. The installed `VERSION`, the lines and tiers, and each timer's state are recorded on #148.
 
+**The hourly patch-due check is a host unit too** (#339): `patching-hosts-due.timer` checks in to co-status, so a missed patch cycle pages instead of passing unnoticed. It sits beside the drift check and the disk sensor on the one `tag:status:9000` rule: [tailscale.md](reference/tailscale.md#the-hourly-patch-due-check-339).
+
 ## The broker is `co-broker` — Replicator connects, it does not run one
 
 The change bus runs on `co-broker` (tailnet `broker`), operated from CannObserv/broker (broker#1). Replicator is a **client** — the `replicator` ACL user (broker#2) — and never ships a broker. The `valkey-server` here is a binary for tests that spawn their own; its service is masked.
