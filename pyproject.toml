@@ -817,7 +817,7 @@ dependencies = [
     # `browser` job proves them.
     # Bundles its own Node (the driver): an outside-apt runtime for patching.
     "playwright==1.65.3",
-    "uvicorn[standard]>=0.55.0,<1",
+    "uvicorn[standard]>=0.56.0,<1",
 ]
 
 [project.scripts]
