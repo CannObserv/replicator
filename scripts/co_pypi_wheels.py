@@ -1,8 +1,14 @@
-# scripts/co_pypi_wheels.py — fetch wheel files from the co-pypi index, hash-checked.
+# scripts/co_pypi_wheels.py — the co-pypi wheel fetcher (deploying-releases).
+# deploying-releases-co-pypi: version 3
+# deploying-releases-co-pypi-sha256: b075bac4937411ff65e59a9fd1c41efe2aae8738861f80d1d9a06f127f4a7a2f
 """Download each package's ``py3-none-any`` wheel at each version from co-pypi.
 
     bash scripts/co-pypi.sh uv run --no-project python scripts/co_pypi_wheels.py \\
         --dest DIR --version OLD --version NEW PACKAGE [PACKAGE ...]
+
+Installed by deploying-releases' ``install.sh --co-pypi`` with ``scripts/co-pypi.sh``
+and ``scripts/co_pypi_token.py`` (gregoryfoster/skills#652, which records where it
+was lifted from), and never edited here: an upgrade is a reviewable diff.
 
 uv has no download command and leaves no ``.whl`` behind: an install, and its
 cache, hold unpacked trees. A tool that reads wheel files (an import-closure
@@ -75,7 +81,8 @@ def index_url(pyproject: Path = PYPROJECT) -> str:
         indexes = tomllib.loads(pyproject.read_text())["tool"]["uv"]["index"]
         [url] = [i["url"] for i in indexes if i.get("name") == INDEX_NAME]
     except (OSError, tomllib.TOMLDecodeError, KeyError, TypeError, ValueError) as exc:
-        raise LookupError(f"{pyproject} declares no one [[tool.uv.index]] {INDEX_NAME!r}") from exc
+        message = f"{pyproject} declares no one [[tool.uv.index]] {INDEX_NAME!r}"
+        raise LookupError(message) from exc
     return url if url.endswith("/") else url + "/"
 
 
@@ -200,7 +207,12 @@ def main(
         description="Fetch py3-none-any wheels from the co-pypi index, sha256-checked."
         f" Run under the wrapper: {WRAPPED} --dest DIR --version V [--version V ...] PACKAGE ...",
     )
-    parser.add_argument("--dest", required=True, type=Path, help="the directory to fill")
+    parser.add_argument(
+        "--dest",
+        required=True,
+        type=Path,
+        help="the directory to fill",
+    )
     parser.add_argument(
         "--version", action="append", required=True, dest="versions", help="repeatable"
     )
@@ -221,7 +233,8 @@ def main(
         print(f"error: {exc}", file=sys.stderr)
         return 2
     try:
-        fetched = fetch(index, (user, password), args.packages, args.versions, args.dest)
+        auth = (user, password)
+        fetched = fetch(index, auth, args.packages, args.versions, args.dest)
     except FetchError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

@@ -906,9 +906,15 @@ module-root = ""
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-# The installed co-pypi minter and drift check are marked copies: a --fix or format
-# would break their markers.
-extend-exclude = ["skills-vendor/", "scripts/co_pypi_token.py", "scripts/deploy_drift.py"]
+# The installed co-pypi minter, wheel fetcher and closure diff (#341) and the drift
+# check are marked copies: a --fix or format would break their markers.
+extend-exclude = [
+    "skills-vendor/",
+    "scripts/co_pypi_token.py",
+    "scripts/co_pypi_wheels.py",
+    "scripts/co_pypi_closure_diff.py",
+    "scripts/deploy_drift.py",
+]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "W", "UP", "B904", "PLC0415", "FAST", "ASYNC"]
