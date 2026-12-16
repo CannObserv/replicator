@@ -80,10 +80,11 @@ redirects only: the index answers a file with a 307.
    **Until the old diff retires (#341 step 7)**, also run
    `scripts/co_core_closure_diff.py` with the same arguments. Then compare the two
    reports' file counts and verdicts. Explain any difference in the pin comment and
-   report it on gregoryfoster/skills#454. A difference can be legitimate: the shared
-   diff follows `from pkg import *` through a literal `__all__`, and it lists
-   non-`.py` files. Once one pin move shows the two diffs agree, the old diff
-   retires. Its reproduction test stays.
+   report it on gregoryfoster/skills#454. Both count and judge `.py` files only, so
+   one cause moves the counts legitimately: the shared diff follows
+   `from pkg import *` through a literal `__all__`. Its extra sections (non-`.py`
+   files, namespace packages) sit outside the counts. Once one pin move shows the
+   two diffs agree, the old diff retires. Its reproduction test stays.
 
 4. Paste the report into the pin comment and raise the floor by the rules below.
 
