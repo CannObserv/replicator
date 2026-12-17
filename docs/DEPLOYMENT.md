@@ -214,8 +214,8 @@ world-readable, so `-m browser` still runs as `exedev`.
 
 **`replicator-drift.timer` asks hourly whether live lags `main` in code that runs, or the
 host differs from live** (#203), and checks in to a co-status monitor: `ok`, or `alert`.
-With nothing to send it exits 1, so the monitor reads missing. It is deploying-releases' v2
-([drift.md](../skills/deploying-releases/references/drift.md): every kind, exit and
+With nothing to send it exits 1, so the monitor reads missing. It is deploying-releases' v3
+([drift.md](../skills/deploying-releases/references/drift.md): every kind, `clock`, exit and
 precedence), adopted unmodified: `install.sh --drift` installs `scripts/deploy_drift.py`,
 which reads `pyproject.toml`'s `[tool.deploying-releases.drift]`, and
 `tests/deploy/test_deploy_drift.py` holds both, `host_configs` to the hooks' `HOST_CONFIGS`.
