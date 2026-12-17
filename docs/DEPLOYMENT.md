@@ -73,10 +73,12 @@ the design doc's *Disk* table.
 
 `.skills/merge_mode` is `pr` and `.skills/pr_merge` `on-green`: one "ship it" opens the PR,
 merges it on GitHub once every check on its head is green, then runs the post-merge pass:
-`git pull --ff-only` in the main checkout, then an offer to deploy (optional when no
+`git pull --ff-only` in the main checkout, an offer to deploy (optional when no
 shipped code changed), then the issues it held open with `Refs #<n>`. A no-bypass ruleset
-(#324) refuses any push to `main`: a PR merges once `ci.yml`'s `lint`, `test`, `browser` and
-`gcs` jobs pass on a head current with `main`.
+(#324) refuses any push to `main` and requires `ci.yml`'s `lint`, `test`, `browser` and
+`gcs` on a PR's head, behind `main` or not (#349): the merge commit's push run still runs
+all four, and only a conflict blocks (then `@dependabot rebase`). Change the ruleset by API,
+never its Settings checkbox (broker#182).
 
 - **Merge commits only,** the ruleset's one method. It keeps each `#<n> type:` commit;
   nothing checks its own `Merge pull request #N` title.
@@ -90,12 +92,12 @@ shipped code changed), then the issues it held open with `Refs #<n>`. A no-bypas
     ([SKILLS.md](SKILLS.md#maintenance)).
   - **The weekly cadence** keeps one from `context/weekly-measurement`. It opens that PR with
     `GITHUB_TOKEN`, so a bot head's checks never report: before merging, close and reopen
-    the PR, or (when behind `main`) `gh pr update-branch` with the PAT. GitHub's merge
-    button can't run the `context-counts` merge driver. If the PR shows a conflict, re-run
+    the PR. GitHub's merge button can't run the `context-counts` merge driver. If the PR
+    shows a conflict, re-run
     the workflow (`gh workflow run context-cadence.yml`), whose merge does run it, then
     start the checks again.
     It needs *Allow GitHub Actions to create and approve pull requests* (Settings → Actions →
-    General), on since 2026-11-17 by the operator's word.
+    General), on since 2026-11-17 (operator).
 
 ### A PR's suite may be attested (#215)
 
@@ -272,7 +274,7 @@ compares each with the **live release's** copy, as `tests/deploy/test_deploy_uni
 on the host: never the working tree's, so a merge not yet deployed is not drift. A hand edit
 under `/etc/systemd/system` is.
 
-**Eight starts in two hours, and an iterative session will spend them.** `StartLimitIntervalSec=7200` with `StartLimitBurst=8` is sized against `worst_case_outage_seconds` so a permanently unreachable Redis surfaces as a *stopped unit* rather than a hot restart loop. The cost is that a ninth `systemctl restart` inside two hours — ordinary when shipping several commits in one sitting — fails with `Start request repeated too quickly` and `Result: start-limit-hit`, which reads as a broken deploy and is not one: the previous instance stops cleanly and logs `worker stopped` on its way out. `sudo systemctl reset-failed replicator` clears the counter; then `start` as normal. Check `systemctl status` for `start-limit-hit` before debugging the build — #77 hit this twice in one session.
+**Eight starts in two hours, and an iterative session will spend them.** `StartLimitIntervalSec=7200` with `StartLimitBurst=8` is sized against `worst_case_outage_seconds` so a permanently unreachable Redis surfaces as a *stopped unit* rather than a hot restart loop. The cost is that a ninth `systemctl restart` inside two hours — ordinary when shipping several commits in one sitting — fails with `Start request repeated too quickly` and `Result: start-limit-hit`, which reads as a broken deploy and is not one: the previous instance stops cleanly and logs `worker stopped` on its way out. Check `systemctl status` for `start-limit-hit` before debugging the build — #77 hit this twice in one session.
 
 **Why eight and not three** (#94, #134), and the outage `tests/test_deploy.py` holds it to: [FAILURE-NOTIFICATION.md](FAILURE-NOTIFICATION.md#why-the-unit-gives-up-after-eight-starts-94-134).
 
