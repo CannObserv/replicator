@@ -51,8 +51,47 @@ concurrency:
 #   job bound.
 # Re-size from `gh run view <id> --json jobs` when a job's shape changes.
 jobs:
+  # A merged PR's merge commit is not tested twice (#345, from
+  # init-project-fastapi's github-ci.md). On a push, when a passing pull_request
+  # run already tested this commit's tree, every other job skips; a direct push,
+  # a base that moved, a red PR run, an attested PR's run (its tree step states
+  # `attested`, gregoryfoster/skills#800) or GitHub not answering runs in full.
+  # On a pull request this job is skipped and the rest run. deploy.sh (core v2)
+  # re-reads the same evidence before it deploys a skipped run, and refuses one
+  # partly skipped, so every other job is gated (tests/ci/test_workflow_runs.py).
+  # Not sized from runs like the rest: a checkout and at most four API calls.
+  merge-check:
+    name: merge-check
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tested: ${{ steps.rule.outputs.tested }}
+    steps:
+      # The commit and both its parents: all the rule reads from git.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      # Fails open: only a clean "tested" skips anything.
+      - name: apply the tested-tree rule
+        id: rule
+        env:
+          CI_TESTED_TOKEN: ${{ github.token }}
+        run: |
+          if evidence="$(bash "$GITHUB_WORKSPACE/scripts/ci_tested.sh" "$GITHUB_SHA")"; then
+            echo "tested=true" >> "$GITHUB_OUTPUT"
+            echo "::notice title=merge-check::tested by $(jq -r .html_url <<<"$evidence"); every job skips"
+          else
+            echo "tested=false" >> "$GITHUB_OUTPUT"
+          fi
+
   lint:
     name: lint
+    needs: merge-check
+    if: ${{ !cancelled() && needs.merge-check.outputs.tested != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # WIF: mint an OIDC token for google-github-actions/auth to impersonate the
@@ -123,6 +162,8 @@ jobs:
 
   test:
     name: test
+    needs: merge-check
+    if: ${{ !cancelled() && needs.merge-check.outputs.tested != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # WIF: mint an OIDC token for google-github-actions/auth (see the lint job).
@@ -146,6 +187,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
+
+      # What this run tests: GitHub's merge of the head into the base on a pull
+      # request. The tree step after `attest` states it, where ci_tested.sh reads it.
+      - name: read the tested tree
+        id: tree
+        run: echo "sha=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
 
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -221,7 +268,7 @@ jobs:
       # PR. Nothing else in this workflow skips.
       # - pull_request only: a merge made on GitHub carries no status, so on
       #   main a read could only fail, and deploy.sh refuses a main commit whose
-      #   push run isn't all success. Unset here, the output reads as unattested.
+      #   push run failed. Unset here, the output reads as unattested.
       # - HEAD is the PR's head: on pull_request, github.sha is the merge
       #   commit, which nobody gated.
       # - The combined status keeps each context's latest state (/statuses
@@ -243,6 +290,16 @@ jobs:
                 --jq '[.statuses[] | select(.context == "gate/local" and .state == "success")] | length')
           echo "attested=$([ "$n" -gt 0 ] && echo yes || echo no)" | tee -a "$GITHUB_OUTPUT"
 
+      # merge-check's evidence, read by name, never by conclusion: a step skipped
+      # by its `if:` is still listed with its name evaluated (gregoryfoster/skills#800).
+      # So an attested run states `attested`, never its tree, and its merge's push
+      # run runs in full. Here alone, with no `if:`. On a push, `attest` doesn't
+      # run and this states the tree; the readers read pull_request runs only.
+      - name: tested tree ${{ steps.attest.outputs.attested == 'yes' && 'attested' || steps.tree.outputs.sha }}
+        env:
+          TREE: ${{ steps.tree.outputs.sha }}
+        run: echo "$TREE"
+
       # No Postgres service and no alembic steps: Replicator is DB-free. Its
       # durable state is the Redis consumer group's PEL plus content-addressed
       # blobs on disk. Unit tests use fakeredis; anything needing a real broker
@@ -253,9 +310,10 @@ jobs:
       # reference's (shipping-work/references/attestation.md), each line at one
       # indent so `>-` folds it to spaces. It skips only for an attested PR
       # from a person on this repo: a bot's or a fork's never came from a local
-      # gate, and on push the attest step doesn't run. Accepted: an attested
-      # PR skips coverage's fail_under. main's push run, which every deploy
-      # needs, is the backstop.
+      # gate, and on push the attest step doesn't run. An attested PR skips
+      # coverage's fail_under here; its run states `tested tree attested`, so
+      # merge-check runs its merge's push run in full, the backstop every
+      # deploy reads (gregoryfoster/skills#800).
       - name: pytest (default, excludes integration)
         if: >-
           steps.attest.outputs.attested != 'yes'
@@ -335,6 +393,8 @@ jobs:
     # deselected from the default suite, so this is the only place it runs in CI,
     # and every precondition is asserted here rather than left to skip.
     name: browser (the renderer's confinements, pinned headless shell)
+    needs: merge-check
+    if: ${{ !cancelled() && needs.merge-check.outputs.tested != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -453,6 +513,8 @@ jobs:
   # than inherited, and an unmarked test cannot reach the identity at all.
   gcs:
     name: gcs (T4 against the test bucket)
+    needs: merge-check
+    if: ${{ !cancelled() && needs.merge-check.outputs.tested != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

@@ -44,8 +44,8 @@ journalctl -t replicator-deploy -n 20
 Exit 0: deployed and verified. 1: refused, or failed and switched back to a build
 that answers. 4: left on a build that does not answer; the message says what to run.
 
-**What one deploy does**, in order: waits for CI on the commit (all four jobs,
-`CI_JOBS`); builds `releases/<sha12>` and imports `src.worker.main` from it;
+**What one deploy does**, in order: waits for CI on the commit (`CI_JOBS`,
+or `merge-check`'s skip); builds `releases/<sha12>` and imports `src.worker.main` from it;
 `post_build_check` asks the release's own writer guard (#52, below), refusing a
 release that would build no writer; `migrate` installs the release's pinned
 headless shell (#228, [below](#the-headless-shell-228)); switches `live`; installs whichever unit
@@ -76,26 +76,24 @@ merges it on GitHub once every check on its head is green, then runs the post-me
 `git pull --ff-only` in the main checkout, an offer to deploy (optional when no
 shipped code changed), then the issues it held open with `Refs #<n>`. A no-bypass ruleset
 (#324) refuses any push to `main` and requires `ci.yml`'s `lint`, `test`, `browser` and
-`gcs` on a PR's head, behind `main` or not (#349): the merge commit's push run still runs
-all four, and only a conflict blocks (then `@dependabot rebase`). Change the ruleset by API,
-never its Settings checkbox (broker#182).
+`gcs` on a PR's head, behind `main` or not (#349); only a conflict blocks (then
+`@dependabot rebase`). Change the ruleset by API, never its Settings checkbox (broker#182).
 
 - **Merge commits only,** the ruleset's one method. It keeps each `#<n> type:` commit;
   nothing checks its own `Merge pull request #N` title.
-- **Deploy and roll back to merge commits.** The push to `main` gives the merge commit its
-  CI run. A commit *inside* a merged PR has no push run of its own, because its PR checks ran
-  on GitHub's `refs/pull/N/merge`. So `scripts/deploy.sh <sha12>` refuses it: name a merge
-  commit (from before #208's, a push tip that isn't the cadence bot's).
+- **Deploy and roll back to merge commits.** Each gets a push run; a commit *inside* a merged
+  PR has none, so `scripts/deploy.sh <sha12>` refuses it (before #208, name a push tip that
+  isn't the cadence bot's).
+- **`merge-check` (#345)** skips a merge's other four jobs when an unattested PR's passing run
+  tested its tree; `deploy.sh` re-checks that evidence. A base that moved runs in full.
 - **After any merge on GitHub,** `git pull --ff-only` before the next local commit.
 - **Two bots open PRs too:**
   - **The skills refresh hook** keeps one PR from `skills/submodule-refresh`
     ([SKILLS.md](SKILLS.md#maintenance)).
   - **The weekly cadence** keeps one from `context/weekly-measurement`. It opens that PR with
     `GITHUB_TOKEN`, so a bot head's checks never report: before merging, close and reopen
-    the PR. GitHub's merge button can't run the `context-counts` merge driver. If the PR
-    shows a conflict, re-run
-    the workflow (`gh workflow run context-cadence.yml`), whose merge does run it, then
-    start the checks again.
+    the PR. On a conflict, `gh workflow run context-cadence.yml` (its merge runs the
+    `context-counts` driver; GitHub's button can't), then start the checks again.
     It needs *Allow GitHub Actions to create and approve pull requests* (Settings → Actions →
     General), on since 2026-11-17 (operator).
 
@@ -103,8 +101,8 @@ never its Settings checkbox (broker#182).
 
 `.skills/attest-local-gate` is `on`: `push.sh` gates the clean tree, pushes, and posts
 `gate/local` on the head ([attestation.md](../skills/shipping-work/references/attestation.md)).
-An attested PR from a person skips only `test`'s default pytest step. The read is PR-only,
-so `main`'s push run (`deploy.sh` reads it) runs everything, `fail_under` included.
+An attested PR from a person skips only `test`'s default pytest step; its run states
+`tested tree attested`, so its merge runs in full, `fail_under` included (gregoryfoster/skills#800).
 Cases: `tests/ci/test_attestation.py`. The PAT needs *Commit statuses: Read and write*.
 *Update branch* drops the status: update locally, `push.sh` again.
 

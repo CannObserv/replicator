@@ -20,9 +20,13 @@ like a correct expression, and the comment above it originally claimed an intent
 `cancel-in-progress` cannot deliver on its own (#44).
 """
 
+import os
 import re
+import subprocess
 
-from tests.ci.test_workflow_pins import CI
+import pytest
+
+from tests.ci.test_workflow_pins import CI, _jobs
 
 
 def _concurrency() -> dict[str, str]:
@@ -211,3 +215,83 @@ def test_the_dependency_install_is_tolerant_so_ldd_decides():
 
     assert "apt-get install -y --no-install-recommends $deps \\\n" in text
     assert "the dependency install reported errors" in text
+
+
+# --- merge-check: a merge commit's tree isn't tested twice (#345) -------------
+#
+# On a push, `merge-check` runs scripts/ci_tested.sh, init-project-fastapi's
+# copy of the tested-tree rule (gregoryfoster/skills#537). When a passing
+# pull_request run already tested the merge's tree, every other job skips, and
+# deploy core v2 accepts that run after re-reading the same evidence
+# (gregoryfoster/skills#776). The core can't read this file, so one job left
+# off the gate makes every skipped run "partly skipped", which it refuses.
+
+MERGE_CHECK = "merge-check"
+GATED = "${{ !cancelled() && needs.merge-check.outputs.tested != 'true' }}"
+CI_TESTED = CI.parents[2] / "scripts" / "ci_tested.sh"
+
+
+def _rule_step() -> dict:
+    steps = [s for s in _jobs()[MERGE_CHECK]["steps"] if s.get("id") == "rule"]
+    assert len(steps) == 1, "merge-check has one step with id rule"
+    return steps[0]
+
+
+def test_merge_check_runs_on_push_only_and_reads_no_more_than_it_needs():
+    job = _jobs()[MERGE_CHECK]
+    assert job["name"] == MERGE_CHECK, "ci_tested.sh and the core key on the name"
+    assert job["if"] == "github.event_name == 'push'"
+    assert job["permissions"] == {"contents": "read", "actions": "read"}
+    assert job["outputs"] == {"tested": "${{ steps.rule.outputs.tested }}"}
+
+
+def test_merge_check_fetches_the_commit_and_both_its_parents():
+    checkout = _jobs()[MERGE_CHECK]["steps"][0]
+    assert checkout["uses"].startswith("actions/checkout@")
+    assert checkout["with"] == {"fetch-depth": 2}
+
+
+def test_every_other_job_is_gated_on_merge_check():
+    """Negated, with !cancelled(): a skipped (every PR) or failed merge-check runs
+    the job, and coordinating-epics' verify-ci.sh reads the form as a skip."""
+    ungated = {
+        job_id: (job.get("needs"), job.get("if"))
+        for job_id, job in _jobs().items()
+        if job_id != MERGE_CHECK and (job.get("needs") != MERGE_CHECK or job.get("if") != GATED)
+    }
+    assert not ungated, f"gate each on needs: {MERGE_CHECK} and if: {GATED}: {ungated}"
+
+
+def test_the_rule_is_the_copied_script_with_the_jobs_own_token():
+    assert CI_TESTED.is_file() and os.access(CI_TESTED, os.X_OK)
+    rule = _rule_step()
+    assert rule["env"] == {"CI_TESTED_TOKEN": "${{ github.token }}"}
+    assert 'bash "$GITHUB_WORKSPACE/scripts/ci_tested.sh" "$GITHUB_SHA"' in rule["run"]
+
+
+@pytest.mark.parametrize(("code", "tested"), [(0, "true"), (1, "false"), (2, "false")])
+def test_the_rule_step_skips_only_on_a_clean_tested(tmp_path, code, tested):
+    """Fails open: not tested (1) and no answer (2) both run everything."""
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "ci_tested.sh").write_text(
+        f'echo \'{{"id":1,"html_url":"https://example.test/run/1","tree":"t"}}\'\nexit {code}\n',
+        encoding="utf-8",
+    )
+    output = tmp_path / "output"
+    output.touch()
+    result = subprocess.run(
+        ["bash", "-e", "-c", _rule_step()["run"]],
+        env={
+            **os.environ,
+            "GITHUB_WORKSPACE": str(tmp_path),
+            "GITHUB_OUTPUT": str(output),
+            "GITHUB_SHA": "0" * 40,
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert output.read_text(encoding="utf-8") == f"tested={tested}\n"
+    assert ("tested by https://example.test/run/1" in result.stdout) is (code == 0)
