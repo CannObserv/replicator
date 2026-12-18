@@ -33,9 +33,12 @@ def sourced(expression: str) -> list[str]:
 
 
 def test_ci_jobs_are_every_job_the_workflow_runs_on_a_push():
+    """Every job but merge-check (#345): the core reads merge-check by its own name,
+    and a skipped run is one where it passed and every CI_JOBS job skipped."""
     workflow = yaml.safe_load((REPO / ".github" / "workflows" / "ci.yml").read_text())
     names = {job.get("name", key) for key, job in workflow["jobs"].items()}
-    assert set(sourced('printf "%s\\n" "${CI_JOBS[@]}"')) == names
+    assert "merge-check" in names
+    assert set(sourced('printf "%s\\n" "${CI_JOBS[@]}"')) == names - {"merge-check"}
 
 
 def _host_configs() -> dict[str, str]:

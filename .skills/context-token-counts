@@ -4,11 +4,11 @@
 # repo-wide figure in .skills/context-token-ratio, falling back to it for a
 # file never counted exactly or since drifted far from the size recorded here.
 14067 5960 AGENTS.md
-8713 3338 docs/ARCHITECTURE.md
+8805 3380 docs/ARCHITECTURE.md
 25099 9994 docs/COMMANDS.md
 26543 9896 docs/CONVENTIONS.md
 14720 5877 docs/DEPENDENCIES.md
-25019 9998 docs/DEPLOYMENT.md
+24969 9983 docs/DEPLOYMENT.md
 24596 9991 docs/ENVIRONMENT.md
 10387 3846 docs/FAILURE-NOTIFICATION.md
 24681 9787 docs/INFRASTRUCTURE.md

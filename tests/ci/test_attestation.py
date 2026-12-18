@@ -13,7 +13,7 @@ merge commits, a ``deploy.sh`` that reads ``main``'s push run):
   status, so on ``main`` the read could only add a failure mode, and a
   transient API error there would fail ``test`` and make ``deploy.sh`` refuse
   the commit. With the step PR-only, its output is unset on every push run,
-  and ``!= 'yes'`` runs the suite: ``main`` runs in full by construction.
+  and ``!= 'yes'`` runs the suite whenever a push run runs ``test``.
 - **The grant is on the job.** Every job here declares its own
   ``permissions``, and a job's block replaces the workflow's, so a
   workflow-level ``statuses: read`` would be inert (watcher, broker on #688).
@@ -22,8 +22,9 @@ merge commits, a ``deploy.sh`` that reads ``main``'s push run):
 - **The verdict is logged** with ``tee`` (#697 item 7).
 
 Accepted limitation: an attested PR skips coverage's ``fail_under``, since the
-gate runs ``--no-cov``. The backstop is ``main``'s push run, which every
-deploy needs.
+gate runs ``--no-cov``. The backstop is its merge's push run: the run states
+``tested tree attested``, so ``merge-check`` never skips that push run (#345,
+gregoryfoster/skills#800).
 """
 
 import os
@@ -145,6 +146,12 @@ _TOKEN = re.compile(
 
 
 def _evaluate(expression: str, context: dict) -> bool:
+    return bool(_value(expression, context))
+
+
+def _value(expression: str, context: dict):
+    """The expression's value: ``&&`` and ``||`` return an operand, as GitHub's do."""
+
     def lookup(path: str):
         node = context
         for part in path.split("."):
@@ -173,7 +180,7 @@ def _evaluate(expression: str, context: dict) -> bool:
     def starts_with(text, prefix):
         return isinstance(text, str) and text.lower().startswith(str(prefix).lower())
 
-    return bool(eval("".join(python), {"lookup": lookup, "starts_with": starts_with}))  # noqa: S307
+    return eval("".join(python), {"lookup": lookup, "starts_with": starts_with})  # noqa: S307
 
 
 def _pr(user_type: str = "User", head_repo: str = REPO) -> dict:
@@ -204,6 +211,103 @@ def _runs_the_suite(event: str, ref: str, payload: dict, status: bool) -> bool:
 @pytest.mark.parametrize("case", list(CASES))
 def test_the_suite_skips_only_for_an_attested_human_pr(case):
     assert _runs_the_suite(*CASES[case]) is (case != "attested human PR")
+
+
+# --- The tested tree (#345, gregoryfoster/skills#800) ---------------------------
+#
+# merge-check's three readers (scripts/ci_tested.sh, deploy core v2 and
+# coordinating-epics' verify-ci.sh) match the step named `tested tree <tree>` by
+# name, never by conclusion, and a step skipped by its `if:` is still listed with
+# its name evaluated. So an attested run must state `attested`, not its tree, or
+# its merge's push run would skip and the default suite and fail_under would run
+# in no CI. Ported from init-project-fastapi's assets/test-ci-workflow.py.
+
+ATTEST = "attest"
+TREE_STEP = "tested tree "
+ATTESTED_TREE = (
+    "tested tree ${{ steps.attest.outputs.attested == 'yes'"
+    " && 'attested' || steps.tree.outputs.sha }}"
+)
+READ_TREE = {
+    "name": "read the tested tree",
+    "id": "tree",
+    "run": 'echo "sha=$(git rev-parse \'HEAD^{tree}\')" >> "$GITHUB_OUTPUT"',
+}
+
+
+def _holds_attest(job: dict) -> bool:
+    return any(step.get("id") == ATTEST for step in job.get("steps", []))
+
+
+def test_an_attested_run_states_no_tested_tree():
+    """An attested PR's run that stated its tree would count as tested with
+    pytest skipped: its merge's push run would skip too, and the default suite
+    and fail_under would run in no CI (gregoryfoster/skills#800)."""
+    bad = []
+    for job_id, job in _jobs().items():
+        holds, seen = _holds_attest(job), False
+        for step in job.get("steps", []):
+            seen = seen or step.get("id") == ATTEST
+            name = " ".join(str(step.get("name", "")).split())
+            if not name.startswith(TREE_STEP):
+                continue
+            if not holds:
+                bad.append(
+                    f"{job_id}: '{name}' is in a job without the attest step:"
+                    " state the tree only in the job holding it"
+                )
+            elif not seen:
+                bad.append(f"{job_id}: '{name}' has no attest step before it")
+            elif name != ATTESTED_TREE:
+                bad.append(f"{job_id}: '{name}' doesn't state 'attested'")
+            if "if" in step:
+                bad.append(f"{job_id}: '{name}' has an if:, so a skip still states it")
+    assert not bad, f"name it {ATTESTED_TREE}: {'; '.join(bad)}"
+
+
+def test_test_reads_its_tree_after_checkout_and_states_it_right_after_attest():
+    """The check above passes with no tree step at all, which skips nothing ever."""
+    steps = _jobs()["test"]["steps"]
+    checkout = next(i for i, s in enumerate(steps) if "actions/checkout@" in s.get("uses", ""))
+    assert steps[checkout + 1] == READ_TREE
+    attest = next(i for i, s in enumerate(steps) if s.get("id") == ATTEST)
+    assert steps[attest + 1] == {
+        "name": ATTESTED_TREE,
+        "env": {"TREE": "${{ steps.tree.outputs.sha }}"},
+        "run": 'echo "$TREE"',
+    }
+    stated = [
+        s
+        for job in _jobs().values()
+        for s in job.get("steps", [])
+        if str(s.get("name", "")).startswith(TREE_STEP)
+    ]
+    assert len(stated) == 1, "one tree step, in test"
+
+
+@pytest.mark.parametrize("case", list(CASES))
+def test_a_run_that_skips_the_suite_states_attested(case):
+    """The direction that matters: stating a tree with pytest skipped. The other,
+    `attested` on a run that ran pytest (a bot's or a fork's carrying a status),
+    only costs its merge a full run."""
+    event, ref, payload, status = CASES[case]
+    github = {"event_name": event, "ref": ref, "repository": REPO, "event": payload}
+    outputs = {"attested": "yes" if status else "no"}
+    if not _evaluate(_step("test", id_="attest")["if"], {"github": github}):
+        outputs = {}
+    context = {
+        "github": github,
+        "steps": {"attest": {"outputs": outputs}, "tree": {"outputs": {"sha": "t" * 40}}},
+    }
+    name = next(
+        s["name"] for s in _jobs()["test"]["steps"] if str(s.get("name", "")).startswith(TREE_STEP)
+    )
+    expression = name.removeprefix(TREE_STEP).strip().removeprefix("${{").removesuffix("}}")
+    stated = _value(expression, context)
+    if not _runs_the_suite(*CASES[case]):
+        assert stated == "attested"
+    if not status or event != "pull_request":
+        assert stated == "t" * 40
 
 
 def test_the_evaluator_reads_null_as_unequal_to_every_string():
