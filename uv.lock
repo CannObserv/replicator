@@ -287,28 +287,28 @@ wheels = [
 
 [[package]]
 name = "co-core"
-version = "0.54.2"
+version = "0.54.10"
 source = { registry = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/" }
 dependencies = [
     { name = "dateparser" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core/co_core-0.54.2.tar.gz", hash = "sha256:c6a70f37a5dedef9da3b4bfe3732faf9ef8da9d60ef9e3969ea1090c6e1bf143" }
+sdist = { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core/co_core-0.54.10.tar.gz", hash = "sha256:b4ddad766bc6d6eac4f6c9bd83d35d80540d622c5a1a3c9502eb4b602705f32a" }
 wheels = [
-    { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core/co_core-0.54.2-py3-none-any.whl", hash = "sha256:12ee4b4b6b243864c0804c5e411defa74348643503c4c42b63b113242a7da6f0" },
+    { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core/co_core-0.54.10-py3-none-any.whl", hash = "sha256:f6014c12ac6cea9430f5ff64d31ccfc074c0aaf9ee86a71c12bc5ebf7fc884c0" },
 ]
 
 [[package]]
 name = "co-core-aio"
-version = "0.54.2"
+version = "0.54.10"
 source = { registry = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/" }
 dependencies = [
     { name = "co-core" },
     { name = "httpx" },
 ]
-sdist = { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core-aio/co_core_aio-0.54.2.tar.gz", hash = "sha256:725ccc33d6cea2efa3f42c1bac32ca1ba197fb77c7b65aff75b3868ebeeebac8" }
+sdist = { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core-aio/co_core_aio-0.54.10.tar.gz", hash = "sha256:ef3eb74c1a3b5c956e3aceeeee07174ec60ac209c5f341d608b695d4a3f50376" }
 wheels = [
-    { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core-aio/co_core_aio-0.54.2-py3-none-any.whl", hash = "sha256:f6ff67f545b7344278b50c592ed7e69ef48b1dde07c0b80f2ffc5e96c2ea84ff" },
+    { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core-aio/co_core_aio-0.54.10-py3-none-any.whl", hash = "sha256:371737af622da2b10d6cf315661a58306281009b3145eac18b66904e46ba1f20" },
 ]
 
 [package.optional-dependencies]
@@ -322,16 +322,16 @@ gcs = [
 
 [[package]]
 name = "co-core-sync"
-version = "0.54.2"
+version = "0.54.10"
 source = { registry = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/" }
 dependencies = [
     { name = "co-core" },
     { name = "requests" },
     { name = "urllib3" },
 ]
-sdist = { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core-sync/co_core_sync-0.54.2.tar.gz", hash = "sha256:0232025c3e8a269b66312589fccb47d3f83d33ce8624cbde985e366625f6351a" }
+sdist = { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core-sync/co_core_sync-0.54.10.tar.gz", hash = "sha256:2535af123b8c3cb7d2a306e4940869977398ac5d2240b60da86489f073cda648" }
 wheels = [
-    { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core-sync/co_core_sync-0.54.2-py3-none-any.whl", hash = "sha256:16439adf2bdc28408aa0a4897fcd311fffec62d4e7f63956057017273685a6af" },
+    { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core-sync/co_core_sync-0.54.10-py3-none-any.whl", hash = "sha256:e0837a9fcee9d4dca7ced5305a3111c2a31e74d32a4a307458bc85d5a1f1789c" },
 ]
 
 [package.optional-dependencies]
@@ -1413,6 +1413,7 @@ dependencies = [
     { name = "python-json-logger" },
     { name = "python-ulid" },
     { name = "uvicorn", extra = ["standard"] },
+    { name = "yt-dlp" },
 ]
 
 [package.dev-dependencies]
@@ -1436,9 +1437,9 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "certifi", specifier = ">=2026.11.20" },
-    { name = "co-core", specifier = ">=0.54.2,<0.55", index = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/" },
-    { name = "co-core-aio", extras = ["bus", "gcs"], specifier = ">=0.54.2,<0.55", index = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/" },
-    { name = "co-core-sync", extras = ["gcs"], specifier = ">=0.54.2,<0.55", index = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/" },
+    { name = "co-core", specifier = ">=0.54.10,<0.55", index = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/" },
+    { name = "co-core-aio", extras = ["bus", "gcs"], specifier = ">=0.54.10,<0.55", index = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/" },
+    { name = "co-core-sync", extras = ["gcs"], specifier = ">=0.54.10,<0.55", index = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/" },
     { name = "cryptography", specifier = ">=51.0.1,<52" },
     { name = "fastapi", specifier = ">=0.168.0,<1" },
     { name = "playwright", specifier = "==1.66.0" },
@@ -1447,6 +1448,7 @@ requires-dist = [
     { name = "python-json-logger", specifier = ">=4.2.0,<5" },
     { name = "python-ulid", specifier = ">=4.2.0,<5" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.56.0,<1" },
+    { name = "yt-dlp", specifier = ">=2026.12.12" },
 ]
 
 [package.metadata.requires-dev]
@@ -1856,4 +1858,13 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/56/23/286f283a0fbf64cb43dc15f53022c36e749dfae5e70ad1e58ea76813a656/websockets-17.0-cp314-cp314t-win_amd64.whl", hash = "sha256:85849eff1a1a39caf82a73c853006e01eb9a080cb03ba9022a8d72839ac3d671", size = 213206, upload-time = "2026-07-29T18:06:59.816Z" },
     { url = "https://files.pythonhosted.org/packages/a9/f0/b48652b29d781850d0f685f680935a7ae2b2a6d9668f6f4ad7876ef0684d/websockets-17.0-cp314-cp314t-win_arm64.whl", hash = "sha256:8122f76dc4418fa7cb1cd015444871469e277ea845761169009ca4167835f6a8", size = 213122, upload-time = "2026-07-29T18:07:01.758Z" },
     { url = "https://files.pythonhosted.org/packages/9d/b4/9b5bd8ad82a7ace4e4a497aed083b6a9bf9076b1ea1a0bf5831686b4af71/websockets-17.0-py3-none-any.whl", hash = "sha256:0c24d62cafaca7dc1631e9f3bf0672fa83f010e66a2aeff4d00727b18addcd8e", size = 206871, upload-time = "2026-07-29T18:07:15.156Z" },
+]
+
+[[package]]
+name = "yt-dlp"
+version = "2026.12.12"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/70/4b/123639aafe53ea7809ab37f48ffbaaa455335aa519f48d1bc255119a684b/yt_dlp-2026.12.12.tar.gz", hash = "sha256:972667be758bdcecc53a45bd8cadd16b90f36acc8d8e3678bda3edbb7fe44b0a", size = 3070558, upload-time = "2026-12-13T00:16:44.976Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c8/b0/648ddb4e9c0a03af66f85e363f8034def1ca281c48e73118238e00676299/yt_dlp-2026.12.12-py3-none-any.whl", hash = "sha256:76b13e5485f34841bf10807be1103bb9d8e0551c0aef9aedbfd0e8eb69d9d974", size = 3201786, upload-time = "2026-12-13T00:16:42.807Z" },
 ]
