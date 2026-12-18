@@ -1,0 +1,590 @@
+"""The ``content.media`` handler end to end, with fake tools and a fake origin (#362).
+
+The origin is an ``httpx.MockTransport`` behind the real destination guard; ffmpeg,
+ffprobe and yt-dlp are one fake ``run`` and ``probe``; the writers and the permanent
+store are fakes. What is real: the refusal order, what is fetched for which outputs,
+the per-output fates, the keys, the deadline and the stop.
+"""
+
+import asyncio
+import hashlib
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from types import MappingProxyType
+
+import httpx
+import pytest
+from co_core.effects.gcs import GcsCreateOutcome, GcsCreateResult
+from co_core.pure.models.changes import ContentMediaCommand, MediaDestination
+
+from src.core.errors import MediaReason, PermanentMediaError, TransientMediaError
+from src.worker.aliases import AliasBinding, AliasTable
+from src.worker.egress import DestinationGuard, GuardedTransport, blocked_networks
+from src.worker.media import Analysis, MediaOutcome, Tools, build_media_handler
+from src.worker.media_fetch import HoldBook, MediaFetcher
+from src.worker.media_store import SeedIndex, Written
+from src.worker.media_tools import Probe, ToolError
+from src.worker.pacing import HostPacer
+
+ANALYSIS = "analysis-audio/1"
+MP3 = b"ID3-mp3-bytes"
+MP4 = b"mp4-video-bytes" * 10
+HASH_URL = "https://cdn.invintus.com/9375922947/h4sh.jpg"
+TVW = "https://tvw.org/watch/?eventID=2024011234"
+YT = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+async def _public(host, port):
+    return ["93.184.216.34"]
+
+
+class Origin:
+    """Invintus and a plain host. ``bodies`` maps a URL path to bytes or a status."""
+
+    def __init__(self, bodies=None, content_types=None):
+        self.bodies = {
+            "/9375922947/h4sh_audio.mp3": MP3,
+            "/9375922947/h4sh.mp4": MP4,
+            **(bodies or {}),
+        }
+        self.content_types = content_types or {}
+        self.requests = []
+
+    def __call__(self, request):
+        self.requests.append(f"{request.method} {request.url.host}{request.url.path}")
+        if request.url.host == "api.v3.invintus.com":
+            return httpx.Response(200, json={"data": {"videoThumbnail": HASH_URL}})
+        body = self.bodies.get(request.url.path, 404)
+        if isinstance(body, int):
+            return httpx.Response(body)
+        return httpx.Response(
+            200,
+            content=body,
+            headers={
+                "content-type": self.content_types.get(request.url.path, "application/octet-stream")
+            },
+        )
+
+
+PROBES = {
+    "rendition.mp3": Probe(("mp3",), False, True, "mp3", None, 25_057, 7_213_440_000),
+    "video.mp4": Probe(("mov", "mp4"), True, True, "aac", "h264", 0, 7_213_504_000),
+    "audio": Probe(("matroska", "webm"), False, True, "opus", None, -7_000, 3_600_021_000),
+    "video": Probe(("matroska", "webm"), True, False, None, "vp9", 0, 3_600_000_000),
+    "audio_track": Probe(("mov", "mp4"), False, True, "aac", None, 0, 1),
+}
+
+
+class FakeTools:
+    """ffprobe by file name; ffmpeg writes ``derived:<output name>``; yt-dlp from ``info``."""
+
+    def __init__(self, probes=None, info=None, yt_bodies=None, fail=None, hang=False):
+        self.probes = {**PROBES, **(probes or {})}
+        self.info = info
+        self.yt_bodies = yt_bodies or {}
+        self.fail = fail or set()
+        self.hang = hang
+        self.argvs = []
+
+    async def probe(self, path: Path) -> Probe:
+        return self.probes[path.name]
+
+    async def run(self, argv, **kwargs):
+        self.argvs.append(argv)
+        if self.hang:
+            await asyncio.sleep(3600)
+        if any("yt_dlp" in a for a in argv):
+            if "-J" in argv:
+                return json.dumps(self.info).encode()
+            out = Path(argv[argv.index("-o") + 1])
+            await asyncio.to_thread(out.write_bytes, self.yt_bodies[argv[argv.index("-f") + 1]])
+            return b""
+        out = Path(argv[-1])
+        if out.name in self.fail:
+            raise ToolError(f"ffmpeg exited 1: cannot make {out.name}")
+        out.write_bytes(f"derived:{out.name}".encode())
+        return b""
+
+    async def versions(self):
+        return {"ffmpeg": "6.1.1-3ubuntu5", "libopus": "libopus 1.4", "yt-dlp": "2026.12.12"}
+
+
+class FakeWriter:
+    def __init__(self, bucket="co-gcs-media"):
+        self.bucket = bucket
+        self.writes = {}
+
+    async def write_if_absent(self, name, path, *, content_type, digests):
+        self.writes[name] = (path.read_bytes(), content_type)
+        return Written(
+            uri=f"gs://{self.bucket}/{name}",
+            public_url=f"https://storage.googleapis.com/{self.bucket}/{name}",
+            created=True,
+        )
+
+
+class FakeStore:
+    def __init__(self):
+        self.stored = {}
+
+    def uri_for(self, digest):
+        return f"gs://co-gcs-example-permanent/blobs/{digest}.bin"
+
+    def store_file(self, path, digest, media_type):
+        self.stored[digest] = (Path(path).read_bytes(), media_type)
+        return self.uri_for(digest)
+
+
+class FakeCopier:
+    def __init__(self):
+        self.effects = []
+
+    async def copy_if_absent(self, effect):
+        self.effects.append(effect)
+        return GcsCreateResult(
+            outcome=GcsCreateOutcome.WROTE, blob_name=effect.blob_name, public_url="u"
+        )
+
+
+def _command(url=TVW, outputs=None, stems=None, *, provider="gcs", alias="gcs-media"):
+    outputs = (
+        outputs if outputs is not None else ["full", "audio_track", "audio_rendition", ANALYSIS]
+    )
+    kept = [o for o in outputs if o != ANALYSIS]
+    stems = stems if stems is not None else {o: f"orgs/x/events/{o}" for o in kept}
+    return ContentMediaCommand(
+        occurred_at=datetime(2026, 12, 18, tzinfo=UTC),
+        command_id="01JMEDIA",
+        url=url,
+        info_source_id="src-1",
+        outputs=outputs,
+        destination=(
+            MediaDestination(
+                provider=provider, credentials_alias=alias, stems=stems, info_item_rep_spec_id="rs"
+            )
+            if kept
+            else None
+        ),
+    )
+
+
+class Harness:
+    def __init__(
+        self,
+        tmp_path,
+        *,
+        origin=None,
+        tools=None,
+        max_bytes=10**6,
+        seed=None,
+        deadline=60.0,
+        writers=None,
+    ):
+        self.origin = origin or Origin()
+        self.tools = tools or FakeTools()
+        self.writer = FakeWriter()
+        self.store = FakeStore()
+        self.copier = FakeCopier()
+        self.stop = asyncio.Event()
+        self.published: list[tuple[ContentMediaCommand, MediaOutcome]] = []
+        self.scratch = tmp_path / "scratch"
+        self.holds = tmp_path / "holds"
+        guard = DestinationGuard(blocked=blocked_networks(None), resolve=_public)
+        client = httpx.AsyncClient(
+            transport=GuardedTransport(
+                httpx.MockTransport(self.origin), blocked=blocked_networks(None), resolve=_public
+            )
+        )
+
+        async def no_sleep(seconds):
+            return None
+
+        fetcher = MediaFetcher(
+            client=client,
+            pacer=HostPacer(0.0),
+            holds=HoldBook(self.holds),
+            guard=guard,
+            max_bytes=max_bytes,
+            disk_reserve_bytes=0,
+            stop=self.stop,
+            sleep=no_sleep,
+            retry_delays=(0.0,),
+        )
+
+        async def source_md5(bucket, key):
+            return "bWQ1"
+
+        async def complete(command, outcome):
+            self.published.append((command, outcome))
+
+        self.handle = build_media_handler(
+            fetcher=fetcher,
+            aliases=AliasTable(
+                MappingProxyType(
+                    {
+                        "gcs-media": AliasBinding(
+                            provider="gcs", bucket="co-gcs-media", prefix="media"
+                        )
+                    }
+                )
+            ),
+            writers=writers if writers is not None else {"gcs-media": self.writer},
+            analysis=Analysis(
+                store=self.store,
+                seed=seed or SeedIndex({}),
+                copier=self.copier,
+                source_md5=source_md5,
+                store_key=lambda d: f"blobs/{d}.bin",
+                timeout_seconds=30,
+            ),
+            scratch_dir=self.scratch,
+            deadline_seconds=deadline,
+            complete=complete,
+            stop=self.stop,
+            tools=Tools(run=self.tools.run, probe=self.tools.probe, versions=self.tools.versions),
+        )
+
+    @property
+    def outcome(self) -> MediaOutcome:
+        assert len(self.published) == 1
+        return self.published[0][1]
+
+    def by_output(self):
+        return {o.output: o for o in self.outcome.outputs}
+
+
+# TVW through Invintus.
+
+
+async def test_a_tvw_command_stores_all_four_outputs(tmp_path):
+    h = Harness(tmp_path)
+
+    await h.handle(_command())
+
+    out = h.by_output()
+    assert {o: r.status for o, r in out.items()} == dict.fromkeys(
+        ["full", "audio_track", "audio_rendition", ANALYSIS], "stored"
+    )
+    assert out["full"].method == "fetched" and out["full"].source_sha256 == sha(MP4)
+    assert out["full"].uri == f"gs://co-gcs-media/media/orgs/x/events/full-{sha(MP4)}.mp4"
+    assert out["audio_track"].method == "stream_copy" and out["audio_track"].source_sha256 == sha(
+        MP4
+    )
+    assert out["audio_track"].uri.endswith(".m4a")
+    assert out["audio_rendition"].method == "fetched" and out[
+        "audio_rendition"
+    ].content_fingerprint == sha(MP3)
+    assert (
+        out["audio_rendition"].uri
+        == f"gs://co-gcs-media/media/orgs/x/events/audio_rendition-{sha(MP3)}.mp3"
+    )
+    # The analysis copy comes from the rendition when one is published (archiver#410 §3).
+    assert out[ANALYSIS].method == "encoded" and out[ANALYSIS].source_sha256 == sha(MP3)
+    assert out[ANALYSIS].uri.startswith("gs://co-gcs-example-permanent/blobs/")
+    assert [f.via for f in h.outcome.fetched] == ["invintus", "invintus"]
+    assert h.outcome.tools["libopus"] == "libopus 1.4"
+
+
+async def test_the_watch_page_is_never_fetched(tmp_path):
+    h = Harness(tmp_path)
+
+    await h.handle(_command())
+
+    assert not any("tvw.org" in r for r in h.origin.requests)
+    assert h.origin.requests[0] == "POST api.v3.invintus.com/v2/Event/getDetailed"
+
+
+async def test_fetched_entries_carry_integer_microseconds(tmp_path):
+    h = Harness(tmp_path)
+
+    await h.handle(_command())
+
+    mp3 = h.outcome.fetched[0]
+    assert mp3.url == "https://m-download.invintus.com/9375922947/h4sh_audio.mp3"
+    assert (mp3.container_start_us, mp3.duration_us) == (25_057, 7_213_440_000)
+    assert mp3.media_type == "audio/mpeg" and mp3.size_bytes == len(MP3)
+
+
+async def test_analysis_alone_fetches_only_the_mp3(tmp_path):
+    h = Harness(tmp_path)
+
+    await h.handle(_command(outputs=[ANALYSIS]))
+
+    assert not any(r.endswith(".mp4") for r in h.origin.requests)
+    assert h.by_output()[ANALYSIS].status == "stored"
+    assert h.writer.writes == {}
+
+
+async def test_a_video_over_the_ceiling_still_stores_the_rendition_and_the_analysis_copy(tmp_path):
+    """archiver#410 §5's 14-hour hearing: full and audio_track fail, the MP3's outputs store."""
+    h = Harness(tmp_path, max_bytes=len(MP3) + 1)
+
+    await h.handle(_command())
+
+    out = h.by_output()
+    assert out["full"].reason == out["audio_track"].reason == MediaReason.MEDIA_TOO_LARGE
+    assert out["audio_rendition"].status == out[ANALYSIS].status == "stored"
+    assert h.outcome.stored
+
+
+async def test_no_published_rendition_is_not_applicable_and_the_video_feeds_the_analysis(tmp_path):
+    h = Harness(tmp_path, origin=Origin({"/9375922947/h4sh_audio.mp3": 404}))
+
+    await h.handle(_command())
+
+    out = h.by_output()
+    assert out["audio_rendition"].status == "not_applicable"
+    assert out["audio_rendition"].reason == MediaReason.NO_RENDITION
+    assert out[ANALYSIS].source_sha256 == sha(MP4)
+
+
+async def test_a_held_invintus_host_closes_the_command_without_a_request(tmp_path):
+    h = Harness(tmp_path)
+    HoldBook(h.holds).hold("api.v3.invintus.com", status=429, detail="earlier")
+
+    with pytest.raises(PermanentMediaError) as caught:
+        await h.handle(_command())
+
+    assert caught.value.reason == MediaReason.ORIGIN_REFUSED
+    assert h.origin.requests == []
+
+
+async def test_a_held_download_host_fails_every_output_with_origin_refused(tmp_path):
+    h = Harness(tmp_path)
+    HoldBook(h.holds).hold("m-download.invintus.com", status=503, detail="earlier")
+
+    await h.handle(_command())
+
+    assert {r.reason for r in h.outcome.outputs} == {MediaReason.ORIGIN_REFUSED}
+    assert not h.outcome.stored
+
+
+# YouTube.
+
+YT_INFO = {
+    "id": "dQw4w9WgXcQ",
+    "requested_formats": [
+        {"format_id": "248", "ext": "webm", "vcodec": "vp9", "acodec": "none"},
+        {"format_id": "251", "ext": "webm", "vcodec": "none", "acodec": "opus"},
+    ],
+}
+
+
+async def test_a_youtube_command_remuxes_full_and_keeps_bestaudio_verbatim(tmp_path):
+    tools = FakeTools(info=YT_INFO, yt_bodies={"248": b"vp9-video", "251": b"opus-audio"})
+    h = Harness(tmp_path, tools=tools)
+
+    await h.handle(_command(url=YT))
+
+    out = h.by_output()
+    assert out["full"].method == "remux" and out["full"].media_type == "video/webm"
+    assert out["full"].source_sha256 == sha(b"vp9-video")
+    assert out["audio_track"].method == "fetched" and out["audio_track"].content_fingerprint == sha(
+        b"opus-audio"
+    )
+    assert out["audio_track"].uri.endswith(".webm")
+    assert out["audio_rendition"].reason == MediaReason.NO_RENDITION
+    assert out[ANALYSIS].source_sha256 == sha(b"opus-audio")
+    assert {f.via for f in h.outcome.fetched} == {"youtube"}
+
+
+async def test_youtube_analysis_alone_downloads_only_the_audio(tmp_path):
+    tools = FakeTools(info=YT_INFO, yt_bodies={"251": b"opus-audio"})
+    h = Harness(tmp_path, tools=tools)
+
+    await h.handle(_command(url=YT, outputs=[ANALYSIS]))
+
+    downloads = [a for a in tools.argvs if "--load-info-json" in a]
+    assert [a[a.index("-f") + 1] for a in downloads] == ["251"]
+
+
+async def test_a_seeded_youtube_source_is_adopted_not_encoded(tmp_path):
+    """Gate B's digests carry into production (archiver#410 §8)."""
+    tools = FakeTools(info=YT_INFO, yt_bodies={"251": b"opus-audio"})
+    seed = SeedIndex.load(_seed_file(tmp_path, sha(b"opus-audio"), len(b"opus-audio")))
+    h = Harness(tmp_path, tools=tools, seed=seed)
+
+    await h.handle(_command(url=YT, outputs=[ANALYSIS]))
+
+    result = h.by_output()[ANALYSIS]
+    assert result.method == "adopted"
+    assert result.content_fingerprint == "c" * 64
+    assert result.uri == f"gs://co-gcs-example-permanent/blobs/{'c' * 64}.bin"
+    assert h.copier.effects[0].blob_name == f"blobs/{'c' * 64}.bin"
+    assert not any(a[0] == "ffmpeg" for a in tools.argvs)
+
+
+def _seed_file(tmp_path, raw_sha, raw_bytes):
+    path = tmp_path / "seed.json"
+    path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "recipe": ANALYSIS,
+                "bucket": "co-gcs-example-permanent",
+                "entries": {
+                    raw_sha: {
+                        "raw_bytes": raw_bytes,
+                        "analysis_key": "staging/gate-b/acquired/p/analysis.opus",
+                        "analysis_sha256": "c" * 64,
+                        "analysis_md5": "bWQ1",
+                        "analysis_bytes": 77,
+                    }
+                },
+            }
+        )
+    )
+    return path
+
+
+async def test_a_youtube_bot_challenge_fails_every_output(tmp_path):
+    class Bot(FakeTools):
+        async def run(self, argv, **kwargs):
+            raise ToolError("ERROR: Sign in to confirm you're not a bot")
+
+    h = Harness(tmp_path, tools=Bot())
+
+    await h.handle(_command(url=YT))
+
+    assert {r.reason for r in h.outcome.outputs if r.output != "audio_rendition"} == {
+        MediaReason.EXTRACTOR_FAILED
+    }
+    assert not h.outcome.stored
+
+
+# Plain HTTP.
+
+
+async def test_an_audio_file_over_http_has_no_separate_track(tmp_path):
+    origin = Origin({"/hearing.mp3": MP3})
+    tools = FakeTools(probes={"single": PROBES["rendition.mp3"]})
+    h = Harness(tmp_path, origin=origin, tools=tools)
+
+    await h.handle(_command(url="https://example.org/hearing.mp3"))
+
+    out = h.by_output()
+    assert out["full"].method == "fetched" and out["full"].uri.endswith(".mp3")
+    assert out["audio_track"].reason == MediaReason.SOURCE_IS_AUDIO
+    assert out["audio_rendition"].reason == MediaReason.NO_RENDITION
+    assert out[ANALYSIS].status == "stored"
+    assert [f.via for f in h.outcome.fetched] == ["http"]
+
+
+async def test_a_page_over_http_is_unsupported(tmp_path):
+    origin = Origin({"/page": b"<html>"}, content_types={"/page": "text/html"})
+    h = Harness(tmp_path, origin=origin)
+
+    await h.handle(_command(url="https://example.org/page", outputs=[ANALYSIS]))
+
+    assert h.by_output()[ANALYSIS].reason == MediaReason.UNSUPPORTED_SOURCE
+    assert not h.outcome.stored
+
+
+async def test_bytes_ffprobe_cannot_read_are_media_unreadable(tmp_path):
+    class Unreadable(FakeTools):
+        async def probe(self, path):
+            raise ToolError("ffprobe exited 1: Invalid data found")
+
+    h = Harness(tmp_path, origin=Origin({"/x.mp3": b"junk"}), tools=Unreadable())
+
+    await h.handle(_command(url="https://example.org/x.mp3", outputs=[ANALYSIS]))
+
+    assert h.by_output()[ANALYSIS].reason == MediaReason.MEDIA_UNREADABLE
+    assert h.outcome.fetched == []
+
+
+async def test_an_encode_that_fails_fails_only_its_output(tmp_path):
+    h = Harness(tmp_path, tools=FakeTools(fail={"analysis.ogg"}))
+
+    await h.handle(_command())
+
+    out = h.by_output()
+    assert out[ANALYSIS].reason == MediaReason.MEDIA_UNREADABLE
+    assert out["full"].status == "stored"
+
+
+# Refusals, before anything is fetched.
+
+
+@pytest.mark.parametrize(
+    ("command", "reason"),
+    [
+        (_command(alias="gcs-elsewhere"), MediaReason.ALIAS_UNKNOWN),
+        (_command(provider="gdrive"), MediaReason.PROVIDER_DISABLED),
+        (
+            _command(stems={"full": "../escape", "audio_track": "a", "audio_rendition": "b"}),
+            MediaReason.INVALID_DESTINATION,
+        ),
+        (
+            _command(stems={"full": "a/b%2Fc", "audio_track": "a", "audio_rendition": "b"}),
+            MediaReason.INVALID_DESTINATION,
+        ),
+        (_command(url="https://drive.google.com/file/d/1/view"), MediaReason.ALIAS_UNKNOWN),
+        (_command(url="https://tvw.org/video/x-2024011234/"), MediaReason.UNSUPPORTED_SOURCE),
+        (_command(outputs=["thumbnail"]), MediaReason.INVALID_REQUEST_OPTIONS),
+    ],
+)
+async def test_a_refused_command_costs_no_request(tmp_path, command, reason):
+    h = Harness(tmp_path)
+
+    with pytest.raises(PermanentMediaError) as caught:
+        await h.handle(command)
+
+    assert caught.value.reason == reason
+    assert h.origin.requests == []
+    assert h.published == []
+
+
+async def test_an_alias_with_no_writer_is_provider_disabled(tmp_path):
+    h = Harness(tmp_path, writers={})
+
+    with pytest.raises(PermanentMediaError) as caught:
+        await h.handle(_command())
+
+    assert caught.value.reason == MediaReason.PROVIDER_DISABLED
+
+
+# The deadline and the stop.
+
+
+async def test_the_deadline_closes_the_command_with_what_it_has(tmp_path):
+    h = Harness(tmp_path, tools=FakeTools(hang=True), deadline=0.2)
+
+    await h.handle(_command())
+
+    out = h.by_output()
+    # The MP3 was fetched; the encode hung past the deadline.
+    assert out["audio_rendition"].status == "stored"
+    assert out[ANALYSIS].reason == MediaReason.DEADLINE_EXCEEDED
+    assert out["full"].reason == MediaReason.DEADLINE_EXCEEDED
+    assert not (h.scratch / "01JMEDIA").exists()
+
+
+async def test_a_stop_leaves_the_command_pending_with_no_fact(tmp_path):
+    h = Harness(tmp_path, tools=FakeTools(hang=True))
+
+    async def stop_soon():
+        await asyncio.sleep(0.1)
+        h.stop.set()
+
+    stopper = asyncio.create_task(stop_soon())
+    with pytest.raises(TransientMediaError, match="stopping"):
+        await h.handle(_command())
+    await stopper
+
+    assert h.published == []
+    assert not (h.scratch / "01JMEDIA").exists()
+
+
+async def test_nothing_stored_still_publishes_with_the_outputs(tmp_path):
+    h = Harness(tmp_path, max_bytes=1)
+
+    await h.handle(_command())
+
+    assert not h.outcome.stored
+    assert {r.reason for r in h.outcome.outputs} == {MediaReason.MEDIA_TOO_LARGE}

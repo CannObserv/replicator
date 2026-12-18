@@ -79,6 +79,11 @@ PRODUCTION_ENV = (
     # test_every_switch_on_settings_is_scrubbed fails on one that is not.
     "REPLICATOR_CAPTURE_ENABLED",
     "REPLICATOR_BROWSER_FETCH_ENABLED",
+    # #362's switch, scrubbed before production turns it on: on, every `run()` a
+    # test makes would create the media group and wipe the media scratch.
+    "REPLICATOR_MEDIA_ENABLED",
+    # The host's Gate B index: a test that inherited it would read production's.
+    "REPLICATOR_MEDIA_SEED_INDEX_FILE",
     # Production does not set this one. It is here because it is a switch: a dev
     # shell's `off` would move capture's tests off the cgroup path (#182).
     "REPLICATOR_CAPTURE_CGROUP",

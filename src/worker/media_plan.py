@@ -1,0 +1,167 @@
+"""What a ``content.media`` command asks for, checked before anything is fetched (#362).
+
+Two pure steps, both refusals in co-core's vocabulary (archiver#410 §2, §7):
+
+- :func:`check_outputs` holds the consumer class to what the Emit twin promises:
+  outputs from the closed four, none repeated, and a destination exactly when a kept
+  output is asked for, with one stem per kept output. co-core decodes all of these on
+  purpose (#283), so Replicator can refuse them ``invalid_request_options``.
+- :func:`classify_source` names the extractor. **TVW is never fetched through its watch
+  page** (cli#1557): a ``tvw.org/watch/?eventID=N`` URL yields its event id and the
+  Invintus API does the rest. A YouTube URL is reduced to its canonical watch URL, so
+  yt-dlp never sees anything a command could use to pick another extractor. Every
+  other ``http(s)`` URL is plain HTTP; one that answers HTML is refused at the fetch,
+  because a page is a platform no extractor here serves.
+"""
+
+import re
+from dataclasses import dataclass
+from urllib.parse import parse_qs, urlsplit
+
+from co_core.pure.models.changes import ContentMediaCommand
+
+from src.core.errors import MediaReason, PermanentMediaError
+
+FULL = "full"
+AUDIO_TRACK = "audio_track"
+AUDIO_RENDITION = "audio_rendition"
+ANALYSIS = "analysis-audio/1"
+OUTPUTS = (FULL, AUDIO_TRACK, AUDIO_RENDITION, ANALYSIS)
+# The outputs filed at the destination; the analysis copy is Replicator's own store.
+KEPT = frozenset({FULL, AUDIO_TRACK, AUDIO_RENDITION})
+
+# TVW's Invintus client (archiver#410 §7), used unless the URL names another.
+DEFAULT_INVINTUS_CLIENT = "9375922947"
+
+_YOUTUBE_HOSTS = frozenset({"youtube.com", "m.youtube.com", "youtu.be"})
+_TVW_HOSTS = frozenset({"tvw.org"})
+_DRIVE_HOSTS = frozenset({"drive.google.com", "docs.google.com"})
+# Invintus's own host for downloads: plain HTTP, paced and held as Invintus.
+INVINTUS_DOWNLOAD_HOST = "m-download.invintus.com"
+_VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}\Z")
+_DIGITS = re.compile(r"[0-9]{1,20}\Z")
+_PATH_ID_SEGMENTS = frozenset({"live", "embed", "shorts"})
+
+
+@dataclass(frozen=True, slots=True)
+class YouTube:
+    """A YouTube video, through yt-dlp, by its canonical watch URL."""
+
+    video_id: str
+    url: str
+
+
+@dataclass(frozen=True, slots=True)
+class Invintus:
+    """An Invintus event (TVW's player), resolved through the Invintus API."""
+
+    event_id: str
+    client_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class Http:
+    """A file at a plain URL, fetched through the destination guard."""
+
+    url: str
+
+
+@dataclass(frozen=True, slots=True)
+class Drive:
+    """A Drive file, through a ``gdrive-<role>`` alias."""
+
+    url: str
+
+
+type Source = YouTube | Invintus | Http | Drive
+
+
+def _invalid(detail: str) -> PermanentMediaError:
+    return PermanentMediaError(detail, reason=MediaReason.INVALID_REQUEST_OPTIONS)
+
+
+def check_outputs(command: ContentMediaCommand) -> tuple[str, ...]:
+    """The requested outputs, in the command's order, or the refusal that closes it."""
+    outputs = list(command.outputs)
+    if not outputs:
+        raise _invalid("outputs is empty; name at least one")
+    unknown = sorted({o for o in outputs if o not in OUTPUTS})
+    if unknown:
+        raise _invalid(f"unknown outputs {unknown}; known: {list(OUTPUTS)}")
+    repeated = sorted({o for o in outputs if outputs.count(o) > 1})
+    if repeated:
+        raise _invalid(f"outputs names each output once; repeated: {repeated}")
+    kept = {o for o in outputs if o in KEPT}
+    destination = command.destination
+    if destination is None:
+        if kept:
+            raise _invalid(f"outputs {sorted(kept)} are filed at a destination, but it is None")
+        return tuple(outputs)
+    if not kept:
+        raise _invalid("destination must be None when only analysis-audio/1 is requested")
+    if set(destination.stems) != kept:
+        raise _invalid(
+            f"destination.stems must name exactly {sorted(kept)}; got {sorted(destination.stems)}"
+        )
+    blank = sorted(o for o, stem in destination.stems.items() if not stem.strip())
+    if blank:
+        raise _invalid(f"destination.stems is blank for {blank}")
+    return tuple(outputs)
+
+
+def classify_source(url: str) -> Source:
+    """The extractor for ``url``, or ``not_fetchable`` / ``unsupported_source``."""
+    try:
+        parts = urlsplit(url)
+    except ValueError as exc:
+        raise _not_fetchable(url) from exc
+    host = (parts.hostname or "").lower()
+    if parts.scheme not in ("http", "https") or not host:
+        raise _not_fetchable(url)
+    bare = host.removeprefix("www.")
+    query = parse_qs(parts.query)
+    if bare in _YOUTUBE_HOSTS:
+        return _youtube(bare, parts.path, query, url)
+    if bare in _TVW_HOSTS:
+        if parts.path.rstrip("/") != "/watch":
+            raise _unsupported(url, "only tvw.org/watch/?eventID=N is resolvable")
+        return _invintus(query, url)
+    if bare.endswith(".invintus.com") and bare != INVINTUS_DOWNLOAD_HOST:
+        return _invintus(query, url)
+    if bare in _DRIVE_HOSTS:
+        return Drive(url=url)
+    return Http(url=url)
+
+
+def _youtube(host: str, path: str, query: dict[str, list[str]], url: str) -> YouTube:
+    segments = [s for s in path.split("/") if s]
+    candidate = ""
+    if host == "youtu.be" and segments:
+        candidate = segments[0]
+    elif segments[:1] == ["watch"]:
+        candidate = (query.get("v") or [""])[0]
+    elif len(segments) >= 2 and segments[0] in _PATH_ID_SEGMENTS:
+        candidate = segments[1]
+    if not _VIDEO_ID.fullmatch(candidate):
+        raise _unsupported(url, "it names no YouTube video")
+    return YouTube(video_id=candidate, url=f"https://www.youtube.com/watch?v={candidate}")
+
+
+def _invintus(query: dict[str, list[str]], url: str) -> Invintus:
+    event = (query.get("eventID") or [""])[0]
+    if not _DIGITS.fullmatch(event):
+        raise _unsupported(url, "it names no numeric eventID")
+    client = (query.get("clientID") or [""])[0]
+    return Invintus(
+        event_id=event, client_id=client if _DIGITS.fullmatch(client) else DEFAULT_INVINTUS_CLIENT
+    )
+
+
+def _not_fetchable(url: str) -> PermanentMediaError:
+    return PermanentMediaError(
+        f"{url[:200]!r} is not an http(s) URL with a host", reason=MediaReason.NOT_FETCHABLE
+    )
+
+
+def _unsupported(url: str, why: str) -> PermanentMediaError:
+    return PermanentMediaError(f"{url[:200]!r}: {why}", reason=MediaReason.UNSUPPORTED_SOURCE)

@@ -40,10 +40,20 @@ VALID = {
     "_ALIAS_NAME": "gcs-reader",
     # co-core's, imported by replicate: end of input since 0.53.3 (cannobserv#782).
     "FINGERPRINT_RE": "0" * 64,
+    # Media's (#362): a YouTube video id, an Invintus event or client id, a
+    # thumbnail hash. Each is used with ``fullmatch`` too; the anchor is for the
+    # caller that one day calls ``match``.
+    "_VIDEO_ID": "dQw4w9WgXcQ",
+    "_DIGITS": "9375922947",
+    "_HASH": "a1b2c3d4e5",
 }
 
 # Patterns that are deliberately not end-anchored, each with its reason.
 EXEMPT = {
+    "_SAFE_DIR": (
+        "a substitution, not a validator: media.py calls .sub to turn a command_id "
+        "into a scratch directory name, so it matches single characters anywhere"
+    ),
     "_NET_ERROR": (
         "an extractor, not a validator: browser.py calls .search to pull the "
         "net::ERR_* code out of a Playwright error message"

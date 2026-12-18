@@ -15,10 +15,11 @@ and closes it on the way out.
 
 import asyncio
 import functools
+import shutil
 import signal
 import ssl
 import stat
-from collections.abc import Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -29,6 +30,7 @@ from co_core_aio.bus import AsyncBusConsumer
 from co_core_aio.fetch import AsyncFetchDriver
 from co_core_aio.gcs import AsyncGcsDriver
 from co_core_sync.drivers.blobstore import GcsBlobStore, ensure_directory
+from google.cloud import storage
 from google.oauth2 import service_account
 from redis.asyncio import Redis
 
@@ -68,11 +70,16 @@ from src.worker.handler import build_handler
 from src.worker.loop import (
     CAPTURE_SPEC,
     FETCH_SPEC,
+    MEDIA_SPEC,
     PERSIST_SPEC,
     REPLICATE_SPEC,
     retry_at_boot,
     run_loop,
 )
+from src.worker.media import Analysis, build_media_handler
+from src.worker.media_fetch import HoldBook, MediaFetcher
+from src.worker.media_reporter import build_media_publisher, build_media_reporter
+from src.worker.media_store import ChunkedWriter, Copier, SeedIndex
 from src.worker.pacing import HostPacer
 from src.worker.persist import StoreFamily, build_persist_handler
 from src.worker.persist_reporter import build_persist_reporter, build_persisted_publisher
@@ -154,6 +161,27 @@ def build_fetch_client(
         ),
         cookies=never_storing_cookies(),
         follow_redirects=True,
+    )
+
+
+def build_media_client(
+    settings: Settings, *, verify: ssl.SSLContext | bool = True
+) -> httpx.AsyncClient:
+    """The media fetcher's client: the destination guard, and **no redirect of its own** (#362).
+
+    ``follow_redirects=False`` because the fetcher follows each hop itself, so every
+    hop is paced, checked against the holds, and stopped on a 429/503 like the first
+    one. No body ceiling transport: the fetcher counts against
+    ``REPLICATOR_MEDIA_MAX_BYTES`` while it streams to disk, and fetch's
+    ``REPLICATOR_MAX_BLOB_BYTES`` would refuse every video. No command scope or
+    cookie jar either: a media command carries no credentials.
+    """
+    return httpx.AsyncClient(
+        transport=GuardedTransport(
+            httpx.AsyncHTTPTransport(verify=verify),
+            blocked=blocked_networks(settings.blocked_destination_cidrs),
+        ),
+        follow_redirects=False,
     )
 
 
@@ -519,6 +547,7 @@ def consumer_name_for(settings: Settings, group: str) -> str:
         settings.replicate_consumer_group: settings.replicate_consumer_name,
         settings.persist_consumer_group: settings.persist_consumer_name,
         settings.capture_consumer_group: settings.capture_consumer_name,
+        settings.media_consumer_group: settings.media_consumer_name,
     }
     override = overrides.get(group, settings.consumer_name)
     return override or resolve_consumer_name(group)
@@ -576,6 +605,40 @@ def load_credentials(path: str) -> object:
     return service_account.Credentials.from_service_account_file(path)
 
 
+def _writable_gcs_bindings(aliases: AliasTable):
+    """Each ``gcs`` binding this code may build a writer for (#52), refusals logged.
+
+    Shared by replicate's writers and media's (#362), so the release check has one
+    site. Asked at the first ``gcs`` binding rather than at the top: a worker with
+    nothing provisioned — every host's posture until an operator writes an alias
+    table, this VM's until #86 — has no write to ask about, and a dev worker's
+    override warning would be noise. Asked once for the table, because the answer
+    cannot differ between two bindings read in the same process.
+    """
+    refusal: str | None = None
+    asked = False
+    for alias, binding in aliases.bindings.items():
+        if binding.provider != "gcs":
+            continue
+        if not asked:
+            refusal, asked = checkout_refusal(), True
+        if refusal is not None:
+            logger.error(
+                "refusing to build a provider writer — this code is not a release",
+                extra={
+                    "alias": alias,
+                    "provider": binding.provider,
+                    "refusal": refusal,
+                    "detail": (
+                        "commands naming it are refused provider_disabled; "
+                        "set REPLICATOR_ALLOW_ANY_CHECKOUT=1 to build it anyway"
+                    ),
+                },
+            )
+            continue
+        yield alias, binding
+
+
 def build_writers(aliases: AliasTable) -> dict[str, AsyncGcsDriver]:
     """One provider writer per provisioned binding, keyed **by alias** (#29).
 
@@ -607,32 +670,7 @@ def build_writers(aliases: AliasTable) -> dict[str, AsyncGcsDriver]:
     is the override, read in ``src/worker/checkout.py``.
     """
     writers: dict[str, AsyncGcsDriver] = {}
-    refusal: str | None = None
-    asked = False
-    for alias, binding in aliases.bindings.items():
-        if binding.provider != "gcs":
-            continue
-        # Asked here rather than at the top: a worker with nothing provisioned —
-        # every host's posture until an operator writes an alias table, this
-        # VM's until #86 — has no write to ask about, and a dev worker's override
-        # warning would be noise. Asked once and cached for the table, because
-        # the answer cannot differ between two bindings read in the same process.
-        if not asked:
-            refusal, asked = checkout_refusal(), True
-        if refusal is not None:
-            logger.error(
-                "refusing to build a provider writer — this code is not a release",
-                extra={
-                    "alias": alias,
-                    "provider": binding.provider,
-                    "refusal": refusal,
-                    "detail": (
-                        "commands naming it are refused provider_disabled; "
-                        "set REPLICATOR_ALLOW_ANY_CHECKOUT=1 to build it anyway"
-                    ),
-                },
-            )
-            continue
+    for alias, binding in _writable_gcs_bindings(aliases):
         try:
             # Its own identity if the binding names one, else ADC (#114). A key
             # that will not load skips the writer like any unbuildable driver —
@@ -655,6 +693,149 @@ def build_writers(aliases: AliasTable) -> dict[str, AsyncGcsDriver]:
                 },
             )
     return writers
+
+
+def build_media_writers(
+    aliases: AliasTable, settings: Settings, stop: asyncio.Event
+) -> dict[str, ChunkedWriter]:
+    """One chunked writer per writable ``gcs`` binding, keyed by alias (#362).
+
+    Not replicate's ``AsyncGcsDriver``: that uploads a whole object in one call, and a
+    6 GiB ``full`` would hold a SIGTERM for the whole upload. ``ChunkedWriter`` checks
+    ``stop`` between chunks. Skipped and logged per binding on the same terms as
+    :func:`build_writers` — release check included — so an alias with no writer is
+    refused ``provider_disabled``. Blocking (``storage.Client()`` resolves ADC), at
+    boot only, for the reason ``build_writers`` gives.
+    """
+    writers: dict[str, ChunkedWriter] = {}
+    for alias, binding in _writable_gcs_bindings(aliases):
+        try:
+            if binding.credentials_file:
+                gcs = storage.Client(credentials=load_credentials(binding.credentials_file))
+            else:
+                gcs = storage.Client()
+            writers[alias] = ChunkedWriter(
+                gcs.bucket(binding.bucket),
+                chunk_bytes=settings.media_upload_chunk_bytes,
+                timeout_seconds=settings.replicate_write_timeout_seconds,
+                stop=stop,
+            )
+        except Exception as exc:
+            logger.error(
+                "could not build a media writer — this alias will be refused",
+                extra={
+                    "alias": alias,
+                    "provider": binding.provider,
+                    "credentials_file": binding.credentials_file,
+                    "error": f"{type(exc).__name__}: {exc}",
+                    "detail": "media commands naming it are refused provider_disabled",
+                },
+            )
+    return writers
+
+
+class MediaAnalysisParts(NamedTuple):
+    """What adopting a Gate B analysis copy needs (#362): a copier into the permanent
+    bucket, a reader of the cached copy's md5, and what to close at shutdown.
+
+    ``copier`` is ``None`` where nothing could be built; the seed index is then left
+    empty and every analysis copy is encoded — slower, never wrong.
+    """
+
+    copier: Copier | None
+    source_md5: Callable[[str, str], Awaitable[str | None]] | None
+    closers: tuple[Callable[[], Awaitable[None]], ...]
+
+
+async def build_media_analysis_parts(
+    settings: Settings, permanent: BlobStore
+) -> MediaAnalysisParts:
+    """The adoption seams, on the worker's own identity (ADC) (#362).
+
+    The copy is server-side (``rewrite``), from the Gate B bucket into the permanent
+    one, so the worker needs read on the cache and create on the permanent bucket —
+    the second it already holds for persist. A failure to build is logged and adopts
+    nothing.
+    """
+    try:
+        copier = AsyncGcsDriver(settings.permanent_bucket)
+        reader = await asyncio.to_thread(storage.Client)
+    except Exception as exc:
+        logger.error(
+            "could not build the Gate B adoption seams — every analysis copy is encoded",
+            extra={"error": f"{type(exc).__name__}: {exc}"},
+        )
+        return MediaAnalysisParts(copier=None, source_md5=None, closers=())
+
+    def _md5(bucket: str, key: str) -> str | None:
+        blob = reader.bucket(bucket).get_blob(key, timeout=settings.blob_timeout_seconds)
+        return None if blob is None else blob.md5_hash
+
+    async def source_md5(bucket: str, key: str) -> str | None:
+        try:
+            return await asyncio.to_thread(_md5, bucket, key)
+        except Exception as exc:
+            # Encode instead: a cache that cannot be read is a cache that is not there.
+            logger.warning(
+                "could not read a cached analysis copy",
+                extra={"bucket": bucket, "key": key, "error": f"{type(exc).__name__}: {exc}"},
+            )
+            return None
+
+    return MediaAnalysisParts(copier=copier, source_md5=source_md5, closers=(copier.aclose,))
+
+
+def load_media_seed(settings: Settings) -> SeedIndex:
+    """The Gate B seed index, or an empty one if it will not load (#362).
+
+    Logged at ERROR and not raised: an unreadable index costs encoding time, never a
+    wrong byte, and must not stop the fetch path. Its size is in ``worker ready``.
+    """
+    try:
+        return SeedIndex.load(settings.media_seed_index_file)
+    except Exception as exc:
+        logger.error(
+            "the media seed index will not load — every analysis copy is encoded",
+            extra={
+                "media_seed_index_file": str(settings.media_seed_index_file),
+                "error": f"{type(exc).__name__}: {exc}",
+            },
+        )
+        return SeedIndex({})
+
+
+def prepare_media_scratch(settings: Settings, keep: tuple[Path, ...]) -> Path:
+    """Empty the media scratch directory a crash may have left full, and make it (#362).
+
+    A stop deletes its own command's scratch, but a SIGKILL or an OOM does not, and a
+    6 GiB leftover is most of the disk reserve. Everything in it is a command's work in
+    progress, which the reclaim redoes. **Refused if it holds anything ``keep`` names**
+    (the blob tree, the holds): a mis-set ``REPLICATOR_MEDIA_SCRATCH_DIR`` must never
+    become a wipe of what the worker keeps.
+    """
+    scratch = settings.media_scratch_dir.resolve()
+    for kept in keep:
+        kept = kept.resolve()
+        if kept == scratch or scratch in kept.parents:
+            raise ValueError(
+                f"REPLICATOR_MEDIA_SCRATCH_DIR={scratch} holds {kept}; "
+                "boot wipes the scratch directory, so it must hold nothing else"
+            )
+    try:
+        if scratch.exists():
+            for entry in scratch.iterdir():
+                if entry.is_dir() and not entry.is_symlink():
+                    shutil.rmtree(entry)
+                else:
+                    entry.unlink()
+        ensure_directory(scratch)
+    except OSError as exc:
+        logger.error(
+            "media scratch directory is not usable",
+            extra={"media_scratch_dir": str(scratch), "errno": exc.errno},
+        )
+        raise
+    return scratch
 
 
 def install_signal_handlers(stop: asyncio.Event) -> None:
@@ -885,6 +1066,7 @@ async def run(
     replicate_topic: str = streams.CONTENT_REPLICATE,
     persist_topic: str = streams.CONTENT_PERSIST,
     capture_topic: str = streams.CONTENT_CAPTURE,
+    media_topic: str = streams.CONTENT_MEDIA,
 ) -> None:
     """Connect to the bus, ensure the consumer group, and consume until stopped.
 
@@ -922,6 +1104,20 @@ async def run(
     store, blob_dir = _prepare_storage(settings)
     permanent_stores = build_permanent_stores(settings)
     captures = build_capture_stores(settings, blob_dir)
+    # Media's scratch, emptied of whatever a killed worker left (#362). Before the
+    # broker, like the blob tree: a path that will not work fails the boot here.
+    media_scratch = (
+        prepare_media_scratch(
+            settings,
+            keep=tuple(
+                path
+                for path in (blob_dir, settings.media_holds_dir, settings.media_seed_index_file)
+                if path is not None
+            ),
+        )
+        if settings.media_enabled
+        else None
+    )
 
     owns_signals = stop is None
     # Explicit connection policy (CannObserv/broker#1 R7). The bare from_url
@@ -944,6 +1140,9 @@ async def run(
     # below iterates it, and a failure between here and its assignment would
     # raise NameError over the real error.
     writers: dict[str, AsyncGcsDriver] = {}
+    # Media's own (#362), bound here for the same reason: the finally closes them.
+    media_client: httpx.AsyncClient | None = None
+    media_closers: tuple[Callable[[], Awaitable[None]], ...] = ()
     try:
         # One driver for the worker's lifetime, not one per message: it wraps an
         # httpx.AsyncClient whose connection pool is the point, and a per-message
@@ -1000,6 +1199,13 @@ async def run(
             else None
         )
         capture_consumer_name = consumer_name_for(settings, settings.capture_consumer_group)
+        # The fifth (#362), on the same terms.
+        media_consumer = (
+            build_consumer(client, settings, topic=media_topic, group=settings.media_consumer_group)
+            if settings.media_enabled
+            else None
+        )
+        media_consumer_name = consumer_name_for(settings, settings.media_consumer_group)
         # The fetch credential table, the same kind of host state (#216): read once,
         # values included, so a bad value file drops its binding here and not at the
         # first credentialed fetch. Never raises; unset provisions nothing.
@@ -1060,6 +1266,8 @@ async def run(
             (replicate_consumer, settings.replicate_consumer_group, settings.consumer_start_id),
             (persist_consumer, settings.persist_consumer_group, settings.consumer_start_id),
             (capture_consumer, settings.capture_consumer_group, "0"),
+            # Media's at `0` too (#362), and for capture's reason.
+            (media_consumer, settings.media_consumer_group, "0"),
         ):
             if boot_consumer is None:
                 continue
@@ -1116,6 +1324,47 @@ async def run(
             if settings.browser_fetch_enabled and renderer is not None
             else None
         )
+        # The media path (#362), when on: its own client (no redirects, no body
+        # ceiling), fetch's pacer, holds that outlive a restart, and the Gate B cache.
+        media_handler = None
+        media_seed_entries = 0
+        if media_consumer is not None and media_scratch is not None:
+            media_client = build_media_client(settings, verify=verify_context())
+            media_fetcher = MediaFetcher(
+                client=media_client,
+                # Fetch's, so an origin's tolerance is one number (#138's rule).
+                pacer=pacer,
+                holds=HoldBook(settings.media_holds_dir),
+                guard=DestinationGuard(
+                    blocked=blocked_networks(settings.blocked_destination_cidrs)
+                ),
+                max_bytes=settings.media_max_bytes,
+                disk_reserve_bytes=settings.media_disk_reserve_bytes,
+                stop=stop,
+            )
+            # The settings refuse media without a permanent bucket, so it is there.
+            permanent = permanent_stores[0]
+            parts = await build_media_analysis_parts(settings, permanent)
+            media_closers = parts.closers
+            seed = load_media_seed(settings) if parts.copier is not None else SeedIndex({})
+            media_seed_entries = len(seed)
+            media_handler = build_media_handler(
+                fetcher=media_fetcher,
+                aliases=aliases,
+                writers=build_media_writers(aliases, settings, stop),
+                analysis=Analysis(
+                    store=permanent,
+                    seed=seed,
+                    copier=parts.copier,
+                    source_md5=parts.source_md5,
+                    store_key=permanent.key_for,
+                    timeout_seconds=int(settings.replicate_write_timeout_seconds),
+                ),
+                scratch_dir=media_scratch,
+                deadline_seconds=settings.media_max_seconds,
+                complete=build_media_publisher(client=client),
+                stop=stop,
+            )
         policy_reader = build_policy_reader(client, topic=policy_topic)
         await replay_policies(policy_reader, policies, stop=stop)
         # **After** the replay, not before (#85). "Ready" naming both groups
@@ -1185,6 +1434,21 @@ async def run(
                             "capture_consumer": capture_consumer_name,
                         }
                         if capture_consumer is not None
+                        else {}
+                    ),
+                    # Whether this worker fetches media (#362), and the two numbers
+                    # Archiver and the broker size against (archiver#662, broker#185).
+                    "media": "enabled" if media_handler is not None else "disabled",
+                    **(
+                        {
+                            "media_group": settings.media_consumer_group,
+                            "media_consumer": media_consumer_name,
+                            "media_max_seconds": settings.media_max_seconds,
+                            "media_max_bytes": settings.media_max_bytes,
+                            "media_claim_min_idle_ms": settings.media_claim_min_idle_ms,
+                            "media_seed_entries": media_seed_entries,
+                        }
+                        if media_handler is not None
                         else {}
                     ),
                 },
@@ -1319,6 +1583,27 @@ async def run(
                     )
                 ]
             ),
+            # The fifth command loop (#362), when enabled. Its own reclaim idle, longer
+            # than its deadline: the ACL grants no XCLAIM, so nothing heartbeats a
+            # running command, and fetch's minute would hand it to a peer mid-fetch.
+            *(
+                []
+                if media_consumer is None or media_handler is None
+                else [
+                    run_loop(
+                        client=client,
+                        consumer=media_consumer,
+                        group=settings.media_consumer_group,
+                        settings=settings.model_copy(
+                            update={"claim_min_idle_ms": settings.media_claim_min_idle_ms}
+                        ),
+                        handler=media_handler,
+                        reporter=build_media_reporter(client=client),
+                        spec=MEDIA_SPEC,
+                        stop=stop,
+                    )
+                ]
+            ),
             # Retention is a task only over a filesystem. Under the
             # object-store backend the window is a bucket lifecycle rule and
             # `blob_dir` is None, so the sweep is not started rather than started
@@ -1359,6 +1644,16 @@ async def run(
             await fetch_client.aclose()
         if completer is not None:
             await completer.aclose()
+        if media_client is not None:
+            await media_client.aclose()
+        for close in media_closers:
+            try:
+                await close()
+            except Exception as exc:
+                logger.warning(
+                    "failed to close a media seam",
+                    extra={"error": f"{type(exc).__name__}: {exc}"},
+                )
         for alias, writer in writers.items():
             # Ours because we built them: the driver closes the transport it
             # owns, and a client left open holds an HTTP session past shutdown.

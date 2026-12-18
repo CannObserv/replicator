@@ -177,6 +177,8 @@ DOMAIN_ECHO_MODULES = frozenset(
         # The capture publishers (#138). Not ``capture.py``: the handler renders a
         # URL and never reaches the echo, as ``replicate.py`` never does.
         "src/worker/capture_reporter.py",
+        # The media publishers (#362). Not ``media.py``, for capture's reason.
+        "src/worker/media_reporter.py",
     }
 )
 
@@ -708,7 +710,9 @@ ALIAS_NAME = "credentials_alias"
 # selects an object the *host* built, and nothing about the credential comes off
 # the message. Both tables are keyed identically, which is why `binding.alias`
 # was dropped (CR #39) — one key, one derivation.
-ALIAS_MODULES = frozenset({"src/worker/replicate.py"})
+# The media handler (#362) resolves a destination exactly as replicate does — the
+# binding, then that binding's writer — so it is held to the same two-lookup rule.
+ALIAS_MODULES = frozenset({"src/worker/replicate.py", "src/worker/media.py"})
 
 # Parameter names that hand a value to a provider client as a credential. A
 # payload field reaching one of these is T1 broken, whatever it is called.

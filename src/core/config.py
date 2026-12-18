@@ -377,6 +377,69 @@ class Settings(BaseSettings):
         validation_alias="REPLICATOR_PLAYWRIGHT_BROWSERS_PATH",
     )
 
+    # The fifth command stream (#362): fetch a hearing's media once, keep each output.
+    # Off by default for persist's and capture's reason: the group is created at boot,
+    # and a broker that does not grant `content.media` yet (broker#185) would stop the
+    # worker. Requires `permanent_bucket`, where the analysis copy goes.
+    media_enabled: bool = Field(default=False, validation_alias="REPLICATOR_MEDIA_ENABLED")
+    media_consumer_group: str = Field(
+        default=streams.group_name(streams.CONTENT_MEDIA, SERVICE_NAME),
+        validation_alias="REPLICATOR_MEDIA_CONSUMER_GROUP",
+    )
+    media_consumer_name: str | None = Field(
+        default=None, validation_alias="REPLICATOR_MEDIA_CONSUMER_NAME"
+    )
+    # The per-command deadline, claim to fact (#362 pre-flight). broker#185's undelivered
+    # threshold (> 2x this) and archiver#662's reaper horizon (> 3x this, plus the idle
+    # below) are sized from it: moving it is a message to both.
+    media_max_seconds: float = Field(
+        default=14_400.0,
+        gt=0,
+        allow_inf_nan=False,
+        validation_alias="REPLICATOR_MEDIA_MAX_SECONDS",
+    )
+    # The media group's reclaim idle. Replicator holds no `+xclaim` to heartbeat a
+    # running entry, so the idle has to outlast the deadline or a second consumer would
+    # take a command still being worked. The cost: a crashed worker's command waits it out.
+    media_claim_min_idle_ms: int = Field(
+        default=15_000_000, gt=0, validation_alias="REPLICATOR_MEDIA_CLAIM_MIN_IDLE_MS"
+    )
+    # The media ceiling, per fetched file (archiver#410 §5). Sized to this host's disk,
+    # not to the longest hearing: 6 GiB is ~5.1 h of TVW video at 1.25 GB/h, and a
+    # command holds ~1.07x its video on scratch (#362 pre-flight, correction 1).
+    media_max_bytes: int = Field(
+        default=6 * 1024**3, ge=1024**2, validation_alias="REPLICATOR_MEDIA_MAX_BYTES"
+    )
+    # Kept free on the scratch filesystem beyond a download's announced size. A
+    # shortfall is transient: the command waits for room, nothing closes.
+    media_disk_reserve_bytes: int = Field(
+        default=2 * 1024**3, ge=0, validation_alias="REPLICATOR_MEDIA_DISK_RESERVE_BYTES"
+    )
+    # One directory per running command, wiped at boot. Under the unit's StateDirectory=.
+    media_scratch_dir: Path = Field(
+        default=Path("/var/lib/replicator/media"), validation_alias="REPLICATOR_MEDIA_SCRATCH_DIR"
+    )
+    # One file per held host (archiver#410 §7): written on a 429, 503 or API 403,
+    # removed only by an operator. Host state, so it outlives a restart.
+    media_holds_dir: Path = Field(
+        default=Path("/var/lib/replicator/media-holds"),
+        validation_alias="REPLICATOR_MEDIA_HOLDS_DIR",
+    )
+    # The Gate B seed index (#362 §8), written by scripts/import_gate_b.py. Unset: no
+    # analysis copy is adopted, every one is encoded.
+    media_seed_index_file: Path | None = Field(
+        default=None, validation_alias="REPLICATOR_MEDIA_SEED_INDEX_FILE"
+    )
+    # One resumable-upload chunk. Each is one request inside REPLICATOR_BLOB_TIMEOUT_SECONDS,
+    # and the stop is checked between them, which is what keeps a large upload inside
+    # TimeoutStopSec. GCS takes only multiples of 256 KiB.
+    media_upload_chunk_bytes: int = Field(
+        default=16 * 1024 * 1024,
+        ge=256 * 1024,
+        multiple_of=256 * 1024,
+        validation_alias="REPLICATOR_MEDIA_UPLOAD_CHUNK_BYTES",
+    )
+
     # Where the alias table lives, or None on a host that does not replicate.
     #
     # A *path*, not the table itself: the provisioned set is host state, which
@@ -665,6 +728,7 @@ class Settings(BaseSettings):
             "REPLICATOR_REPLICATE_CONSUMER_GROUP": self.replicate_consumer_group,
             "REPLICATOR_PERSIST_CONSUMER_GROUP": self.persist_consumer_group,
             "REPLICATOR_CAPTURE_CONSUMER_GROUP": self.capture_consumer_group,
+            "REPLICATOR_MEDIA_CONSUMER_GROUP": self.media_consumer_group,
         }
         names = list(groups)
         for i, first in enumerate(names):
@@ -690,6 +754,32 @@ class Settings(BaseSettings):
             raise ValueError(
                 "REPLICATOR_PERSIST_ENABLED needs REPLICATOR_PERMANENT_BUCKET — "
                 "persisting copies bytes into the permanent store, and none is configured"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _media_has_somewhere_to_keep_the_analysis_copy(self) -> "Settings":
+        """An enabled media loop needs the permanent store (#362): the analysis copy is
+        stored there, at ``uri_for(digest)``, which is the URI Processor's allowlist checks."""
+        if self.media_enabled and not self.permanent_bucket:
+            raise ValueError(
+                "REPLICATOR_MEDIA_ENABLED needs REPLICATOR_PERMANENT_BUCKET — the analysis "
+                "copy is kept in the permanent store, and none is configured"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _a_running_media_command_is_never_reclaimed(self) -> "Settings":
+        """The media idle outlasts the deadline (#362 pre-flight, correction 2).
+
+        No ``+xclaim`` means no heartbeat, so an entry being worked looks idle to the
+        broker. Under the deadline, a second consumer would take it mid-fetch.
+        """
+        if self.media_claim_min_idle_ms <= self.media_max_seconds * 1000:
+            raise ValueError(
+                f"REPLICATOR_MEDIA_CLAIM_MIN_IDLE_MS ({self.media_claim_min_idle_ms}) must "
+                f"exceed REPLICATOR_MEDIA_MAX_SECONDS ({self.media_max_seconds:g}) in ms — "
+                "otherwise a running media command can be reclaimed by another consumer"
             )
         return self
 
