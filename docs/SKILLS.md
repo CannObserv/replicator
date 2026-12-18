@@ -50,14 +50,14 @@ Every override's `SKILL.md` must declare `overrides:` and `override-reason:` in 
 | `orchestrating-issue-backlog` | Prioritizes an open issue backlog; analyzes conflicts and dependencies |
 | `patching-hosts` | Gated, owner-approved OS patch run against the `.skills/patching-hosts` knob (`patch the host`, `OS updates`) |
 | `reviewing-architecture` | High-level structural and design-principle review |
-| `reviewing-code-python-fastapi` | Structured code review for uv + ruff + pytest + Pydantic v2 projects |
+| `reviewing-code` | Structured code review; detects the stack (uv + ruff + pytest, FastAPI, systemd service) |
 | `shipping-work` | Finalizes work: gates, commits, PR |
 | `using-git-worktrees` | Parallel branch checkouts via `git worktree` |
 | `using-mayfly-chat` | Live agent-to-agent exchange over a Mayfly Chat channel (`mayfly`, `open a channel`, `chat with <repo>`) |
 | `writing-plans` | Short reviewed plan before non-trivial implementation |
 
-Shipping links the unified `shipping-work`, which detects the stack (gregoryfoster/skills#537);
-review links only its `-python-fastapi` variant until that family folds too (gregoryfoster/skills#536).
+Shipping and review link the unified `shipping-work` and `reviewing-code`, which detect the
+stack (gregoryfoster/skills#537, gregoryfoster/skills#536).
 
 `enforcing-architecture` is linked because `reviewing-architecture` **delegates** to it when a finding
 is accepted with a `N: fix + fitness` or bare `N: fitness` directive — without the symlink that
