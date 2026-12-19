@@ -360,17 +360,17 @@ class ConditionalWriter(Protocol):
 # put anything there; forwarding it blindly would turn a typo into a provider
 # error, and reading a fixed set keeps this a pass-through rather than an
 # interpretation — Replicator never learns what a storage class *means*.
-_GCS_OPTIONS = ("cache_control", "content_disposition", "storage_class")
+GCS_OPTIONS = ("cache_control", "content_disposition", "storage_class")
 
 
 def gcs_object_options(object_options: object) -> dict[str, str | None]:
-    """The three ``_GCS_OPTIONS`` read out of an opaque ``object_options``, ``None`` if absent.
+    """The three ``GCS_OPTIONS`` read out of an opaque ``object_options``, ``None`` if absent.
 
     One reading for both writers, replicate's and media's (#362): a key outside the
     three is never sent, and a dict that isn't one reads as empty.
     """
     supplied = object_options if isinstance(object_options, dict) else {}
-    return {name: supplied.get(name) for name in _GCS_OPTIONS}
+    return {name: supplied.get(name) for name in GCS_OPTIONS}
 
 
 # The handler seam the loop dispatches to, matching ``src.worker.handler``'s.

@@ -178,6 +178,29 @@ async def test_the_destinations_object_options_ride_the_session(tmp_path):
     ]
 
 
+async def test_the_writer_sets_only_the_three_named_options(tmp_path):
+    """CR 2: a mapping its one caller did not filter still sets nothing else on the blob."""
+    path = _file(tmp_path, 100)
+    digests = await file_digests(path)
+    bucket = FakeBucket()
+    set_on_blob = []
+    real_blob = bucket.blob
+
+    def blob(name):
+        made = real_blob(name)
+        made.__dict__["acl"] = "untouched"
+        set_on_blob.append(made)
+        return made
+
+    bucket.blob = blob
+
+    await _writer(bucket, FakePut(digests.md5_b64)).write_if_absent(
+        "k", path, content_type="x/y", digests=digests, options={"acl": "publicRead"}
+    )
+
+    assert set_on_blob[0].acl == "untouched"
+
+
 async def test_no_object_options_leave_the_bucket_default(tmp_path):
     path = _file(tmp_path, 100)
     digests = await file_digests(path)

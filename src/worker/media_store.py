@@ -47,6 +47,7 @@ from src.core.errors import MediaReason, TransientMediaError
 from src.core.logging import get_logger
 from src.worker.media_fetch import FileFailed
 from src.worker.media_tools import ANALYSIS_MEDIA_TYPE
+from src.worker.replicate import GCS_OPTIONS
 
 logger = get_logger(__name__)
 
@@ -189,8 +190,9 @@ class ChunkedWriter:
         blob.md5_hash = digests.md5_b64
         # The RepSpec's class and headers, on the create itself, as replicate's are: a
         # 400 for a bad value closes the output ``invalid_destination`` below (#362).
-        for option, value in options.items():
-            if value is not None:
+        # Only the named three, whatever the mapping holds (CR 2).
+        for option in GCS_OPTIONS:
+            if (value := options.get(option)) is not None:
                 setattr(blob, option, value)
         try:
             session = await asyncio.to_thread(
