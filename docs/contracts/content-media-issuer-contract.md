@@ -149,8 +149,8 @@ command (#371, below). With N > 1:
 
 ## Politeness
 
-Each HTTP request is paced by fetch's pacer, one request per host at a time across commands, so
-an origin's tolerance is one number. yt-dlp's requests are its own and aren't. **Invintus**
+Each HTTP request is paced by fetch's pacer, one at a time per host across commands, so an
+origin's tolerance is one number. yt-dlp's requests are its own and aren't. **Invintus**
 (`api.v3.invintus.com` and `m-download.invintus.com`) has a floor of 1 request a second per host,
 and serves one download at a time per host, as `co-replicator/1.0`. **The first 429 or 503 from an Invintus host, or a 403 from its API,
 holds that host.** The command closes `origin_refused`. Every later command for that host
