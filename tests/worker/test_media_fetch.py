@@ -990,10 +990,12 @@ async def test_one_invintus_download_at_a_time_per_host(tmp_path, monkeypatch):
     first = asyncio.ensure_future(
         fetcher.download("https://m-download.invintus.com/1/a.mp4", tmp_path / "a")
     )
+    # The first holds the slot before the second asks: started together, either could
+    # win it, and an assertion on which one flaked (7 in 40 runs).
+    await _until(lambda: len(origin.started) == 1)
     second = asyncio.ensure_future(
         fetcher.download("https://m-download.invintus.com/1/b.mp4", tmp_path / "b")
     )
-    await _until(lambda: len(origin.started) >= 1)
     await asyncio.sleep(0.05)
 
     assert origin.started == ["m-download.invintus.com/1/a.mp4"]
