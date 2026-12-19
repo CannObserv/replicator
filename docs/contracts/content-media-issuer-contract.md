@@ -31,7 +31,7 @@ and the `reason` registry. Why Replicator may make a rendition at all:
 | `url` | `http(s)` only. Echoed on both facts. |
 | `info_source_id` | Echoed, never read (#28). |
 | `outputs` | One or more of `full`, `audio_track`, `audio_rendition`, `analysis-audio/1`, with no repeats. |
-| `destination` | Needed whenever a kept output (the first three) is asked for. `provider` must be `gcs`. `credentials_alias` must be provisioned here. `stems` must hold exactly one stem per kept output. `object_options`' `storage_class`, `cache_control` and `content_disposition` are set on each kept output as `content.replicate` sets them; other keys are never sent, and a value the provider refuses (400) closes the output `invalid_destination`. Unset, an output takes the bucket's defaults. `info_item_rep_spec_id` is echoed, never read. |
+| `destination` | Needed whenever a kept output (the first three) is asked for. `provider` must be `gcs`. `credentials_alias` must be provisioned here. `stems` must hold exactly one stem per kept output. `object_options`' `storage_class`, `cache_control` and `content_disposition` are set on each kept output Replicator creates, as `content.replicate` sets them; other keys are never sent, and a value the provider refuses (400) closes the output `invalid_destination`. Unset, an output takes the bucket's defaults. An object already at its key keeps its own: nothing is back-filled. `info_item_rep_spec_id` is echoed, never read. |
 
 **The outputs:**
 
