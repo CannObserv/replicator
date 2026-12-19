@@ -364,12 +364,14 @@ class MediaFetcher:
     ) -> tuple[str, httpx.Response]:
         """Follow redirects hop by hop; return the final URL and its (streaming) response.
 
-        ``first_hop_headers`` go to ``url`` alone, never to a host a redirect names.
+        ``first_hop_headers`` go to ``url``, and on while a redirect stays https on its host.
         """
         # Identity: the digest is of the file, and a compressed transfer would only be
         # decoded again on the way to disk.
         base = {"user-agent": USER_AGENT, "accept-encoding": "identity"}
-        headers = {**(first_hop_headers or {}), **base}
+        keyed = {**(first_hop_headers or {}), **base}
+        first = urlsplit(url)
+        headers = keyed
         for _ in range(_MAX_REDIRECTS + 1):
             request = self._client.build_request(method, url, headers=headers, **kwargs)
             response = await self._send(request)
@@ -381,7 +383,14 @@ class MediaFetcher:
                         f"{url[:200]} redirected to a non-http URL",
                         reason=MediaReason.NOT_FETCHABLE,
                     )
-                url, method, kwargs, headers = target, "GET", {}, base
+                # As ``requests`` does (CR 20): a 307/308 repeats the method and body,
+                # any other redirect is a bodiless GET, and the first hop's headers go
+                # on only while the request stays https on the host they were meant for.
+                if response.status_code not in (307, 308):
+                    method, kwargs = "GET", {}
+                hop = urlsplit(target)
+                same = first.scheme == hop.scheme == "https" and first.hostname == hop.hostname
+                url, headers = target, keyed if same else base
                 continue
             return url, response
         raise FileFailed(f"more than {_MAX_REDIRECTS} redirects", reason=MediaReason.NOT_FETCHABLE)

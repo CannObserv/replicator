@@ -447,7 +447,7 @@ async def test_an_audio_download_off_invintus_with_no_hash_is_extractor_failed(t
     assert caught.value.reason == MediaReason.EXTRACTOR_FAILED
 
 
-async def test_the_embedder_key_never_follows_a_redirect(tmp_path):
+async def test_the_embedder_key_never_follows_a_redirect_off_its_host(tmp_path):
     seen = []
 
     def handler(request):
@@ -464,6 +464,44 @@ async def test_the_embedder_key_never_follows_a_redirect(tmp_path):
         ("api.v3.invintus.com", INVINTUS_EMBEDDER_KEY),
         ("elsewhere.example", None),
     ]
+
+
+@pytest.mark.parametrize("status", [307, 308])
+async def test_a_same_host_redirect_keeps_the_key_the_method_and_the_body(tmp_path, status):
+    """CR 20: as Gate B's ``requests`` does; a 307/308 repeats the request where it points."""
+    seen = []
+
+    def handler(request):
+        seen.append(
+            (request.method, request.url.path, request.headers.get("wsc-api-key"), request.content)
+        )
+        if request.url.path == "/v2/Event/getDetailed":
+            return httpx.Response(status, headers={"location": "/v2/Event/getDetailed/"})
+        return httpx.Response(
+            200, json={"eventStatus": "published", "videoThumbnail": "https://c.example/1/h.jpg"}
+        )
+
+    await _fetcher(tmp_path, handler).resolve_invintus(Invintus(event_id="1", client_id="1"))
+
+    first, second = seen
+    assert second == ("POST", "/v2/Event/getDetailed/", INVINTUS_EMBEDDER_KEY, first[3])
+    assert json.loads(first[3]) == {"clientID": "1", "eventID": "1", "showStreams": True}
+
+
+async def test_a_see_other_redirect_is_a_get_with_no_body(tmp_path):
+    seen = []
+
+    def handler(request):
+        seen.append((request.method, request.content))
+        if request.url.path == "/v2/Event/getDetailed":
+            return httpx.Response(303, headers={"location": "/answer"})
+        return httpx.Response(
+            200, json={"eventStatus": "published", "videoThumbnail": "https://c.example/1/h.jpg"}
+        )
+
+    await _fetcher(tmp_path, handler).resolve_invintus(Invintus(event_id="1", client_id="1"))
+
+    assert seen[1] == ("GET", b"")
 
 
 async def test_a_lookup_that_is_not_json_is_extractor_failed(tmp_path):
