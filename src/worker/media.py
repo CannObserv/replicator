@@ -26,7 +26,6 @@ then fail ``deadline_exceeded``, and the fact is published as above.
 """
 
 import asyncio
-import contextlib
 import re
 import shutil
 import time
@@ -69,6 +68,7 @@ from src.worker.media_tools import (
     ToolError,
     analysis_argv,
     audio_copy_plan,
+    cancel_and_wait,
     media_type_for,
     probe,
     remux_plan,
@@ -259,6 +259,12 @@ def build_media_handler(
     return handle
 
 
+# How long a stop or the deadline waits for cancelled work to unwind. ``run_tool``
+# kills its process group at once, so this is a bound on a misbehaving step, never the
+# expected wait; inside the unit's stop budget (DEPLOYMENT.md).
+CANCEL_GRACE_SECONDS = 30.0
+
+
 class _DeadlinePassed(Exception):
     """The command's own deadline. Never a ``TimeoutError`` the work raised (CR 1)."""
 
@@ -275,19 +281,27 @@ async def _race_stop(work: Awaitable[None], stop: asyncio.Event, deadline: float
         async with asyncio.timeout(deadline):
             done, _ = await asyncio.wait({task, stopping}, return_when=asyncio.FIRST_COMPLETED)
     except TimeoutError:
-        task.cancel()
-        with contextlib.suppress(BaseException):
-            await task
+        await _abandon(task, "the deadline")
         raise _DeadlinePassed from None
     finally:
         stopping.cancel()
+        # Cancelled ourselves (the loop shutting down): never leave the work running.
+        if not task.done():
+            task.cancel()
     if task in done:
         task.result()
         return
-    task.cancel()
-    with contextlib.suppress(BaseException):
-        await task
+    await _abandon(task, "a stop")
     raise TransientMediaError("the worker is stopping; the media command stays pending")
+
+
+async def _abandon(task: asyncio.Future, why: str) -> None:
+    """Cancel the work and wait a bounded grace for it (CR 3): a stop always returns."""
+    if not await cancel_and_wait(task, CANCEL_GRACE_SECONDS):
+        logger.error(
+            "cancelled media work did not finish within its grace; abandoning it",
+            extra={"why": why, "grace_seconds": CANCEL_GRACE_SECONDS},
+        )
 
 
 def _resolve_destination(

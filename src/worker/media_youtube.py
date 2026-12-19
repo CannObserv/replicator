@@ -21,7 +21,6 @@ lasting identity. The ``sha256`` is.
 """
 
 import asyncio
-import contextlib
 import hashlib
 import json
 from collections.abc import Awaitable, Callable
@@ -34,7 +33,7 @@ from src.core.logging import get_logger
 from src.worker.browser_egress import SocksGuard
 from src.worker.media_fetch import Downloaded, FileFailed, MediaFetcher
 from src.worker.media_plan import YouTube
-from src.worker.media_tools import ToolError, run_tool, yt_dlp_argv
+from src.worker.media_tools import ToolError, cancel_and_wait, run_tool, yt_dlp_argv
 
 logger = get_logger(__name__)
 
@@ -164,17 +163,15 @@ async def youtube_download(
             await asyncio.wait({download}, timeout=poll_seconds)
             size = await asyncio.to_thread(_size_of, dest)
             if size is not None and size > fetcher.max_bytes:
-                download.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await download
+                await cancel_and_wait(download)
                 raise _too_large(source, fmt, size, fetcher.max_bytes)
         await download
     except BaseException:
-        if not download.done():
-            download.cancel()
-            with contextlib.suppress(BaseException):
-                await download
-        await asyncio.to_thread(dest.unlink, missing_ok=True)
+        try:
+            if not download.done():
+                await cancel_and_wait(download)
+        finally:
+            await asyncio.to_thread(dest.unlink, missing_ok=True)
         raise
     if await asyncio.to_thread(_size_of, dest) is None:
         # yt-dlp exits 0 and writes nothing when --max-filesize refuses a format.

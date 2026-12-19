@@ -637,3 +637,40 @@ async def test_the_versions_are_asked_once_per_worker(tmp_path):
 
     assert len(calls) == 1
     assert h.published[1][1].tools["ffmpeg"] == "6.1.1-3ubuntu5"
+
+
+async def test_a_stop_returns_even_when_the_work_ignores_its_cancel(tmp_path, monkeypatch):
+    """CR 3: the stop path waits a bounded grace for the work, never forever."""
+    monkeypatch.setattr("src.worker.media.CANCEL_GRACE_SECONDS", 0.2)
+
+    class Stubborn(FakeTools):
+        async def run(self, argv, **kwargs):
+            try:
+                await asyncio.sleep(3600)
+            except asyncio.CancelledError:
+                await asyncio.sleep(1.0)  # unwinds, but long past the grace
+                raise
+
+    h = Harness(tmp_path, tools=Stubborn())
+
+    async def stop_soon():
+        await asyncio.sleep(0.1)
+        h.stop.set()
+
+    stopper = asyncio.create_task(stop_soon())
+    with pytest.raises(TransientMediaError, match="stopping"):
+        await asyncio.wait_for(h.handle(_command(outputs=[ANALYSIS])), timeout=5)
+    await stopper
+    assert h.published == []
+
+
+async def test_the_handler_itself_cancelled_is_not_swallowed(tmp_path):
+    """CR 3: cancelling the handler (the loop's shutdown) propagates out of it."""
+    h = Harness(tmp_path, tools=FakeTools(hang=True))
+    task = asyncio.create_task(h.handle(_command(outputs=[ANALYSIS])))
+    await asyncio.sleep(0.1)
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, timeout=5)
+    assert h.published == []

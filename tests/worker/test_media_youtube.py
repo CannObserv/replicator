@@ -204,3 +204,39 @@ async def test_a_download_growing_past_the_ceiling_is_killed(tmp_path):
 
     assert caught.value.reason == MediaReason.MEDIA_TOO_LARGE
     assert not dest.exists()
+
+
+async def test_a_cancel_during_the_oversize_teardown_still_cancels(tmp_path):
+    """CR 3: the deadline or a stop landing while yt-dlp is being killed must win."""
+    fetcher = _fetcher(tmp_path, max_bytes=100)
+    unsized = {
+        **INFO,
+        "requested_formats": [
+            {"format_id": "248", "ext": "webm", "vcodec": "vp9", "acodec": "none"},
+            {"format_id": "251", "ext": "webm", "vcodec": "none", "acodec": "opus"},
+        ],
+    }
+    plan = await youtube_plan(fetcher, SOURCE, tmp_path, runner=FakeYtDlp(info=unsized))
+    dest = tmp_path / "v"
+    tearing_down = asyncio.Event()
+
+    async def slow_to_die(argv, **kwargs):
+        await asyncio.to_thread(dest.write_bytes, b"x" * 500)
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            tearing_down.set()
+            await asyncio.sleep(0.3)  # a slow kill
+            raise
+        return b""
+
+    task = asyncio.create_task(
+        youtube_download(
+            fetcher, SOURCE, plan, plan.video, dest, runner=slow_to_die, poll_seconds=0.01
+        )
+    )
+    await tearing_down.wait()
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task

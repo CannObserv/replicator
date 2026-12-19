@@ -216,6 +216,18 @@ async def run_tool(argv: list[str], *, cwd: Path | None = None) -> bytes:
     return stdout
 
 
+async def cancel_and_wait(task: asyncio.Future, grace: float | None = None) -> bool:
+    """Cancel ``task`` and wait for it to finish, up to ``grace`` seconds; True if it did.
+
+    ``asyncio.wait`` rather than ``await task`` under ``suppress`` (CR 3): it never
+    raises the task's own outcome, so nothing needs suppressing, and a cancellation
+    of the *caller* still propagates instead of being eaten as the child's.
+    """
+    task.cancel()
+    done, _ = await asyncio.wait({task}, timeout=grace)
+    return task in done
+
+
 async def probe(path: Path) -> Probe:
     """ffprobe ``path``; a file it can't read is a ``ToolError``."""
     out = await run_tool(
