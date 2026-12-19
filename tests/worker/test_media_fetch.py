@@ -1122,3 +1122,24 @@ async def test_a_hold_set_while_a_request_waits_its_pace_refuses_it(tmp_path, mo
     assert len(asked) == 1
     assert all(isinstance(r, PermanentMediaError) for r in results), results
     assert {r.reason for r in results} == {MediaReason.ORIGIN_REFUSED}
+
+
+async def test_a_kept_whole_file_is_reused_without_waiting_for_the_slot(tmp_path, monkeypatch):
+    """CR 7: re-hashing what a stop kept opens no connection, so it takes no Invintus slot."""
+    monkeypatch.setattr(media_fetch, "INVINTUS_INTERVAL_SECONDS", 0.0)
+    kept_url = "https://m-download.invintus.com/1/kept.mp3"
+    whole = _concurrent_fetcher(tmp_path, lambda r: httpx.Response(200, content=BODY))
+    first = await whole.download(kept_url, tmp_path / "kept")
+    origin = _Held()
+    fetcher = _concurrent_fetcher(tmp_path, origin)
+    busy = asyncio.ensure_future(
+        fetcher.download("https://m-download.invintus.com/1/busy.mp4", tmp_path / "busy")
+    )
+    await _until(lambda: len(origin.started) == 1)
+
+    async with asyncio.timeout(1.0):
+        again = await fetcher.download(kept_url, tmp_path / "kept")
+
+    assert again == first
+    origin.finish("/1/busy.mp4")
+    await busy

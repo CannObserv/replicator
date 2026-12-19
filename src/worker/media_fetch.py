@@ -510,6 +510,11 @@ class MediaFetcher:
 
     async def download(self, url: str, dest: Path, *, refuse_html: bool = False) -> Downloaded:
         """``url`` to ``dest``, hashed as it streams; ``FileFailed`` or ``TransientMediaError``."""
+        # What a stop kept whole opens no connection, so it takes no slot (CR 7). A miss
+        # deletes it, which leaves the check inside the slot nothing to hash.
+        kept = await asyncio.to_thread(reuse_whole, url, dest)
+        if kept is not None:
+            return kept
         async with self._download_slot(url):
             return await self._retrying(
                 lambda: self._download_once(url, dest, refuse_html), url[:200]
