@@ -23,6 +23,7 @@ from src.core.errors import MediaReason, PermanentMediaError, TransientMediaErro
 from src.worker.aliases import AliasBinding, AliasTable
 from src.worker.egress import DestinationGuard, GuardedTransport, blocked_networks
 from src.worker.media import (
+    CANCEL_GRACE_SECONDS,
     STARTED_MARKER,
     Analysis,
     MediaOutcome,
@@ -605,6 +606,29 @@ async def _stopped_mid_encode(h, command):
     with pytest.raises(TransientMediaError, match="stopping"):
         await h.handle(command)
     await stopper
+
+
+async def test_a_stop_with_n_commands_in_flight_keeps_each_scratch_inside_the_grace(tmp_path):
+    """#370: one stop, N loops' commands; each stays pending with its own kept scratch."""
+    h = Harness(tmp_path, tools=FakeTools(hang=True))
+    ids = ["01JMEDIA-A", "01JMEDIA-B", "01JMEDIA-C"]
+    commands = [_command().model_copy(update={"command_id": i}) for i in ids]
+    handling = [asyncio.ensure_future(h.handle(c)) for c in commands]
+    # Every command past its download and hung in its encode.
+    async with asyncio.timeout(5):
+        while sum(1 for a in h.tools.argvs if a[-1].endswith("analysis.ogg")) < len(ids):  # noqa: ASYNC110
+            await asyncio.sleep(0.01)
+    loop = asyncio.get_running_loop()
+    stopped_at = loop.time()
+    h.stop.set()
+
+    results = await asyncio.gather(*handling, return_exceptions=True)
+
+    assert loop.time() - stopped_at < CANCEL_GRACE_SECONDS
+    assert all(isinstance(r, TransientMediaError) for r in results), results
+    assert h.published == []
+    for command_id in ids:
+        assert (h.scratch / command_id / "rendition.mp3").read_bytes() == MP3
 
 
 async def test_a_redelivery_resumes_from_what_the_stop_kept(tmp_path):

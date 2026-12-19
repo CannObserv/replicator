@@ -826,6 +826,8 @@ def test_the_media_defaults_are_the_ones_named_on_the_issue():
     assert settings.media_holds_dir == Path("/var/lib/replicator/media-holds")
     assert settings.media_seed_index_file is None
     assert settings.media_upload_chunk_bytes == 16 * 1024 * 1024
+    # One command at a time unless an operator raises it (#370).
+    assert settings.media_concurrency == 1
 
 
 def test_a_media_reclaim_idle_inside_the_deadline_is_refused(monkeypatch):
@@ -835,6 +837,30 @@ def test_a_media_reclaim_idle_inside_the_deadline_is_refused(monkeypatch):
 
     with pytest.raises(ValidationError, match="REPLICATOR_MEDIA_CLAIM_MIN_IDLE_MS"):
         get_settings()
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "9"])
+def test_media_concurrency_is_between_one_and_eight(monkeypatch, value):
+    monkeypatch.setenv("REPLICATOR_MEDIA_CONCURRENCY", value)
+
+    with pytest.raises(ValidationError):
+        get_settings()
+
+
+def test_one_media_consumer_name_for_more_than_one_loop_is_refused(monkeypatch):
+    """#370 Finding 6: N loops under one name would share one pending list."""
+    monkeypatch.setenv("REPLICATOR_MEDIA_CONSUMER_NAME", "replicator-media-dev")
+    monkeypatch.setenv("REPLICATOR_MEDIA_CONCURRENCY", "2")
+
+    with pytest.raises(ValidationError, match="REPLICATOR_MEDIA_CONSUMER_NAME"):
+        get_settings()
+
+
+def test_a_media_consumer_name_with_one_loop_stands(monkeypatch):
+    monkeypatch.setenv("REPLICATOR_MEDIA_CONSUMER_NAME", "replicator-media-dev")
+    monkeypatch.setenv("REPLICATOR_MEDIA_CONCURRENCY", "1")
+
+    assert get_settings().media_consumer_name == "replicator-media-dev"
 
 
 @pytest.mark.parametrize("value", ["0", "-1", "nan", "inf"])
