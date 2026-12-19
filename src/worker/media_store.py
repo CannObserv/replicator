@@ -179,6 +179,11 @@ class ChunkedWriter:
                     return status
                 if status == 412:
                     return 412
+                if status in (404, 410):
+                    # The session expired or was lost: restartable, never a refusal (CR 7).
+                    raise TransientMediaError(
+                        f"{uri}: the upload session is gone ({status}); the next try starts one"
+                    )
                 if status == 400 and end == digests.size - 1:
                     # The finalize refused: the bytes received miss the session's md5.
                     raise TransientMediaError(

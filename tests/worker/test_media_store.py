@@ -487,3 +487,15 @@ async def test_a_refused_finalize_is_transient(tmp_path):
         await _writer(FakeBucket(), FakePut(digests.md5_b64, final_status=400)).write_if_absent(
             "k", path, content_type="x/y", digests=digests
         )
+
+
+@pytest.mark.parametrize("status", [404, 410])
+async def test_a_lost_session_is_transient(tmp_path, status):
+    """CR 7: an expired session is restartable, never a provider refusal."""
+    path = _file(tmp_path, CHUNK * 2)
+    digests = await file_digests(path)
+
+    with pytest.raises(TransientMediaError, match="session"):
+        await _writer(FakeBucket(), FakePut(digests.md5_b64, final_status=status)).write_if_absent(
+            "k", path, content_type="x/y", digests=digests
+        )
