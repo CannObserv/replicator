@@ -363,6 +363,11 @@ class _Run:
         self.results = results
 
     async def go(self, source: Source) -> None:
+        if not isinstance(source, Invintus) and not self.wanted & {FULL, AUDIO_TRACK, ANALYSIS}:
+            # Only Invintus publishes a separate audio download, so a rendition alone
+            # from anywhere else is answered without a request (CR 4).
+            self._set(_not_applicable(AUDIO_RENDITION, MediaReason.NO_RENDITION))
+            return
         if isinstance(source, Invintus):
             await self._invintus(source)
         elif isinstance(source, YouTube):

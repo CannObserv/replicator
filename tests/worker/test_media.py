@@ -674,3 +674,17 @@ async def test_the_handler_itself_cancelled_is_not_swallowed(tmp_path):
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(task, timeout=5)
     assert h.published == []
+
+
+@pytest.mark.parametrize("url", ["https://example.org/hearing.mp4", YT])
+async def test_a_rendition_alone_from_a_platform_with_none_fetches_nothing(tmp_path, url):
+    """CR 4: only Invintus publishes a separate audio download; nothing to fetch for it."""
+    tools = FakeTools(info=YT_INFO)
+    h = Harness(tmp_path, origin=Origin({"/hearing.mp4": MP4}), tools=tools)
+
+    await h.handle(_command(url=url, outputs=["audio_rendition"]))
+
+    out = h.by_output()["audio_rendition"]
+    assert (out.status, out.reason) == ("not_applicable", MediaReason.NO_RENDITION)
+    assert h.origin.requests == [] and tools.argvs == []
+    assert h.outcome.fetched == []
