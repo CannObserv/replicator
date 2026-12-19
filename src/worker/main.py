@@ -76,10 +76,11 @@ from src.worker.loop import (
     retry_at_boot,
     run_loop,
 )
-from src.worker.media import Analysis, build_media_handler
+from src.worker.media import Analysis, Tools, build_media_handler
 from src.worker.media_fetch import HoldBook, MediaFetcher
 from src.worker.media_reporter import build_media_publisher, build_media_reporter
 from src.worker.media_store import ChunkedWriter, Copier, SeedIndex
+from src.worker.media_tools import tool_versions
 from src.worker.pacing import HostPacer
 from src.worker.persist import StoreFamily, build_persist_handler
 from src.worker.persist_reporter import build_persist_reporter, build_persisted_publisher
@@ -1366,6 +1367,9 @@ async def run(
                 deadline_seconds=settings.media_max_seconds,
                 complete=build_media_publisher(client=client),
                 stop=stop,
+                # The versions every fact names (CR 2): the rendition id names the
+                # recipe, and two builds may encode different bytes for it.
+                tools=Tools(versions=tool_versions),
             )
         policy_reader = build_policy_reader(client, topic=policy_topic)
         await replay_policies(policy_reader, policies, stop=stop)

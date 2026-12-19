@@ -201,7 +201,14 @@ def build_media_handler(
 
     async def tool_versions() -> dict[str, str]:
         if not versions_cache and tools.versions is not None:
-            versions_cache.update(await tools.versions())
+            try:
+                versions_cache.update(await tools.versions())
+            except Exception as exc:
+                # Asked again on the next command; never a reason to fail this one (CR 2).
+                logger.error(
+                    "could not read the media tool versions; the fact says unknown",
+                    extra={"error": f"{type(exc).__name__}: {exc}"},
+                )
         return dict(versions_cache) or {
             "ffmpeg": "unknown",
             "libopus": "unknown",

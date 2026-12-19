@@ -238,3 +238,22 @@ def test_each_writable_binding_gets_a_chunked_writer(monkeypatch):
     assert isinstance(writers["media"], ChunkedWriter)
     # One chunk is one object-store operation: the timeout already in the stop budget.
     assert writers["media"]._timeout == get_settings().blob_timeout_seconds
+
+
+async def test_the_facts_report_the_hosts_tool_versions(monkeypatch, fake_redis):
+    """CR 2: the charter's carve-out rests on every fact naming its encoder."""
+    _media_on(monkeypatch)
+    _loops_started(monkeypatch)
+    seen = {}
+    real = src.worker.main.build_media_handler
+
+    def handler(**kwargs):
+        seen["tools"] = kwargs.get("tools")
+        return real(**kwargs)
+
+    monkeypatch.setattr("src.worker.main.build_media_handler", handler)
+
+    await run(asyncio.Event(), media_topic=MEDIA_TOPIC)
+
+    assert seen["tools"] is not None
+    assert seen["tools"].versions is src.worker.main.tool_versions

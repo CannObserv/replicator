@@ -603,3 +603,37 @@ async def test_a_timeout_inside_the_work_is_not_the_deadline(tmp_path):
         await h.handle(_command(outputs=[ANALYSIS]))
 
     assert h.published == []
+
+
+async def test_a_version_probe_that_fails_reports_unknown_and_carries_on(tmp_path):
+    """CR 2: the versions describe the fact; asking for them never fails the command."""
+
+    class NoVersions(FakeTools):
+        async def versions(self):
+            raise ToolError("yt-dlp: No module named yt_dlp")
+
+    h = Harness(tmp_path, tools=NoVersions())
+
+    await h.handle(_command(outputs=["audio_rendition"]))
+
+    assert h.outcome.tools == {"ffmpeg": "unknown", "libopus": "unknown", "yt-dlp": "unknown"}
+    assert h.outcome.stored
+
+
+async def test_the_versions_are_asked_once_per_worker(tmp_path):
+    tools = FakeTools()
+    calls = []
+    real = tools.versions
+
+    async def counted():
+        calls.append(1)
+        return await real()
+
+    tools.versions = counted
+    h = Harness(tmp_path, tools=tools)
+
+    await h.handle(_command(outputs=["audio_rendition"]))
+    await h.handle(_command(outputs=["audio_rendition"]))
+
+    assert len(calls) == 1
+    assert h.published[1][1].tools["ffmpeg"] == "6.1.1-3ubuntu5"
