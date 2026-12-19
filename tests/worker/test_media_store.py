@@ -39,10 +39,16 @@ class FakeBlob:
         self.name = name
         self.metadata = None
         self.md5_hash = None
+        self.cache_control = None
+        self.content_disposition = None
+        self.storage_class = None
         self.public_url = f"https://storage.googleapis.com/{bucket.name}/{name}"
 
     def create_resumable_upload_session(self, **kwargs):
         self.bucket.sessions.append((self.name, kwargs, dict(self.metadata or {})))
+        self.bucket.options.append(
+            {k: getattr(self, k) for k in ("cache_control", "content_disposition", "storage_class")}
+        )
         if self.bucket.session_error is not None:
             raise self.bucket.session_error
         return self.bucket.session_uri
@@ -59,6 +65,7 @@ class FakeBucket:
         self.name = name
         self.existing = existing or {}
         self.sessions = []
+        self.options = []
         self.session_error = None
         self.session_uri = "https://upload.example/session-1"
 
@@ -142,6 +149,47 @@ async def test_a_file_goes_up_in_chunks_under_if_generation_match_zero(tmp_path)
     assert kwargs["size"] == CHUNK * 2 + 10
     assert metadata == {"co-content-sha256": digests.sha256}
     assert len(put.calls) == 3
+
+
+async def test_the_destinations_object_options_ride_the_session(tmp_path):
+    """The RepSpec's class and headers reach the object, as replicate's do (#362)."""
+    path = _file(tmp_path, 100)
+    digests = await file_digests(path)
+    bucket = FakeBucket()
+
+    await _writer(bucket, FakePut(digests.md5_b64)).write_if_absent(
+        "k",
+        path,
+        content_type="x/y",
+        digests=digests,
+        options={
+            "storage_class": "NEARLINE",
+            "cache_control": "public, max-age=60",
+            "content_disposition": None,
+        },
+    )
+
+    assert bucket.options == [
+        {
+            "cache_control": "public, max-age=60",
+            "content_disposition": None,
+            "storage_class": "NEARLINE",
+        }
+    ]
+
+
+async def test_no_object_options_leave_the_bucket_default(tmp_path):
+    path = _file(tmp_path, 100)
+    digests = await file_digests(path)
+    bucket = FakeBucket()
+
+    await _writer(bucket, FakePut(digests.md5_b64)).write_if_absent(
+        "k", path, content_type="x/y", digests=digests
+    )
+
+    assert bucket.options == [
+        {"cache_control": None, "content_disposition": None, "storage_class": None}
+    ]
 
 
 async def test_identical_bytes_already_there_write_nothing(tmp_path):

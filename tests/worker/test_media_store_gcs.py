@@ -56,3 +56,39 @@ async def test_gcs_refuses_bytes_that_miss_the_sessions_md5(gcs_blob_bucket, tmp
             if (blob := bucket.get_blob(name)) is not None:
                 blob.delete()
         assert bucket.get_blob(refused) is None and bucket.get_blob(control) is None
+
+
+async def test_the_destinations_object_options_reach_the_object(gcs_blob_bucket, tmp_path):
+    """#362: the RepSpec's class and headers ride the resumable session onto the object.
+
+    NEARLINE, because the bucket's default class would prove nothing; the object is
+    small, so its early-deletion charge is negligible.
+    """
+    path = tmp_path / "media.bin"
+    path.write_bytes(uuid.uuid4().bytes * 64)
+    digests = await file_digests(path)
+    bucket = storage.Client().bucket(gcs_blob_bucket)
+    writer = ChunkedWriter(
+        bucket, chunk_bytes=CHUNK, timeout_seconds=60, stop=asyncio.Event(), retry_delays=()
+    )
+    name = f"media-options/{uuid.uuid4().hex}.bin"
+    try:
+        await writer.write_if_absent(
+            name,
+            path,
+            content_type="application/octet-stream",
+            digests=digests,
+            options={
+                "storage_class": "NEARLINE",
+                "cache_control": "public, max-age=60",
+                "content_disposition": 'attachment; filename="media.bin"',
+            },
+        )
+        stored = bucket.get_blob(name)
+        assert stored.storage_class == "NEARLINE"
+        assert stored.cache_control == "public, max-age=60"
+        assert stored.content_disposition == 'attachment; filename="media.bin"'
+    finally:
+        if (blob := bucket.get_blob(name)) is not None:
+            blob.delete()
+        assert bucket.get_blob(name) is None

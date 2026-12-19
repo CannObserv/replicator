@@ -127,10 +127,13 @@ class ChunkedWriter:
         content_type: str,
         digests: Digests,
         session_file: Path | None = None,
+        options: Mapping[str, str | None] | None = None,
     ) -> Written:
         """``path`` at ``name``, unless the same bytes are already there.
 
-        ``session_file`` keeps the resumable session across a stop (#371).
+        ``session_file`` keeps the resumable session across a stop (#371). ``options``
+        are the destination's, as ``gcs_object_options`` reads them: each one set rides
+        the session, so the object is created with it (#362).
         """
         uri = f"gs://{self._bucket.name}/{name}"
         existing = await self._existing(name)
@@ -138,7 +141,9 @@ class ChunkedWriter:
             await _forget(session_file)
             return self._already(name, uri, existing, digests)
         try:
-            finished = await self._upload(name, path, content_type, digests, uri, session_file)
+            finished = await self._upload(
+                name, path, content_type, digests, uri, session_file, options or {}
+            )
         except BaseException as exc:
             # A stop keeps the session for the next delivery; anything else ends it.
             if not (self._stop.is_set() or isinstance(exc, asyncio.CancelledError)):
@@ -161,6 +166,7 @@ class ChunkedWriter:
         digests: Digests,
         uri: str,
         session_file: Path | None,
+        options: Mapping[str, str | None],
     ) -> int:
         """The final status: 200/201 written, 412 already there."""
         kept = await asyncio.to_thread(_load_session, session_file, name, digests)
@@ -181,6 +187,11 @@ class ChunkedWriter:
         # In the session's metadata, so GCS refuses to finalize other bytes (CR 6): a
         # check after the object exists would leave them at the content address.
         blob.md5_hash = digests.md5_b64
+        # The RepSpec's class and headers, on the create itself, as replicate's are: a
+        # 400 for a bad value closes the output ``invalid_destination`` below (#362).
+        for option, value in options.items():
+            if value is not None:
+                setattr(blob, option, value)
         try:
             session = await asyncio.to_thread(
                 blob.create_resumable_upload_session,

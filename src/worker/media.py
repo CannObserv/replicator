@@ -79,7 +79,7 @@ from src.worker.media_tools import (
     run_tool,
 )
 from src.worker.media_youtube import YtFormat, YtPlan, youtube_download, youtube_plan
-from src.worker.replicate import validate_destination
+from src.worker.replicate import gcs_object_options, validate_destination
 
 logger = get_logger(__name__)
 
@@ -143,10 +143,11 @@ type MediaHandler = Callable[[ContentMediaCommand], Awaitable[None]]
 
 @dataclass(frozen=True, slots=True)
 class Destination:
-    """The refused-or-resolved destination: a writer and one key prefix per kept output."""
+    """The refused-or-resolved destination: a writer, one key prefix per kept output, options."""
 
     writer: ChunkedWriter
     keys: Mapping[str, str]
+    options: Mapping[str, str | None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -373,7 +374,9 @@ def _resolve_destination(
             raise PermanentMediaError(
                 f"the {output} stem: {exc}", reason=MediaReason.INVALID_DESTINATION
             ) from exc
-    return Destination(writer=writer, keys=keys)
+    return Destination(
+        writer=writer, keys=keys, options=gcs_object_options(destination.object_options)
+    )
 
 
 class _Run:
@@ -631,6 +634,7 @@ class _Run:
                 content_type=media_type,
                 digests=digests,
                 session_file=path.with_name(f"{path.name}.upload.json"),
+                options=self.destination.options,
             )
         except FileFailed as exc:
             self._set(_from_file_failure(output, exc))

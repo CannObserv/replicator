@@ -128,8 +128,11 @@ class FakeWriter:
         self.bucket = bucket
         self.writes = {}
 
-    async def write_if_absent(self, name, path, *, content_type, digests, session_file=None):
+    async def write_if_absent(
+        self, name, path, *, content_type, digests, session_file=None, options=None
+    ):
         self.writes[name] = (path.read_bytes(), content_type)
+        self.options = {**getattr(self, "options", {}), name: options}
         self.session_files = {**getattr(self, "session_files", {}), name: session_file}
         return Written(
             uri=f"gs://{self.bucket}/{name}",
@@ -161,7 +164,9 @@ class FakeCopier:
         )
 
 
-def _command(url=TVW, outputs=None, stems=None, *, provider="gcs", alias="gcs-media"):
+def _command(
+    url=TVW, outputs=None, stems=None, *, provider="gcs", alias="gcs-media", object_options=None
+):
     outputs = (
         outputs if outputs is not None else ["full", "audio_track", "audio_rendition", ANALYSIS]
     )
@@ -175,7 +180,11 @@ def _command(url=TVW, outputs=None, stems=None, *, provider="gcs", alias="gcs-me
         outputs=outputs,
         destination=(
             MediaDestination(
-                provider=provider, credentials_alias=alias, stems=stems, info_item_rep_spec_id="rs"
+                provider=provider,
+                credentials_alias=alias,
+                stems=stems,
+                object_options=object_options,
+                info_item_rep_spec_id="rs",
             )
             if kept
             else None
@@ -298,6 +307,24 @@ async def test_a_tvw_command_stores_all_four_outputs(tmp_path):
     assert out[ANALYSIS].uri.startswith("gs://co-gcs-example-permanent/blobs/")
     assert [f.via for f in h.outcome.fetched] == ["invintus", "invintus"]
     assert h.outcome.tools["libopus"] == "libopus 1.4"
+
+
+async def test_the_destinations_object_options_reach_every_kept_output(tmp_path):
+    """replicate's three, read by name; anything else in the opaque dict is never sent (#362)."""
+    h = Harness(tmp_path)
+    command = _command(
+        object_options={"storage_class": "COLDLINE", "cache_control": "no-store", "acl": "x"}
+    )
+
+    await h.handle(command)
+
+    expected = {
+        "cache_control": "no-store",
+        "content_disposition": None,
+        "storage_class": "COLDLINE",
+    }
+    assert len(h.writer.options) == 3
+    assert all(options == expected for options in h.writer.options.values())
 
 
 async def test_the_watch_page_is_never_fetched(tmp_path):
