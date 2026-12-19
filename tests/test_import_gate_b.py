@@ -243,3 +243,42 @@ def test_main_writes_the_index_atomically_and_prints_the_report(tmp_path, capsys
     assert report["indexed"] == 1
     assert report["listing"] == {"entries": 1, "files": 2, "bytes": counts.bytes}
     assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_a_meta_over_the_limit_says_so():
+    """CR 12: an oversized meta.json is named as oversized, not as malformed."""
+    objects = _entry("1-a", b"raw")
+    objects[f"{PREFIX}1-a/meta.json"] = b" " * (1024 * 1024 + 1)
+    source = FakeSource(objects)
+
+    index, report = build_index(source, PREFIX)
+
+    assert index["entries"] == {}
+    assert report.refused == {"1-a": "meta.json is over 1 MiB"}
+
+
+def test_a_copy_that_disagrees_with_gate_bs_own_digest_is_left_out():
+    """CR 12: Gate B records the copy's sha256; bytes that differ from it are not its copy."""
+    objects = _entry("1-a", b"raw")
+    meta = json.loads(objects[f"{PREFIX}1-a/meta.json"])
+    meta["analysis_sha256"] = "f" * 64
+    objects[f"{PREFIX}1-a/meta.json"] = json.dumps(meta).encode()
+    source = FakeSource(objects)
+
+    index, report = build_index(source, PREFIX)
+
+    assert index["entries"] == {}
+    assert report.refused == {"1-a": "analysis.opus sha256 does not match meta.json"}
+
+
+def test_a_copy_that_agrees_with_gate_bs_own_digest_is_kept():
+    objects = _entry("1-a", b"raw")
+    meta = json.loads(objects[f"{PREFIX}1-a/meta.json"])
+    meta["analysis_sha256"] = hashlib.sha256(objects[f"{PREFIX}1-a/analysis.opus"]).hexdigest()
+    objects[f"{PREFIX}1-a/meta.json"] = json.dumps(meta).encode()
+    source = FakeSource(objects)
+
+    index, report = build_index(source, PREFIX)
+
+    assert report.refused == {}
+    assert len(index["entries"]) == 1

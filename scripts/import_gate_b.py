@@ -12,9 +12,10 @@ writes the index ``REPLICATOR_MEDIA_SEED_INDEX_FILE`` names.
 
 **A copy is indexed only when** its bytes hash to the md5 the listing reports, it
 begins as Ogg Opus, and its ``meta.json`` names a 64-hex ``raw_sha256`` and a
-positive ``raw_bytes``. One original measured twice is one entry if both copies are
-the same bytes, and none if they differ: which is the recipe's is not knowable here,
-so the worker encodes it. ``features/`` is never read.
+positive ``raw_bytes``, and any ``analysis_sha256`` it records matches. One original
+measured twice is one entry if both copies are the same bytes, and none if they
+differ: which is the recipe's is not knowable here, so the worker encodes it.
+``features/`` is never read.
 
 **What the worker does with it:** after a fetch whose audio source has that
 ``raw_sha256`` and size, it reads the copy's md5 again and, if unchanged, copies it
@@ -129,7 +130,7 @@ def _read_meta(source: Source, name: str) -> dict:
     for chunk in source.chunks(name):
         data += chunk
         if len(data) > _META_LIMIT:
-            raise ValueError("meta.json is not JSON")
+            raise ValueError("meta.json is over 1 MiB")
     try:
         meta = json.loads(bytes(data))
     except ValueError as exc:
@@ -188,6 +189,10 @@ def build_index(
         try:
             meta = _read_meta(source, files[META_NAME].name)
             analysis_sha, analysis_bytes = _verify_copy(source, files[ANALYSIS_NAME])
+            # Gate B records the copy's own digest; a copy that differs isn't the one it made.
+            recorded = meta.get("analysis_sha256")
+            if isinstance(recorded, str) and recorded.lower() != analysis_sha:
+                raise ValueError("analysis.opus sha256 does not match meta.json")
         except ValueError as exc:
             report.refused[entry] = str(exc)
             continue
