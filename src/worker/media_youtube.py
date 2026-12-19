@@ -149,7 +149,8 @@ def _classify(error: ToolError, socks: SocksGuard) -> Exception:
 
 async def _run_guarded(fetcher: MediaFetcher, runner: Runner, *args: str, url: str) -> bytes:
     """One yt-dlp run for ``url``: refused while YouTube is held, and holding it on a refusal."""
-    fetcher.refuse_if_held(url)
+    # The key the hold is written under, whatever host ``url`` names (CR 2).
+    fetcher.refuse_if_held(f"https://{YOUTUBE_HOLD_HOST}/")
     async with SocksGuard(fetcher.guard) as socks:
         argv = yt_dlp_argv("--proxy", f"socks5h://{socks.host}:{socks.port}", *args)
         try:

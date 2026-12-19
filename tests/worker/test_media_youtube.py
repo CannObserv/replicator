@@ -539,3 +539,16 @@ async def test_a_finished_format_is_reused_on_redelivery(tmp_path):
 
     assert again == first
     assert refuses.calls == []
+
+
+async def test_the_hold_is_read_under_the_key_it_is_written_under(tmp_path):
+    """CR 2: a source on another YouTube host is still refused by the one hold."""
+    HoldBook(tmp_path / "holds").hold("www.youtube.com", status=0, detail="earlier")
+    elsewhere = YouTube(video_id="dQw4w9WgXcQ", url="https://m.youtube.com/watch?v=dQw4w9WgXcQ")
+    runner = FakeYtDlp()
+
+    with pytest.raises(FileFailed) as caught:
+        await youtube_plan(_fetcher(tmp_path), elsewhere, tmp_path, runner=runner)
+
+    assert caught.value.reason == MediaReason.ORIGIN_REFUSED
+    assert runner.calls == []
