@@ -118,6 +118,9 @@ class ChunkedWriter:
             return self._already(name, uri, existing, digests)
         blob = self._bucket.blob(name)
         blob.metadata = {METADATA_CONTENT_SHA256: digests.sha256}
+        # In the session's metadata, so GCS refuses to finalize other bytes (CR 6): a
+        # check after the object exists would leave them at the content address.
+        blob.md5_hash = digests.md5_b64
         try:
             session = await asyncio.to_thread(
                 blob.create_resumable_upload_session,
@@ -176,6 +179,12 @@ class ChunkedWriter:
                     return status
                 if status == 412:
                     return 412
+                if status == 400 and end == digests.size - 1:
+                    # The finalize refused: the bytes received miss the session's md5.
+                    raise TransientMediaError(
+                        f"{uri}: GCS refused to finalize (400): the bytes it received do not "
+                        f"match the file's md5 {digests.md5_b64}"
+                    )
                 if status == 308:
                     offset, failures = _resume_at(response), 0
                     continue

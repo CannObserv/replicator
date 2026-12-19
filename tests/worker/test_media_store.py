@@ -448,3 +448,42 @@ async def test_a_session_refused_412_compares_what_is_there(tmp_path):
     )
 
     assert result.created is False
+
+
+async def test_the_session_carries_the_md5_so_gcs_refuses_other_bytes(tmp_path):
+    """CR 6: validated before the object exists, not after."""
+    path = _file(tmp_path, 100)
+    digests = await file_digests(path)
+    bucket = FakeBucket()
+    seen = {}
+    real_blob = bucket.blob
+
+    def blob(name):
+        made = real_blob(name)
+        original = made.create_resumable_upload_session
+
+        def session(**kwargs):
+            seen["md5"] = made.md5_hash
+            return original(**kwargs)
+
+        made.create_resumable_upload_session = session
+        return made
+
+    bucket.blob = blob
+
+    await _writer(bucket, FakePut(digests.md5_b64)).write_if_absent(
+        "k", path, content_type="x/y", digests=digests
+    )
+
+    assert seen["md5"] == digests.md5_b64
+
+
+async def test_a_refused_finalize_is_transient(tmp_path):
+    """CR 6: GCS answers 400 when the finished bytes miss the md5; the next try re-reads."""
+    path = _file(tmp_path, 100)
+    digests = await file_digests(path)
+
+    with pytest.raises(TransientMediaError, match="md5"):
+        await _writer(FakeBucket(), FakePut(digests.md5_b64, final_status=400)).write_if_absent(
+            "k", path, content_type="x/y", digests=digests
+        )
