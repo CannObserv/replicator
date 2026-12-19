@@ -15,6 +15,7 @@ from src.core.errors import MediaReason, PermanentMediaError, TransientMediaErro
 from src.worker.egress import DestinationGuard, GuardedTransport, blocked_networks
 from src.worker.media_fetch import (
     INVINTUS_API_URL,
+    INVINTUS_EMBEDDER_KEY,
     USER_AGENT,
     FileFailed,
     HoldBook,
@@ -330,9 +331,16 @@ async def test_the_lookup_names_both_downloads(tmp_path):
         seen["method"] = request.method
         seen["url"] = str(request.url)
         seen["body"] = json.loads(request.content)
+        seen["headers"] = request.headers
         return httpx.Response(
             200,
-            json={"data": {"title": "x", "videoThumbnail": "https://cdn.invintus.com/1/h4sh.jpg"}},
+            json={
+                "data": {
+                    "title": "x",
+                    "eventStatus": "published",
+                    "videoThumbnail": "https://cdn.invintus.com/1/h4sh.jpg",
+                }
+            },
         )
 
     media = await _fetcher(tmp_path, handler).resolve_invintus(
@@ -341,8 +349,11 @@ async def test_the_lookup_names_both_downloads(tmp_path):
 
     assert seen["method"] == "POST"
     assert seen["url"] == INVINTUS_API_URL
-    assert seen["body"]["eventID"] == 2024011234
-    assert seen["body"]["clientID"] == "9375922947"
+    # Gate B's request, as CannObserv/cli scripts/gate_b.py sends it (#362 CR 15).
+    assert seen["body"] == {"clientID": "9375922947", "eventID": "2024011234", "showStreams": True}
+    assert seen["headers"]["authorization"] == "embedder"
+    assert seen["headers"]["wsc-api-key"] == INVINTUS_EMBEDDER_KEY
+    assert seen["headers"]["user-agent"] == "co-replicator/1.0"
     assert media.video_url == "https://m-download.invintus.com/9375922947/h4sh.mp4"
     assert media.audio_url == "https://m-download.invintus.com/9375922947/h4sh_audio.mp3"
 
@@ -357,13 +368,68 @@ async def test_an_api_403_holds_the_api_host_and_refuses_the_command(tmp_path):
     assert HoldBook(tmp_path / "holds").held("api.v3.invintus.com").status == 403
 
 
-async def test_a_lookup_naming_no_thumbnail_is_extractor_failed(tmp_path):
+async def test_a_lookup_naming_no_download_is_extractor_failed(tmp_path):
+    answer = {"data": {"eventStatus": "published"}}
     with pytest.raises(PermanentMediaError) as caught:
-        await _fetcher(tmp_path, lambda r: httpx.Response(200, json={"data": {}})).resolve_invintus(
+        await _fetcher(tmp_path, lambda r: httpx.Response(200, json=answer)).resolve_invintus(
             Invintus(event_id="1", client_id="9375922947")
         )
 
     assert caught.value.reason == MediaReason.EXTRACTOR_FAILED
+
+
+async def test_an_event_not_yet_published_is_extractor_failed_naming_its_status(tmp_path):
+    answer = {
+        "data": {"eventStatus": "scheduled", "videoThumbnail": "https://cdn.invintus.com/1/h.jpg"}
+    }
+    with pytest.raises(PermanentMediaError, match="scheduled") as caught:
+        await _fetcher(tmp_path, lambda r: httpx.Response(200, json=answer)).resolve_invintus(
+            Invintus(event_id="1", client_id="9375922947")
+        )
+
+    assert caught.value.reason == MediaReason.EXTRACTOR_FAILED
+
+
+async def test_a_named_audio_download_is_preferred_to_the_thumbnail_hash(tmp_path):
+    answer = {
+        "eventStatus": "published",
+        "audioDownload": "https://m-download.invintus.com/9375922947/named_audio.mp3",
+        "videoThumbnail": "https://cdn.invintus.com/1/h4sh.jpg",
+    }
+    media = await _fetcher(tmp_path, lambda r: httpx.Response(200, json=answer)).resolve_invintus(
+        Invintus(event_id="1", client_id="9375922947")
+    )
+
+    assert media.audio_url == "https://m-download.invintus.com/9375922947/named_audio.mp3"
+    assert media.video_url == "https://m-download.invintus.com/9375922947/h4sh.mp4"
+
+
+async def test_an_audio_download_with_no_thumbnail_names_no_video(tmp_path):
+    answer = {"data": {"eventStatus": "published", "audioDownload": "https://x.example/a.mp3"}}
+    media = await _fetcher(tmp_path, lambda r: httpx.Response(200, json=answer)).resolve_invintus(
+        Invintus(event_id="1", client_id="9375922947")
+    )
+
+    assert (media.audio_url, media.video_url) == ("https://x.example/a.mp3", None)
+
+
+async def test_the_embedder_key_never_follows_a_redirect(tmp_path):
+    seen = []
+
+    def handler(request):
+        seen.append((request.url.host, request.headers.get("wsc-api-key")))
+        if request.url.host == "api.v3.invintus.com":
+            return httpx.Response(307, headers={"location": "https://elsewhere.example/detail"})
+        return httpx.Response(
+            200, json={"eventStatus": "published", "videoThumbnail": "https://c.example/1/h.jpg"}
+        )
+
+    await _fetcher(tmp_path, handler).resolve_invintus(Invintus(event_id="1", client_id="1"))
+
+    assert seen == [
+        ("api.v3.invintus.com", INVINTUS_EMBEDDER_KEY),
+        ("elsewhere.example", None),
+    ]
 
 
 async def test_a_lookup_that_is_not_json_is_extractor_failed(tmp_path):

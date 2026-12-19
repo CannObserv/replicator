@@ -138,6 +138,9 @@ def test_a_youtube_url_naming_no_video_is_unsupported(url):
         "https://tvw.org/watch/?eventID=2024011234",
         "https://www.tvw.org/watch?eventID=2024011234",
         "https://tvw.org/watch/?eventID=2024011234&autoStartStream=true",
+        # The archive page's form, which Gate B also reads (cli scripts/gate_b.py, CR 15).
+        "https://tvw.org/video/senate-labor-and-commerce-2024011234/",
+        "https://tvw.org/video/senate-labor-and-commerce-2024011234",
     ],
 )
 def test_a_tvw_watch_url_gives_only_its_event_id(url):
@@ -162,7 +165,7 @@ def test_the_default_client_is_tvws():
     [
         "https://tvw.org/watch/",
         "https://tvw.org/watch/?eventID=abc",
-        "https://tvw.org/video/some-hearing-2024011234/",
+        "https://tvw.org/video/some-hearing/",
     ],
 )
 def test_a_tvw_url_without_a_numeric_event_id_is_unsupported(url):

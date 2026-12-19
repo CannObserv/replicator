@@ -7,9 +7,10 @@ Two pure steps, both refusals in co-core's vocabulary (archiver#410 §2, §7):
   output is asked for, with one stem per kept output. co-core decodes all of these on
   purpose (#283), so Replicator can refuse them ``invalid_request_options``.
 - :func:`classify_source` names the extractor. **TVW is never fetched through its watch
-  page** (cli#1557): a ``tvw.org/watch/?eventID=N`` URL yields its event id and the
-  Invintus API does the rest. A YouTube URL is reduced to its canonical watch URL, so
-  yt-dlp never sees anything a command could use to pick another extractor. Every
+  page** (cli#1557): a ``tvw.org/watch/?eventID=N`` or ``tvw.org/video/<slug>-N/`` URL
+  yields its event id and the Invintus API does the rest. A YouTube URL is reduced to
+  its canonical watch URL, so yt-dlp never sees anything a command could use to pick
+  another extractor. Every
   other ``http(s)`` URL is plain HTTP; one that answers HTML is refused at the fetch,
   because a page is a platform no extractor here serves.
 """
@@ -35,6 +36,8 @@ DEFAULT_INVINTUS_CLIENT = "9375922947"
 
 _YOUTUBE_HOSTS = frozenset({"youtube.com", "m.youtube.com", "youtu.be"})
 _TVW_HOSTS = frozenset({"tvw.org"})
+# TVW's own page path, ending in the 10-digit event id (Gate B's form, CR 15).
+_TVW_VIDEO_PATH = re.compile(r"/video/[^/]+-(\d{10})/?\Z")
 _DRIVE_HOSTS = frozenset({"drive.google.com", "docs.google.com"})
 # Invintus's own host for downloads: plain HTTP, paced and held as Invintus.
 INVINTUS_DOWNLOAD_HOST = "m-download.invintus.com"
@@ -123,9 +126,14 @@ def classify_source(url: str) -> Source:
     if bare in _YOUTUBE_HOSTS:
         return _youtube(bare, parts.path, query, url)
     if bare in _TVW_HOSTS:
-        if parts.path.rstrip("/") != "/watch":
-            raise _unsupported(url, "only tvw.org/watch/?eventID=N is resolvable")
-        return _invintus(query, url)
+        if parts.path.rstrip("/") == "/watch":
+            return _invintus(query, url)
+        slug = _TVW_VIDEO_PATH.fullmatch(parts.path)
+        if slug is None:
+            raise _unsupported(
+                url, "only tvw.org/watch/?eventID=N or tvw.org/video/<slug>-N/ is resolvable"
+            )
+        return Invintus(event_id=slug.group(1), client_id=DEFAULT_INVINTUS_CLIENT)
     if bare.endswith(".invintus.com") and bare != INVINTUS_DOWNLOAD_HOST:
         return _invintus(query, url)
     if bare in _DRIVE_HOSTS:

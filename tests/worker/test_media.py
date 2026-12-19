@@ -54,11 +54,13 @@ class Origin:
         }
         self.content_types = content_types or {}
         self.requests = []
+        self.detail_status = 200
+        self.detail = {"eventStatus": "published", "videoThumbnail": HASH_URL}
 
     def __call__(self, request):
         self.requests.append(f"{request.method} {request.url.host}{request.url.path}")
         if request.url.host == "api.v3.invintus.com":
-            return httpx.Response(200, json={"data": {"videoThumbnail": HASH_URL}})
+            return httpx.Response(self.detail_status, json={"data": self.detail})
         body = self.bodies.get(request.url.path, 404)
         if isinstance(body, int):
             return httpx.Response(body)
@@ -528,7 +530,7 @@ async def test_an_encode_that_fails_fails_only_its_output(tmp_path):
             MediaReason.INVALID_DESTINATION,
         ),
         (_command(url="https://drive.google.com/file/d/1/view"), MediaReason.ALIAS_UNKNOWN),
-        (_command(url="https://tvw.org/video/x-2024011234/"), MediaReason.UNSUPPORTED_SOURCE),
+        (_command(url="https://tvw.org/video/some-hearing/"), MediaReason.UNSUPPORTED_SOURCE),
         (_command(outputs=["thumbnail"]), MediaReason.INVALID_REQUEST_OPTIONS),
     ],
 )
@@ -691,3 +693,21 @@ async def test_a_rendition_alone_from_a_platform_with_none_fetches_nothing(tmp_p
     assert (out.status, out.reason) == ("not_applicable", MediaReason.NO_RENDITION)
     assert h.origin.requests == [] and tools.argvs == []
     assert h.outcome.fetched == []
+
+
+async def test_a_lookup_naming_only_the_audio_fails_the_video_outputs(tmp_path):
+    """CR 15: ``audioDownload`` with no thumbnail names no video."""
+    origin = Origin({"/9375922947/named_audio.mp3": MP3})
+    origin.detail = {
+        "eventStatus": "published",
+        "audioDownload": "https://m-download.invintus.com/9375922947/named_audio.mp3",
+    }
+    h = Harness(tmp_path, origin=origin)
+
+    await h.handle(_command())
+
+    out = h.by_output()
+    assert out["audio_rendition"].status == "stored"
+    assert out[ANALYSIS].status == "stored"
+    assert out["full"].reason == MediaReason.EXTRACTOR_FAILED
+    assert out["audio_track"].reason == MediaReason.EXTRACTOR_FAILED

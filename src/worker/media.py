@@ -446,7 +446,13 @@ class _Run:
         )
         if not video_needed:
             return
-        video = await self._get(media.video_url, "video.mp4", via="invintus")
+        if media.video_url is None:
+            video: Fetched | FileFailed = FileFailed(
+                "the Invintus lookup names no video download",
+                reason=MediaReason.EXTRACTOR_FAILED,
+            )
+        else:
+            video = await self._get(media.video_url, "video.mp4", via="invintus")
         await self._from_video(video)
 
     async def _from_video(self, video: Fetched | FileFailed) -> None:

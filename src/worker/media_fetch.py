@@ -34,7 +34,7 @@ import os
 import re
 import shutil
 import time
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -63,6 +63,11 @@ USER_AGENT = "co-replicator/1.0"
 INVINTUS_API_HOST = "api.v3.invintus.com"
 INVINTUS_API_URL = f"https://{INVINTUS_API_HOST}/v2/Event/getDetailed"
 INVINTUS_DOWNLOAD_ROOT = "https://m-download.invintus.com"
+# Invintus's public embedder credentials, as its web player sends them and as Gate B
+# and Observo do (CannObserv/cli scripts/gate_b.py; observo docs/providers/tvw.md).
+# Public, so a constant; sent to the API host only, never across a redirect (CR 15).
+INVINTUS_EMBEDDER_KEY = "7WhiEBzijpritypp8bqcU7pfU9uicDR"
+_INVINTUS_HEADERS = {"authorization": "embedder", "wsc-api-key": INVINTUS_EMBEDDER_KEY}
 # Seconds between two requests to one Invintus host.
 INVINTUS_INTERVAL_SECONDS = 1.0
 # The statuses that stop Invintus, and hold the host they came from.
@@ -180,9 +185,13 @@ class Downloaded:
 
 @dataclass(frozen=True, slots=True)
 class InvintusMedia:
-    """What the Invintus lookup names: the video and its separately published audio."""
+    """What the Invintus lookup names: the video and its separately published audio.
 
-    video_url: str
+    ``video_url`` is ``None`` when the lookup named an ``audioDownload`` and no thumbnail
+    to derive the video from: the video outputs then fail ``extractor_failed``.
+    """
+
+    video_url: str | None
     audio_url: str
 
 
@@ -199,23 +208,6 @@ def hash_of_thumbnail(thumbnail: object) -> str | None:
     leaf = path.rsplit("/", 1)[-1]
     stem = leaf.split(".", 1)[0]
     return stem if _HASH.fullmatch(stem) else None
-
-
-def _find_key(value: object, key: str) -> object:
-    """The first ``key`` anywhere in a decoded JSON document, depth first."""
-    if isinstance(value, dict):
-        if key in value:
-            return value[key]
-        children: Iterable[object] = value.values()
-    elif isinstance(value, list):
-        children = value
-    else:
-        return None
-    for child in children:
-        found = _find_key(child, key)
-        if found is not None:
-            return found
-    return None
 
 
 class MediaFetcher:
@@ -341,11 +333,22 @@ class MediaFetcher:
         except (TransientFetchError, httpx.TransportError) as exc:
             raise _Retryable(f"{url[:200]}: {type(exc).__name__}: {exc}") from exc
 
-    async def _open(self, method: str, url: str, **kwargs: object) -> tuple[str, httpx.Response]:
-        """Follow redirects hop by hop; return the final URL and its (streaming) response."""
+    async def _open(
+        self,
+        method: str,
+        url: str,
+        *,
+        first_hop_headers: Mapping[str, str] | None = None,
+        **kwargs: object,
+    ) -> tuple[str, httpx.Response]:
+        """Follow redirects hop by hop; return the final URL and its (streaming) response.
+
+        ``first_hop_headers`` go to ``url`` alone, never to a host a redirect names.
+        """
         # Identity: the digest is of the file, and a compressed transfer would only be
         # decoded again on the way to disk.
-        headers = {"user-agent": USER_AGENT, "accept-encoding": "identity"}
+        base = {"user-agent": USER_AGENT, "accept-encoding": "identity"}
+        headers = {**(first_hop_headers or {}), **base}
         for _ in range(_MAX_REDIRECTS + 1):
             request = self._client.build_request(method, url, headers=headers, **kwargs)
             response = await self._send(request)
@@ -357,7 +360,7 @@ class MediaFetcher:
                         f"{url[:200]} redirected to a non-http URL",
                         reason=MediaReason.NOT_FETCHABLE,
                     )
-                url, method, kwargs = target, "GET", {}
+                url, method, kwargs, headers = target, "GET", {}, base
                 continue
             return url, response
         raise FileFailed(f"more than {_MAX_REDIRECTS} redirects", reason=MediaReason.NOT_FETCHABLE)
@@ -442,14 +445,18 @@ class MediaFetcher:
     async def resolve_invintus(self, source: Invintus) -> InvintusMedia:
         """``getDetailed`` for the event; its ``videoThumbnail`` hash names both downloads.
 
-        The request body and the field's place in the answer are [assumed] from #362's
-        body (cli#1576 is not readable from this host); a different shape fails
-        ``extractor_failed``, and a 403 holds the API host, both terminal.
+        The request is Gate B's (CannObserv/cli ``scripts/gate_b.py``, CR 15): the public
+        embedder headers, ``eventID`` as a string, the detail under ``data`` or at the
+        top. An event that is not ``published`` has no archive yet. A named
+        ``audioDownload`` is preferred to the hash-derived MP3, as Gate B does. A
+        different shape fails ``extractor_failed``, and a 403 holds the API host.
         """
-        body = {"clientID": source.client_id, "eventID": int(source.event_id), "showStreams": True}
+        body = {"clientID": source.client_id, "eventID": source.event_id, "showStreams": True}
 
         async def attempt() -> object:
-            final, response = await self._open("POST", INVINTUS_API_URL, json=body)
+            final, response = await self._open(
+                "POST", INVINTUS_API_URL, first_hop_headers=_INVINTUS_HEADERS, json=body
+            )
             try:
                 self._classify_status(final, response)
                 raw = await response.aread()
@@ -469,14 +476,32 @@ class MediaFetcher:
             raise PermanentMediaError(
                 str(exc), reason=exc.reason, status_code=exc.status_code
             ) from exc
-        media_hash = hash_of_thumbnail(_find_key(answer, "videoThumbnail"))
-        if media_hash is None:
+        detail = answer.get("data") if isinstance(answer, dict) else None
+        if not isinstance(detail, dict):
+            detail = answer if isinstance(answer, dict) else {}
+        status = detail.get("eventStatus")
+        if status != "published":
             raise PermanentMediaError(
-                f"the Invintus lookup for event {source.event_id} names no videoThumbnail hash",
+                f"Invintus event {source.event_id} is {str(status)[:40]!r}, not published",
                 reason=MediaReason.EXTRACTOR_FAILED,
             )
-        root = f"{INVINTUS_DOWNLOAD_ROOT}/{source.client_id}/{media_hash}"
-        return InvintusMedia(video_url=f"{root}.mp4", audio_url=f"{root}_audio.mp3")
+        media_hash = hash_of_thumbnail(detail.get("videoThumbnail"))
+        root = (
+            None
+            if media_hash is None
+            else f"{INVINTUS_DOWNLOAD_ROOT}/{source.client_id}/{media_hash}"
+        )
+        named = detail.get("audioDownload")
+        audio_url = named if isinstance(named, str) and named else None
+        if audio_url is None and root is not None:
+            audio_url = f"{root}_audio.mp3"
+        if audio_url is None:
+            raise PermanentMediaError(
+                f"the Invintus lookup for event {source.event_id} names no audioDownload "
+                "and no videoThumbnail hash",
+                reason=MediaReason.EXTRACTOR_FAILED,
+            )
+        return InvintusMedia(video_url=None if root is None else f"{root}.mp4", audio_url=audio_url)
 
 
 def _announced(response: httpx.Response) -> int | None:

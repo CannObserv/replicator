@@ -52,10 +52,14 @@ and the `reason` registry. Why Replicator may make a rendition at all:
    provider, writer, each stem), then the source. A refusal is a terminal `media_failed` with
    no outputs, and the command is dead-lettered to `content.media.dlq`.
 2. **Fetches only what the outputs need**, into one scratch directory per command:
-   - **TVW:** `tvw.org/watch/?eventID=N`, never the watch page (it answers 403 to automation,
-     cli#1557). The video and audio come from one Invintus lookup:
-     `POST api.v3.invintus.com/v2/Event/getDetailed`, then `m-download.invintus.com/<client>/<hash>.mp4`
-     and `<hash>_audio.mp3`. For `analysis-audio/1` alone, only the MP3 is fetched.
+   - **TVW:** `tvw.org/watch/?eventID=N` or `tvw.org/video/<slug>-N/`, never the page itself (it
+     answers 403 to automation, cli#1557). The video and audio come from one Invintus lookup,
+     sent as Gate B sends it (CannObserv/cli `scripts/gate_b.py`): `POST
+     api.v3.invintus.com/v2/Event/getDetailed` with Invintus's public embedder headers. An event
+     not `published` fails `extractor_failed`. The audio is the named `audioDownload`, else
+     `m-download.invintus.com/<client>/<hash>_audio.mp3`, and the video `<hash>.mp4`, the hash
+     from `videoThumbnail`. With no hash, the video outputs fail `extractor_failed`. For
+     `analysis-audio/1` alone, only the audio is fetched.
    - **YouTube:** yt-dlp, `bestvideo+bestaudio/best`. Every connection it opens goes through the
      SOCKS destination guard.
    - **Anything else:** plain HTTP behind the destination guard, each redirect hop checked, paced
@@ -132,7 +136,7 @@ wherever the remedy is fetch's.
 | `reason` | Where | Meaning, and the remedy |
 |---|---|---|
 | `invalid_request_options` | command | An unknown or repeated output, a destination missing or unneeded, or stems that don't match. Fix the command. |
-| `unsupported_source` | command / output | No extractor serves the URL: a TVW page that isn't `/watch?eventID=N`, an Invintus URL with no eventID, or a plain-HTTP URL that answers with a page. |
+| `unsupported_source` | command / output | No extractor serves the URL: a TVW page that is neither `/watch?eventID=N` nor `/video/<slug>-N/`, an Invintus URL with no eventID, or a plain-HTTP URL that answers with a page. |
 | `alias_unknown` | command | The destination alias isn't provisioned here, or the source is Google Drive (no source alias yet). |
 | `provider_disabled` | command / output | A provider other than `gcs`, or one the binding doesn't name; the alias has no writer here (the release check, or credentials that won't build); or the provider refused the write (403). |
 | `invalid_destination` | command / output | A stem is not a usable key under the alias's root, or the provider answered 400. |
