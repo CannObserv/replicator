@@ -69,9 +69,8 @@ logger = get_logger(__name__)
 
 type Runner = Callable[..., Awaitable[bytes]]
 
-# stderr markers of a failure the next attempt may not see.
+# stderr markers of a failure the next attempt may not see. Never a 429: it holds (#384).
 _TRANSIENT_MARKERS = (
-    "HTTP Error 429",
     "HTTP Error 500",
     "HTTP Error 502",
     "HTTP Error 503",
