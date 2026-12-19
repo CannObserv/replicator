@@ -454,6 +454,9 @@ async def test_a_youtube_bot_challenge_fails_every_output(tmp_path):
     assert {r.reason for r in h.outcome.outputs if r.output != "audio_rendition"} == {
         MediaReason.EXTRACTOR_FAILED
     }
+    # CR 8: YouTube never publishes a rendition, whether or not extraction worked.
+    rendition = h.by_output()["audio_rendition"]
+    assert (rendition.status, rendition.reason) == ("not_applicable", MediaReason.NO_RENDITION)
     assert not h.outcome.stored
 
 

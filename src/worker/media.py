@@ -363,11 +363,14 @@ class _Run:
         self.results = results
 
     async def go(self, source: Source) -> None:
-        if not isinstance(source, Invintus) and not self.wanted & {FULL, AUDIO_TRACK, ANALYSIS}:
-            # Only Invintus publishes a separate audio download, so a rendition alone
-            # from anywhere else is answered without a request (CR 4).
-            self._set(_not_applicable(AUDIO_RENDITION, MediaReason.NO_RENDITION))
-            return
+        if not isinstance(source, Invintus):
+            # Only Invintus publishes a separate audio download. Decided before any
+            # fetch, so a failed one never becomes the rendition's reason (CR 8), and a
+            # rendition alone costs no request (CR 4).
+            if AUDIO_RENDITION in self.wanted:
+                self._set(_not_applicable(AUDIO_RENDITION, MediaReason.NO_RENDITION))
+            if not self.wanted & {FULL, AUDIO_TRACK, ANALYSIS}:
+                return
         if isinstance(source, Invintus):
             await self._invintus(source)
         elif isinstance(source, YouTube):
@@ -493,11 +496,6 @@ class _Run:
 
     async def _single(self, file: Fetched | FileFailed) -> None:
         """One file serves every output: plain HTTP, or a YouTube video with no split formats."""
-        if AUDIO_RENDITION in self.wanted:
-            if isinstance(file, FileFailed):
-                self._set(_from_file_failure(AUDIO_RENDITION, file))
-            else:
-                self._set(_not_applicable(AUDIO_RENDITION, MediaReason.NO_RENDITION))
         await self._from_video(file)
 
     async def _youtube(self, source: YouTube) -> None:
@@ -511,8 +509,6 @@ class _Run:
             await self._single(await self._yt_get(source, plan, plan.single, "single"))
             return
         assert plan.video is not None and plan.audio is not None
-        if AUDIO_RENDITION in self.wanted:
-            self._set(_not_applicable(AUDIO_RENDITION, MediaReason.NO_RENDITION))
         audio: Fetched | FileFailed | None = None
         if self.wanted & {FULL, AUDIO_TRACK, ANALYSIS}:
             audio = await self._yt_get(source, plan, plan.audio, "audio")
