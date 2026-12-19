@@ -124,6 +124,8 @@ command (#371, below). With N > 1:
 
 - **TVW still drains one download at a time:** one per Invintus host, across commands, waited for
   inside the waiting command's own deadline. YouTube and plain HTTP take all N.
+- **Room is claimed, not only checked:** each download claims what it has yet to write, each
+  encode its estimate. A file of unannounced size claims nothing, as at N=1.
 - **The deadline's egress is shared.** N downloads split one link, so `deadline_exceeded` rises if
   the deadline was sized for one.
 - **The undelivered-age bound doesn't grow.** Each loop holds its own read of the stream back by

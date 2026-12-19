@@ -591,6 +591,11 @@ class MediaFetcher:
         Transient unless free space, less the reserve and less what every other claim
         has yet to write, holds ``needed``. Checked and claimed with no ``await``
         between, so two commands can't both take the last of it.
+
+        **A size nobody announced claims nothing** (CR 4): no ``Content-Length``, or a
+        YouTube format with no size, is ``needed=0``, as it was before #370. Claiming the
+        ceiling instead would refuse at N=1 files that fit today. Such a download is
+        bounded only by the media ceiling while it streams.
         """
         free = shutil.disk_usage(directory).free
         owed = sum(claim.remaining for claim in self._claims)
