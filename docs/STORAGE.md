@@ -118,8 +118,11 @@ default is an argument about the behaviour the rest of this document describes.
 ## Media's bytes (#362)
 
 **Nothing media fetches is a temp blob.** A command's files sit in
-`REPLICATOR_MEDIA_SCRATCH_DIR/<command_id>/` while it runs, and the directory is deleted when
-it closes, stops, or (after a crash) at the next boot. Kept outputs go to the issuer's
+`REPLICATOR_MEDIA_SCRATCH_DIR/<command_id>/` (0700) while it runs. The directory is deleted
+when the command's fact is published or it fails transiently with no stop. A stop or a crash
+keeps it for a resume (#371): partials as `<name>.part`, finished files beside a record of their
+sha256, and an upload's session URI (0600). Boot reaps a directory whose last delivery began more
+than `REPLICATOR_MEDIA_MAX_SECONDS` plus `REPLICATOR_MEDIA_CLAIM_MIN_IDLE_MS` ago. Kept outputs go to the issuer's
 destination (`<stem>-<sha256>.<ext>`, create-if-absent), and `analysis-audio/1` goes to the
 permanent store at `blobs/<sha256>.bin`, the `uri_for(digest)` `content.process` checks. There
 is no temp tier and no `content.persist` for either. Media is outside `REPLICATOR_BLOB_MAX_TOTAL_BYTES`,

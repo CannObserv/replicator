@@ -400,7 +400,8 @@ class Settings(BaseSettings):
     )
     # The media group's reclaim idle. Replicator holds no `+xclaim` to heartbeat a
     # running entry, so the idle has to outlast the deadline or a second consumer would
-    # take a command still being worked. The cost: a crashed worker's command waits it out.
+    # take a command still being worked. A restart doesn't wait it out: the media loop
+    # reads its own pending entries at boot (#371). Another worker's crash still does.
     media_claim_min_idle_ms: int = Field(
         default=15_000_000, gt=0, validation_alias="REPLICATOR_MEDIA_CLAIM_MIN_IDLE_MS"
     )
@@ -415,7 +416,8 @@ class Settings(BaseSettings):
     media_disk_reserve_bytes: int = Field(
         default=2 * 1024**3, ge=0, validation_alias="REPLICATOR_MEDIA_DISK_RESERVE_BYTES"
     )
-    # One directory per running command, wiped at boot. Under the unit's StateDirectory=.
+    # One directory per command, kept across a stop for its resume and reaped at boot past
+    # the deadline plus the reclaim idle (#371). Under the unit's StateDirectory=.
     media_scratch_dir: Path = Field(
         default=Path("/var/lib/replicator/media"), validation_alias="REPLICATOR_MEDIA_SCRATCH_DIR"
     )
