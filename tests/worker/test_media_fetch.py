@@ -913,13 +913,14 @@ def _gaps(stamps):
     return [b - a for a, b in zip(stamps, stamps[1:], strict=False)]
 
 
-# Clock jitter between the loop's timer and the stamp the handler takes.
-_SLACK = 0.005
+# Scheduling jitter between the loop's timer and the stamp the handler takes. The
+# failures these tests catch are gaps of ~0.1 ms, so a wide margin still tells them apart.
+_SLACK = 0.02
 
 
 async def test_concurrent_invintus_lookups_keep_the_one_second_floor(tmp_path, monkeypatch):
     """Finding 1: two commands that wait together must not send together."""
-    monkeypatch.setattr(media_fetch, "INVINTUS_INTERVAL_SECONDS", 0.05)
+    monkeypatch.setattr(media_fetch, "INVINTUS_INTERVAL_SECONDS", 0.1)
     sent = []
 
     def handler(request):
@@ -931,7 +932,7 @@ async def test_concurrent_invintus_lookups_keep_the_one_second_floor(tmp_path, m
     await asyncio.gather(*lookups, return_exceptions=True)
 
     assert len(sent) == 4
-    assert min(_gaps(sent)) >= 0.05 - _SLACK
+    assert min(_gaps(sent)) >= 0.1 - _SLACK
 
 
 async def test_concurrent_requests_to_one_host_keep_its_pacer_interval(tmp_path):
@@ -942,13 +943,13 @@ async def test_concurrent_requests_to_one_host_keep_its_pacer_interval(tmp_path)
         sent.append(time.monotonic())
         return httpx.Response(200, content=b"x")
 
-    fetcher = _concurrent_fetcher(tmp_path, handler, pacer=HostPacer(0.04))
+    fetcher = _concurrent_fetcher(tmp_path, handler, pacer=HostPacer(0.1))
     await asyncio.gather(
         *(fetcher.download(f"https://example.org/{i}.mp4", tmp_path / f"f{i}") for i in range(6))
     )
 
     assert len(sent) == 6
-    assert min(_gaps(sent)) >= 0.04 - _SLACK
+    assert min(_gaps(sent)) >= 0.1 - _SLACK
 
 
 class _Held:
