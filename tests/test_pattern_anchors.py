@@ -48,6 +48,8 @@ VALID = {
     "_HASH": "a1b2c3d4e5",
     # TVW's page path, ending in its event id (CR 15).
     "_TVW_VIDEO_PATH": "/video/senate-labor-2024011234/",
+    # A resume's 206 (#371): where it starts, and the whole file's size.
+    "_CONTENT_RANGE": "bytes 4096-10239/10240",
 }
 
 # Patterns that are deliberately not end-anchored, each with its reason.
@@ -55,6 +57,10 @@ EXEMPT = {
     "_SAFE_DIR": (
         "a substitution, not a validator: media.py calls .sub to turn a command_id "
         "into a scratch directory name, so it matches single characters anywhere"
+    ),
+    "_UPLOAD_ID": (
+        "a substitution, not a validator: media_store.py calls .sub to redact a "
+        "resumable session's upload_id wherever it appears in an error's text (#371)"
     ),
     "_NET_ERROR": (
         "an extractor, not a validator: browser.py calls .search to pull the "
