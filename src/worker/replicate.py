@@ -360,7 +360,17 @@ class ConditionalWriter(Protocol):
 # put anything there; forwarding it blindly would turn a typo into a provider
 # error, and reading a fixed set keeps this a pass-through rather than an
 # interpretation — Replicator never learns what a storage class *means*.
-_GCS_OPTIONS = ("cache_control", "content_disposition", "storage_class")
+GCS_OPTIONS = ("cache_control", "content_disposition", "storage_class")
+
+
+def gcs_object_options(object_options: object) -> dict[str, str | None]:
+    """The three ``GCS_OPTIONS`` read out of an opaque ``object_options``, ``None`` if absent.
+
+    One reading for both writers, replicate's and media's (#362): a key outside the
+    three is never sent, and a dict that isn't one reads as empty.
+    """
+    supplied = object_options if isinstance(object_options, dict) else {}
+    return {name: supplied.get(name) for name in GCS_OPTIONS}
 
 
 # The handler seam the loop dispatches to, matching ``src.worker.handler``'s.
@@ -612,11 +622,7 @@ async def _write(
     it is re-raised untouched and reaches ``_handle_unclassified`` where the
     delivery ceiling can see it (CR #27, #44).
     """
-    # Hoisted out of the comprehension (CR #35): the test is on
-    # ``object_options`` as a whole, not on each name, and written as a filter it
-    # read like a per-key condition.
-    supplied = command.object_options if isinstance(command.object_options, dict) else {}
-    options = {name: supplied.get(name) for name in _GCS_OPTIONS}
+    options = gcs_object_options(command.object_options)
     # The object's content address (#114 item 4): its key is the issuer's, so
     # nothing else on it leads back to the blob. Rides the write itself — no
     # `update` grant — and is not back-filled on a 412, so it marks objects
