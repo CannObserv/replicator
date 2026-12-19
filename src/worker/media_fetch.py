@@ -336,8 +336,9 @@ class MediaFetcher:
         """Wait out the host's spacing, then stamp it: one request per host at a time (#370).
 
         Under the host's lock, so two commands never measure the same wait and send
-        together. The pacer is re-read until it answers 0, then recorded with no
-        ``await`` between, as ``handler.pace`` does: fetch and capture share it.
+        together. The pacer is re-read until it answers 0, then the holds, then the
+        stamp, with no ``await`` between, as ``handler.pace`` does: fetch and capture
+        share the pacer.
         """
         host = (urlsplit(url).hostname or "").lower()
         lock = self._pace_locks.get(host)
@@ -356,6 +357,9 @@ class MediaFetcher:
                 await self._sleep(wait)
                 self._check_stop()
                 waited += wait
+            # Again, after the waits: another command's refusal may have held the host
+            # since ``_send`` looked, and its next request must not go (CR 1).
+            self.refuse_if_held(url)
             self._pacer.record(url)
             if is_invintus(host):
                 self._invintus_last[host] = self._clock()

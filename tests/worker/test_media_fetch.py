@@ -1023,8 +1023,9 @@ async def test_a_hold_one_command_sets_refuses_the_other_s_next_request(tmp_path
     monkeypatch.setattr(media_fetch, "INVINTUS_INTERVAL_SECONDS", 0.0)
     asked = []
 
-    def handler(request):
+    async def handler(request):
         asked.append(request.url.path)
+        await asyncio.sleep(0.02)  # a real round trip: the other command is waiting by now
         return httpx.Response(429)
 
     fetcher = _concurrent_fetcher(tmp_path, handler)
@@ -1098,3 +1099,25 @@ def test_room_is_held_until_released(tmp_path, monkeypatch):
             pass
     with fetcher.room(tmp_path, 60):
         pass
+
+
+async def test_a_hold_set_while_a_request_waits_its_pace_refuses_it(tmp_path, monkeypatch):
+    """CR 1: lookups aren't capped, so the second waits its 1 s slot while the first is held."""
+    monkeypatch.setattr(media_fetch, "INVINTUS_INTERVAL_SECONDS", 0.1)
+    asked = []
+
+    async def handler(request):
+        asked.append(request.url.path)
+        # Answered inside the second lookup's pace wait, as a real round trip would be.
+        await asyncio.sleep(0.02)
+        return httpx.Response(403)
+
+    fetcher = _concurrent_fetcher(tmp_path, handler)
+    results = await asyncio.gather(
+        *(fetcher.resolve_invintus(Invintus(client_id=1, event_id=str(i))) for i in range(2)),
+        return_exceptions=True,
+    )
+
+    assert len(asked) == 1
+    assert all(isinstance(r, PermanentMediaError) for r in results), results
+    assert {r.reason for r in results} == {MediaReason.ORIGIN_REFUSED}
