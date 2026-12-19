@@ -36,6 +36,7 @@ class FakeBlob:
         self.bucket = bucket
         self.name = name
         self.metadata = None
+        self.md5_hash = None
         self.public_url = f"https://storage.googleapis.com/{bucket.name}/{name}"
 
     def create_resumable_upload_session(self, **kwargs):
@@ -388,6 +389,29 @@ async def test_a_missing_cached_copy_is_not_adopted(tmp_path):
         entry,
         copier=FakeCopier(),
         source_md5=FakeSource(None),
+        store_key=lambda d: d,
+        timeout_seconds=30,
+    )
+
+    assert adopted is False
+
+
+@pytest.mark.parametrize(
+    "error",
+    [FileNotFoundError("the cached copy is gone"), RuntimeError("403 Forbidden"), TimeoutError()],
+)
+async def test_a_copy_that_raises_is_not_adopted(tmp_path, error):
+    """CR 1: the spec's fallback is to encode, whatever the copy raised."""
+    entry = SeedIndex.load(_index(tmp_path)).lookup("a" * 64, 4321)
+
+    class Raising(FakeCopier):
+        async def copy_if_absent(self, effect):
+            raise error
+
+    adopted = await adopt(
+        entry,
+        copier=Raising(),
+        source_md5=FakeSource("bWQ1"),
         store_key=lambda d: d,
         timeout_seconds=30,
     )

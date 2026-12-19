@@ -311,15 +311,24 @@ async def adopt(
             extra={"key": entry.key, "expected_md5": entry.md5_b64, "found_md5": current},
         )
         return False
-    result = await copier.copy_if_absent(
-        GcsCopyIfAbsent(
-            source_bucket=entry.bucket,
-            source_blob_name=entry.key,
-            blob_name=store_key(entry.sha256),
-            content_type=ANALYSIS_MEDIA_TYPE,
-            timeout_seconds=timeout_seconds,
+    try:
+        result = await copier.copy_if_absent(
+            GcsCopyIfAbsent(
+                source_bucket=entry.bucket,
+                source_blob_name=entry.key,
+                blob_name=store_key(entry.sha256),
+                content_type=ANALYSIS_MEDIA_TYPE,
+                timeout_seconds=timeout_seconds,
+            )
         )
-    )
+    except Exception as exc:
+        # The copy gone since the md5 read, a 403, a 5xx, a timeout: each costs an
+        # encode, never the command (CR 1). Cancellation is a BaseException and passes.
+        logger.warning(
+            "a cached analysis copy could not be copied; encoding instead",
+            extra={"key": entry.key, "error": f"{type(exc).__name__}: {exc}"},
+        )
+        return False
     if result.outcome not in (GcsCreateOutcome.WROTE, GcsCreateOutcome.ALREADY_IDENTICAL):
         logger.warning(
             "a cached analysis copy could not be adopted; encoding instead",

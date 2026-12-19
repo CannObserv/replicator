@@ -227,7 +227,7 @@ def build_media_handler(
         run = _Run(fetcher, tools, analysis, destination, workdir, outputs, outcome, results)
         try:
             await _race_stop(run.go(source), stop, deadline_seconds)
-        except TimeoutError:
+        except _DeadlinePassed:
             logger.warning(
                 "a media command reached its deadline", extra={"command_id": command.command_id}
             )
@@ -252,8 +252,16 @@ def build_media_handler(
     return handle
 
 
+class _DeadlinePassed(Exception):
+    """The command's own deadline. Never a ``TimeoutError`` the work raised (CR 1)."""
+
+
 async def _race_stop(work: Awaitable[None], stop: asyncio.Event, deadline: float) -> None:
-    """``work`` under the deadline; a stop cancels it and leaves the command pending."""
+    """``work`` under the deadline; a stop cancels it and leaves the command pending.
+
+    Raises :class:`_DeadlinePassed` when the deadline fires: a ``TimeoutError`` from
+    inside the work is the work's own failure and propagates as itself.
+    """
     task = asyncio.ensure_future(work)
     stopping = asyncio.ensure_future(stop.wait())
     try:
@@ -263,7 +271,7 @@ async def _race_stop(work: Awaitable[None], stop: asyncio.Event, deadline: float
         task.cancel()
         with contextlib.suppress(BaseException):
             await task
-        raise
+        raise _DeadlinePassed from None
     finally:
         stopping.cancel()
     if task in done:

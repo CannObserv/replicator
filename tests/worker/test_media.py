@@ -588,3 +588,18 @@ async def test_nothing_stored_still_publishes_with_the_outputs(tmp_path):
 
     assert not h.outcome.stored
     assert {r.reason for r in h.outcome.outputs} == {MediaReason.MEDIA_TOO_LARGE}
+
+
+async def test_a_timeout_inside_the_work_is_not_the_deadline(tmp_path):
+    """CR 1: only the deadline's own expiry reads as ``deadline_exceeded``."""
+
+    class Raising(FakeTools):
+        async def run(self, argv, **kwargs):
+            raise TimeoutError("a library's own timeout")
+
+    h = Harness(tmp_path, tools=Raising())
+
+    with pytest.raises(TimeoutError, match="library"):
+        await h.handle(_command(outputs=[ANALYSIS]))
+
+    assert h.published == []
