@@ -54,7 +54,7 @@ src/storage/local_store.py — The shared local store, retrying a write once whe
 src/api/        — FastAPI app (/health only; not part of the MVP loop)
 src/api/main.py — App factory, lifespan, router registration
 src/core/       — Shared domain logic, logging, config
-src/core/errors.py   — TransientError / PermanentError (what the loop catches) + the *Fetch/*Replicate leaves + FailureReason / ReplicateReason / PersistReason / CaptureReason
+src/core/errors.py   — TransientError / PermanentError (what the loop catches) + the *Fetch/*Replicate leaves + FailureReason / ReplicateReason / PersistReason / CaptureReason / MediaReason
 src/worker/replicate.py — The content.replicate handler: alias resolve, T3/T3a guards, refusals; upload or server-side copy
 src/worker/aliases.py — The provisioned destination set, read once from env-referenced host config
 src/worker/credentials.py — The fetch credential table: `fetch-<role>` → header, hosts and a `SecretStr` value read from a host file, once at boot (#216)
@@ -63,6 +63,13 @@ src/worker/persist.py — The content.persist handler: T3a, the digest check, th
 src/worker/persist_reporter.py — blob_persisted / persist_failed on content.artifacts
 src/worker/capture.py — The content.capture handler: validate, pace (fetch's HostPacer), render, store, publish (#138)
 src/worker/capture_reporter.py — capture_stored / capture_failed on content.artifacts
+src/worker/media.py — The content.media handler: refuse, fetch only what the outputs need, keep each output, the analysis rendition, publish (#362)
+src/worker/media_plan.py — The outputs check and the source classifier: YouTube, TVW → Invintus, Drive (refused), plain HTTP
+src/worker/media_fetch.py — MediaFetcher: hop-by-hop HTTP to disk, paced, guarded and held; the Invintus lookup; the hold files
+src/worker/media_youtube.py — yt-dlp in a killable subprocess, every connection behind browser_egress.py's SOCKS guard
+src/worker/media_tools.py — ffmpeg / ffprobe: the analysis-audio/1 recipe, the remux and stream-copy plans, tool versions
+src/worker/media_store.py — ChunkedWriter (create-if-absent, chunked, stop-aware) and the Gate B seed index
+src/worker/media_reporter.py — media_stored / media_failed on content.artifacts
 src/worker/checkout.py — Is this checkout main's code? Asked before a write identity is built (#52)
 src/core/logging.py  — build_json_formatter() + ColorMessageFilter + configure_logging() + get_logger()
 src/core/log_config.json — uvicorn --log-config; routes uvicorn's own loggers through that formatter
@@ -73,6 +80,7 @@ scripts/load_env.sh — sourced: parses both env files into the shell, never run
 scripts/notify_failure.sh — the OnFailure= handler's body: records the incident, dispatches it when configured (#94)
 scripts/refresh_intermediates.py — rewrites `src/worker/certs/mozilla-intermediates.pem` from the CCADB; run by hand, reviewed as a PR (#298)
 scripts/seed_fetch.py — the seed harness; publishes content.fetch to scratch streams, --watch tails the facts
+scripts/import_gate_b.py — builds the media seed index from the staged Gate B cache, read-only; operator-run (#362)
 tests/          — Mirrors src/ structure; integration tests in `@pytest.mark.integration`
 tests/ci/       — pins .github/: the Dependabot config, the action SHA pins, the runner, the uv cache prune, `--locked` (#76), the timeouts (#180), the per-commit concurrency group (#44), the OOM-suite step (#83), the browser job (#138)
 docs/           — Reference docs; the Detail Docs index in AGENTS.md is the roster

@@ -717,7 +717,9 @@ def build_media_writers(
             writers[alias] = ChunkedWriter(
                 gcs.bucket(binding.bucket),
                 chunk_bytes=settings.media_upload_chunk_bytes,
-                timeout_seconds=settings.replicate_write_timeout_seconds,
+                # One chunk is one object-store operation, so the timeout the unit's
+                # stop budget already carries (STORAGE.md), not replicate's 120 s.
+                timeout_seconds=settings.blob_timeout_seconds,
                 stop=stop,
             )
         except Exception as exc:

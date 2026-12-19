@@ -41,6 +41,14 @@ Third, and for any credential: **the broker has one database** since 2026-09-10 
 
 **One namespace the sweeper cannot reach.** `process_message` writes `replicator:cmd:<stream>:<command_id>` (`replicator:cmd:fetch:…` for an end-to-end fetch run — segmented since #29, and the only non-stream key this service writes anywhere: [CONVENTIONS.md](CONVENTIONS.md#the-replicatorcmd-keys)), a constant prefix outside `replicator.itest.*`, so an end-to-end test deletes its own keys via the `dedupe_keys` fixture and shortens their TTL. `test_an_end_to_end_run_only_creates_predictable_keys` asserts the whole promise: every key a run creates is either an itest stream or a dedupe key.
 
+## Testing media (#362)
+
+`-m media` (`tests/worker/test_media_tools.py`) runs the host's real `ffmpeg` and `ffprobe` on
+generated input: the `analysis-audio/1` recipe and the probe. It's deselected by default and,
+like `-m browser`, **never skips**: a missing tool fails it. Nothing in it reaches the network;
+yt-dlp, Invintus and GCS are faked in the default suite. The YouTube egress check and the first
+Invintus request are operator-gated on #362, never a test.
+
 ## Testing the browser (#138)
 
 `-m browser` (`tests/worker/test_browser_real.py`) launches the pinned

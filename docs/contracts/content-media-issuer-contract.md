@@ -1,0 +1,190 @@
+# The `content.media` issuer contract
+
+**Status: built, not deployed** (#362). `src/` runs a `content.media` loop when
+`REPLICATOR_MEDIA_ENABLED` is set; it is off by default on every host. **Archiver may issue
+only on a host whose `worker ready` reports `media: enabled`**: Replicator creates the group
+`replicator.media` at `0`, then Archiver writes the stream. Like capture's, a group created
+first means no command is skipped.
+
+**What it does.** The loop fetches a recording once: YouTube through yt-dlp, TVW through
+Invintus, anything else over plain HTTP. It writes the kept outputs to the issuer's
+destination, makes the analysis rendition, and reports the outcome on `content.artifacts`
+(archiver#410 §§2–8, cannobserv#861).
+
+**Audience:** Archiver, the sole issuer ([archiver#662](https://github.com/CannObserv/archiver/issues/662)).
+
+**Companions.** The wire models are co-core's `ContentMediaCommand`, `MediaStoredEvent` and
+`MediaFailedEvent` (co-core 0.54.10, cannobserv#861). Their docstrings and cannobserv
+`docs/change_bus/media.md` state the shape. This document states the limits, the obligations
+and the `reason` registry. Why Replicator may make a rendition at all:
+[the charter](replicator-boundaries.md#asked-and-answered--the-analysis-rendition-362-2026-12-17).
+
+---
+
+## What the command means
+
+> **"Fetch the recording at `url` once, and give me these outputs of it."**
+
+| Field | Meaning |
+|---|---|
+| `command_id` | The correlator, and the dedupe key (`replicator:cmd:media:<command_id>`). |
+| `url` | `http(s)` only. Echoed on both facts. |
+| `info_source_id` | Echoed, never read (#28). |
+| `outputs` | One or more of `full`, `audio_track`, `audio_rendition`, `analysis-audio/1`, with no repeats. |
+| `destination` | Needed whenever a kept output (the first three) is asked for. `provider` must be `gcs`. `credentials_alias` must be provisioned here. `stems` must hold exactly one stem per kept output. `info_item_rep_spec_id` is echoed, never read. |
+
+**The outputs:**
+
+| Output | What it is | Where it goes |
+|---|---|---|
+| `full` | The video. Invintus's `.mp4` or a plain-HTTP file is kept verbatim. A YouTube video+audio pair is **remuxed** into one container, never re-encoded. | `<stem>-<sha256>.<ext>` under the alias |
+| `audio_track` | The source's own audio. YouTube's audio format is kept verbatim. Anything else is a **stream copy** out of the video. | the same |
+| `audio_rendition` | The platform's separate audio download, kept verbatim. Today only Invintus's `<hash>_audio.mp3`. | the same |
+| `analysis-audio/1` | Ogg Opus: mono, 16 kHz, 24 kbps, bitexact, metadata stripped. It's made from the best audio fetched, or adopted from the Gate B cache. | `gs://co-gcs-replicator/blobs/<sha256>.bin`, the URI the `content.process` allowlist checks with `uri_for(digest)` |
+
+`<ext>` comes from co-core's `extension_for_media_type`. Only its seven audio and video types
+(`mp4`, `webm`, `mkv`, `mp3`, `m4a`, `ogg`) are kept. Any other container fails that output
+`media_unreadable`, so that no `.bin` reaches the issuer's tree.
+
+## What Replicator does
+
+1. **Refuses before any request**, in this order: the outputs, then the destination (alias,
+   provider, writer, each stem), then the source. A refusal is a terminal `media_failed` with
+   no outputs, and the command is dead-lettered to `content.media.dlq`.
+2. **Fetches only what the outputs need**, into one scratch directory per command:
+   - **TVW:** `tvw.org/watch/?eventID=N`, never the watch page (it answers 403 to automation,
+     cli#1557). The video and audio come from one Invintus lookup:
+     `POST api.v3.invintus.com/v2/Event/getDetailed`, then `m-download.invintus.com/<client>/<hash>.mp4`
+     and `<hash>_audio.mp3`. For `analysis-audio/1` alone, only the MP3 is fetched.
+   - **YouTube:** yt-dlp, `bestvideo+bestaudio/best`. Every connection it opens goes through the
+     SOCKS destination guard.
+   - **Anything else:** plain HTTP behind the destination guard, each redirect hop checked, paced
+     and held. A page (`text/html`) is refused `unsupported_source`.
+   - **Google Drive:** refused `alias_unknown` until a `gdrive-<role>` source alias exists (a
+     follow-up issue).
+3. **Keeps each output independently.** A file over the ceiling fails only the outputs that need
+   it; the rest are still stored. A kept output is written **create-if-absent**: identical bytes
+   already at the key count as stored, and different bytes fail `write_conflict`. Writes are
+   chunked, so a stop is honoured between chunks.
+4. **Stores, then publishes.** `media_stored` if any output stored. Otherwise a terminal
+   `media_failed` carrying every output's result. Either way the entry is acked and the dedupe key
+   written.
+
+**The fact.** `fetched[]` lists each file fetched: `url`, `via` (`invintus`, `youtube` or `http`),
+`sha256`, `size_bytes`, `media_type`, `container_start_us` and `duration_us` (integer µs from
+ffprobe, nullable, and a start may be negative) and `fetched_at`. `outputs[]` gives one result
+per output asked: `stored` with `content_fingerprint`, `uri`, `public_url`, `media_type`,
+`size_bytes`, `source_sha256` and `method`; or `failed` / `not_applicable` with `reason`,
+`detail` and `status_code`. `method` is `fetched`, `remux`, `stream_copy`, `encoded` or
+`adopted`. `tools` gives the versions of ffmpeg, libopus and yt-dlp, because two builds may
+encode different bytes for the same rendition id.
+
+**`fetched[].sha256` is the identity of what was measured, not the URL.** TVW has re-encoded
+and re-trimmed archived events under the same eventID (cli#1576).
+
+## Limits, and the numbers to size against
+
+| Setting | Default | What it bounds |
+|---|---|---|
+| `REPLICATOR_MEDIA_MAX_SECONDS` | **14,400 (4 h)** | The per-command deadline: fetch, encode and every write. An output not stored by then fails `deadline_exceeded`, and the fact is published. |
+| `REPLICATOR_MEDIA_MAX_BYTES` | **6 GiB** | Any one file an output needs. The announced size is checked first, then the size counted while the file streams. |
+| `REPLICATOR_MEDIA_CLAIM_MIN_IDLE_MS` | **15,000,000 (4 h 10 m)** | The reclaim idle on `replicator.media`. Settings construction refuses one that does not exceed the deadline. |
+
+**Archiver's reaper horizon must exceed the deadline plus the reclaim idle, with room for a
+retry:** a command can run 4 h, fail transiently at the end, and wait 4 h 10 m before it is
+redelivered. 24 h was suggested on archiver#662. **The broker's pending-age alert** must exceed
+the reclaim idle (broker#185: 9 h suggested). Replicator's ACL grants no `XCLAIM`, so a running
+command cannot heartbeat its entry.
+
+**One command at a time per worker.** The loop is serial, so a 4-hour command holds the media
+loop, and only it, for 4 hours. Fetch, replicate, persist and capture run beside it.
+
+## What the issuer must do
+
+- **MUST** create nothing on `content.media` before `worker ready` reports `media: enabled`.
+- **MUST** give each command a fresh `command_id`. A reused one is skipped for
+  `REPLICATOR_DEDUPE_TTL_SECONDS` once it has completed.
+- **MUST** name a destination whose `stems` match the kept outputs exactly, one stem per output.
+- **MUST** treat `fetched[].sha256` as the identity of the recording.
+- **MUST** re-issue on silence past the reaper horizon above: a stop abandons a command with no
+  fact, and the reclaim redoes it.
+- **SHOULD** issue YouTube first: a channel can remove a video, while TVW can be fetched again from
+  Invintus (archiver#410 §8).
+- **SHOULD NOT** ask for `audio_rendition` from YouTube or plain HTTP. It is `not_applicable`
+  (`no_rendition`) there.
+
+## Politeness
+
+Each host is paced by fetch's pacer, so an origin's tolerance is one number. **Invintus**
+(`api.v3.invintus.com` and `m-download.invintus.com`) has a floor of 1 request a second per host,
+as `co-replicator/1.0`. **The first 429 or 503 from an Invintus host, or a 403 from its API,
+holds that host.** The command closes `origin_refused`. Every later command for that host
+is refused `origin_refused` before any request, until an operator removes the hold file
+`REPLICATOR_MEDIA_HOLDS_DIR/<host>` (`rm`). The file names the URL, the status and the time, and
+it survives a restart. Details: [POLITENESS.md](../POLITENESS.md#media-holds-362). Any other
+host's 429 is fetch's: the pacer backs off, honouring `Retry-After`, and the command retries.
+
+## What Replicator refuses: the `reason` registry
+
+The first nine are fixed by co-core's shape. The rest are Replicator's, spelled as fetch's
+wherever the remedy is fetch's.
+
+| `reason` | Where | Meaning, and the remedy |
+|---|---|---|
+| `invalid_request_options` | command | An unknown or repeated output, a destination missing or unneeded, or stems that don't match. Fix the command. |
+| `unsupported_source` | command / output | No extractor serves the URL: a TVW page that isn't `/watch?eventID=N`, an Invintus URL with no eventID, or a plain-HTTP URL that answers with a page. |
+| `alias_unknown` | command | The destination alias isn't provisioned here, or the source is Google Drive (no source alias yet). |
+| `provider_disabled` | command / output | A provider other than `gcs`, or one the binding doesn't name; the alias has no writer here (the release check, or credentials that won't build); or the provider refused the write (403). |
+| `invalid_destination` | command / output | A stem is not a usable key under the alias's root, or the provider answered 400. |
+| `media_too_large` | output | A file the output needs is over `REPLICATOR_MEDIA_MAX_BYTES`. `detail` gives the size, announced or observed. |
+| `origin_refused` | output | An Invintus host answered 429 or 503, or its API 403, or the host is held from an earlier one. Retrying is the operator's call, after removing the hold. |
+| `source_is_audio` | output, `not_applicable` | `audio_track` of an audio-only item. |
+| `no_rendition` | output, `not_applicable` | `audio_rendition` where the platform publishes none (YouTube, HTTP), or Invintus answered 403, 404 or 410 for the MP3. |
+| `not_fetchable` | command / output | Not `http(s)` with a host, a hop that isn't, or more than 10 redirects. |
+| `destination_refused` | output | The URL, a redirect hop, or a connection yt-dlp opened reached loopback, RFC 1918 or the tailnet (#89, #95). |
+| `http_status` | output | A download answered a terminal non-2xx. `status_code` gives it. |
+| `extractor_failed` | output | yt-dlp or the Invintus lookup couldn't name the media (a removed video, a bot challenge, a lookup with no hash). |
+| `media_unreadable` | output | ffprobe or ffmpeg rejected the bytes, the stream the output needs is absent, or the container isn't one of the seven kept types. |
+| `deadline_exceeded` | output | `REPLICATOR_MEDIA_MAX_SECONDS` passed before the output was stored. |
+| `write_conflict` | output | Different bytes already sit at the output's content-addressed key. |
+
+**Transient, never a fact:** a broker or provider outage, a 5xx or 408 (and a 429 outside
+Invintus), a DNS failure, a
+timeout, a full disk (`REPLICATOR_MEDIA_DISK_RESERVE_BYTES`), and a stop. The entry stays pending
+and is redelivered after the reclaim idle.
+
+## The Gate B cache (`method: adopted`)
+
+`scripts/import_gate_b.py` turns the staged `gs://co-gcs-replicator/staging/gate-b/acquired/` into
+the seed index `REPLICATOR_MEDIA_SEED_INDEX_FILE` names. It checks each copy against the listing's
+md5 and confirms it is Ogg Opus. After a fetch whose audio source has a recorded `raw_sha256` and
+`raw_bytes`, the worker re-reads the copy's md5 and copies it server-side to
+`blobs/<sha256>.bin`. A missing or changed copy is encoded instead, so the index costs time, never
+a wrong byte. **Running the import, and removing `staging/` afterwards, are operator acts on #362.**
+
+## Enabling it on a host
+
+All operator acts, in order:
+
+1. **The broker:** `content.media` and `content.media.dlq` granted to `replicator`, including
+   `XGROUP CREATE` (broker#185).
+2. **The destination:** a `gcs` binding in `REPLICATOR_REPLICATION_ALIASES_FILE` for the media
+   bucket, and Replicator's create grant on it (cli#1558). Also `create` on `co-gcs-replicator`,
+   which persist already holds.
+3. **`/etc/replicator/.env`:** `REPLICATOR_MEDIA_ENABLED=true`. Optionally
+   `REPLICATOR_MEDIA_SEED_INDEX_FILE`. [ENVIRONMENT.md](../ENVIRONMENT.md) lists the rest.
+4. **Deploy and restart.** Then check that `worker ready` reports `media: enabled`, `media_group`,
+   `media_max_seconds`, `media_max_bytes` and `media_seed_entries`.
+5. **Tell Archiver** the group exists (archiver#662).
+
+ffmpeg (with libopus) and ffprobe come from apt. yt-dlp rides the release's venv, so a deploy
+updates it.
+
+## Charter check
+
+**Test 1:** every byte is content-addressed and rebuildable by re-fetch. The holds are host state
+an operator clears, not per-resource history. **Test 2:** the pacer, the holds, the disk reserve
+and the egress guard are cross-command resources only the fetcher sees. **Test 3:**
+`info_source_id` and `info_item_rep_spec_id` are echoed, never read (`media_reporter.py` is on
+`DOMAIN_ECHO_MODULES`, `media.py` is not). The one rendition is the charter's settled carve-out,
+on its four conditions.

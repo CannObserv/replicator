@@ -236,3 +236,5 @@ def test_each_writable_binding_gets_a_chunked_writer(monkeypatch):
 
     assert list(writers) == ["media"]
     assert isinstance(writers["media"], ChunkedWriter)
+    # One chunk is one object-store operation: the timeout already in the stop budget.
+    assert writers["media"]._timeout == get_settings().blob_timeout_seconds

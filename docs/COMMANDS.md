@@ -118,6 +118,23 @@ uv run python -m scripts.seed_capture \
   --full-page --wait selector --selector main https://example.test/
 ```
 
+### The Gate B seed index (#362)
+
+**Operator-gated: run only once #362 grants it.** Read-only against `co-gcs-replicator`, on the
+worker's identity. It downloads the whole staged cache (about 7 GB), streamed and never written to disk.
+A listing that misses the counts exits 1 before anything is hashed.
+
+```bash
+cd /srv/replicator/live && sudo -u replicator env \
+  GOOGLE_APPLICATION_CREDENTIALS=/etc/replicator/co-gcs-replicator-writer.json \
+  .venv/bin/python -m scripts.import_gate_b \
+  --out /var/lib/replicator/media-seed.json \
+  --expect-entries 784 --expect-files 1838 --expect-bytes 7051734443
+```
+
+Then set `REPLICATOR_MEDIA_SEED_INDEX_FILE=/var/lib/replicator/media-seed.json` and restart.
+The printed report gives `indexed`, `duplicates`, `conflicts`, `refused` and `by_host`.
+
 ### The patching gate's in-flight count
 
 What `patching-hosts` asks before each step (#131):

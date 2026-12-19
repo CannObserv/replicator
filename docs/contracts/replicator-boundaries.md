@@ -87,7 +87,9 @@ argues that some small table would be simpler.
 
 **Replicator (mechanism):** fetch execution, redirect following, retry cadence,
 fingerprinting, temp storage and its lifetime, disk ceiling, per-host pacing *enforcement*,
-archival capture (a confined browser rendering a page to an image, #138), and — future —
+archival capture (a confined browser rendering a page to an image, #138), media preservation
+(a recording fetched once, its kept outputs written to an issuer's destination, and one
+fixed-recipe analysis rendition, #362 — [below](#asked-and-answered--the-analysis-rendition-362-2026-12-17)), and — future —
 alternate fetch drivers (a browser-rendered fetch, #63) and escalation between them.
 
 **Issuer (policy/domain):** scheduling and cadence, extraction specs, change semantics,
@@ -331,6 +333,31 @@ entirely; the capability centralizes behind a bus contract orchestrated by the i
 [CannObserv/archiver#179](https://github.com/CannObserv/archiver/issues/179). The line held
 with no carve-out needed; full reasoning in #69's closing comment.
 
+## Asked and answered — the analysis rendition (#362, 2026-12-17)
+
+**May Replicator make `analysis-audio/1`, an Ogg Opus rendition of a recording, and keep it in
+its permanent store? Yes — on four conditions, each enforced where it can be.** #69 refused a
+*pinned toolchain* as a hosting commitment, and this is one: ffmpeg and libopus, on the host. The
+operator's settlement (archiver#410 §3, 2026-12-17) is that the line #69 drew was against
+*specs* — extraction rules an issuer writes and Replicator would have to understand — and a
+rendition made by **one recipe Replicator holds, named by its id, never by a field of the
+command**, is mechanism:
+
+1. **The recipe is a constant, not a parameter.** `ANALYSIS_RECIPE` in `media_tools.py`; a
+   command names the rendition id and nothing about how it is made. A second recipe is a new id,
+   a co-core change and a charter edit, never a setting.
+2. **Its output is content-addressed and rebuildable.** `blobs/<sha256>.bin` in the permanent
+   store, the claim-check rule unchanged: this process encodes and addresses it. Test 1 holds —
+   the rendition is re-derivable from the kept original.
+3. **The toolchain is reported, not hidden.** Every fact carries `tools` (ffmpeg, libopus,
+   yt-dlp versions), because two builds may encode different bytes for the same id.
+4. **No interpretation.** Nothing here reads the audio — no transcript, no alignment, no feature;
+   those are `content.process` (Processor). The kept outputs are verbatim bytes or a stream copy
+   (a YouTube video and audio merged without re-encoding).
+
+**Still refused:** any recipe a command can vary, any rendition but the one id, and any analysis
+of what the bytes say.
+
 ## Cluster-side corollary
 
 The single-fetcher invariant is only true if issuers hold up their end. Watcher's create-time
@@ -374,8 +401,9 @@ leakage arrives as a dict key or log field as often as an attribute.
 **The exemptions are carve-outs, and a second scan is what makes them ones.** The wire requires
 naming each field to copy it, so each is allowed only in the modules `DOMAIN_ECHO_MODULES` lists
 — `handler.py` and `reporter.py` (fetch's two facts), `replicate_reporter.py`,
-`capture_reporter.py`, and `loop.py`'s report types; a module that never echoes one, like
-`replicate.py`, `capture.py` or the persist publishers, stays off it — and only as the exact
+`capture_reporter.py`, `media_reporter.py` (#362), and `loop.py`'s report types; a module that
+never echoes one, like `replicate.py`, `capture.py`, `media.py` or the persist publishers, stays
+off it — and only as the exact
 identifier — no `info_source_policy` map or `info_items` collection rides in behind one. The second scan holds the real invariant as an **allow-list**: the four shapes a
 verbatim echo can take, everything else refused. It began as a deny-list of reading positions; three
 review rounds each found ones it had not enumerated, so it now asks the opposite question and is

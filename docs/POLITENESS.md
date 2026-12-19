@@ -223,6 +223,25 @@ That field appears on any frame that failed validation; the frame's values never
     is open even once its interval has elapsed: reclaiming it would honour a
     memory bound by becoming less polite.
 
+## Media holds (#362)
+
+The media loop paces every request with fetch's `HostPacer`, so an origin's tolerance is one
+number however it is asked. **Invintus** (`api.v3.invintus.com`, `m-download.invintus.com`) adds
+a floor of one request a second per host, as `co-replicator/1.0`, whatever its policy says.
+
+**Its first 429 or 503, or the API's first 403, holds the host.** That command's outputs fail
+`origin_refused`, and every later media request to the host is refused `origin_refused` before
+it is sent. The hold is a file, `REPLICATOR_MEDIA_HOLDS_DIR/<host>` (default
+`/var/lib/replicator/media-holds/`), holding the URL, the status, the time and the command that
+clears it. It survives a restart, and nothing in the worker removes it. **Clearing it is an
+operator act:** `rm /var/lib/replicator/media-holds/<host>`, after reading why the host refused.
+The next request reads the directory again, so no restart is needed.
+
+Why a hold and not fetch's escalation: Invintus is one vendor serving every TVW recording, and a
+refusal from it is a statement about all of them. Fetch's per-host backoff would retry a
+4-hour backlog into an origin that has already said no. Other hosts keep fetch's rules: a 429
+backs off through the pacer, honouring `Retry-After`, and the command retries.
+
 ## Variables
 
 - `REPLICATOR_MIN_HOST_INTERVAL_SECONDS` — minimum spacing for a host with **no explicit policy**; default `1.0`. Since #19 this is the *fallback*, not the rule: the per-host numbers arrive on `content.fetch-policy` and an unknown, revoked, or not-yet-replayed host resolves here — never to unlimited, because a boot replay cannot tell a consumer whether the set it received is whole. 1.0 is copied from Watcher's `DEFAULT_MIN_INTERVAL`, chosen because it invents nothing. A wait ≤ `REPLICATOR_READ_BLOCK_MS` is slept through in the handler; a longer one raises `TransientFetchError` and parks the command, so the effective floor on a *parked* wait is `REPLICATOR_CLAIM_MIN_IDLE_MS`. **`0` no longer disables pacing outright** (#19 narrowed it): it is the fallback for unpublished hosts only, and a host with a policy is still paced by it — letting an env var veto a published value would invert the ownership split the charter settles. Capped at `3600`: past an hour the command parks and re-parks without ever dead-lettering (transient failures are exempt from the delivery ceiling) while the issuer's reaper concludes loss, so a fat-fingered extra zero should fail at startup rather than read as healthy. **It cannot be validated against what a producer might publish** — a published interval has no upper bound — so the strictness contract is enforced the only place it is knowable: a WARNING per host at apply time when a real policy turns out stricter than this number

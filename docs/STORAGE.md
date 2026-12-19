@@ -115,6 +115,17 @@ default is an argument about the behaviour the rest of this document describes.
 - `REPLICATOR_BLOB_MAX_TOTAL_BYTES` — ceiling on everything the blob tree holds; default `2147483648` (2 GiB). Crossing it pauses fetching (`TransientFetchError`); it never shortens the TTL. **Not enforced under `gcs`** — it bounds a shared disk, and a bucket is not one; re-deriving a bucket's size would mean listing every object every cycle to compute a number the lifecycle rule already acts on. Nothing replaces it: the per-blob `REPLICATOR_MAX_BLOB_BYTES` cap still holds and cost is watched by a billing budget alert, neither of which is this ceiling. The worker says so at boot, naming this variable, because the operator reading it here is the one who would otherwise assume it applies
 - `REPLICATOR_MAX_BLOB_BYTES` — ceiling on one fetched body; default `67108864` (64 MiB). A storage guard and, since #104, a memory one: co-core's fetch driver buffers the whole response before returning it, so the worker's fetch client counts each body on the wire and **stops reading at the ceiling** (`BodyCeilingTransport` in `src/worker/egress.py`) — a 2xx is refused at the first byte over, or before any byte when its `Content-Length` already says so; any other status is cut short there instead, since its body is never kept and its status is the outcome. The handler still measures the *decoded* body before storing it, which is the only check a compressed one gets. Over the ceiling ⇒ `PermanentFetchError` (`too_large`) ⇒ DLQ
 
+## Media's bytes (#362)
+
+**Nothing media fetches is a temp blob.** A command's files sit in
+`REPLICATOR_MEDIA_SCRATCH_DIR/<command_id>/` while it runs, and the directory is deleted when
+it closes, stops, or (after a crash) at the next boot. Kept outputs go to the issuer's
+destination (`<stem>-<sha256>.<ext>`, create-if-absent), and `analysis-audio/1` goes to the
+permanent store at `blobs/<sha256>.bin`, the `uri_for(digest)` `content.process` checks. There
+is no temp tier and no `content.persist` for either. Media is outside `REPLICATOR_BLOB_MAX_TOTAL_BYTES`,
+bounded instead by `REPLICATOR_MEDIA_MAX_BYTES` per file and `REPLICATOR_MEDIA_DISK_RESERVE_BYTES`
+of free space ([ENVIRONMENT.md](ENVIRONMENT.md)).
+
 ## The blob tree
 
 - **A blob is `file://<blob_dir>/<ab>/<cd>/<sha256>.bin`.** Sharded two levels to bound directory fan-out; the extension is a constant `.bin`, **never** derived from `media_type` — identical octets can arrive under different Content-Types, and two paths for one fingerprint would defeat `exists()` as a short-circuit. Writes go through a temp file + `os.replace`: presence at a content-addressed path is what readers take as proof the bytes are complete. Design: `docs/plans/2026-07-31-replicator-mvp-open-questions-design.md`.
