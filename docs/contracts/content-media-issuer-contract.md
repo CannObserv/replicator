@@ -56,7 +56,7 @@ six extensions (`mp4`, `webm`, `mkv`, `mp3`, `m4a`, `ogg`), are kept. Any other 
      answers 403 to automation, cli#1557). The video and audio come from one Invintus lookup,
      sent as Gate B sends it (CannObserv/cli `scripts/gate_b.py`): `POST
      api.v3.invintus.com/v2/Event/getDetailed` with Invintus's public embedder headers. An event
-     not `published` fails `extractor_failed`. The audio is the named `audioDownload`, else
+     not `published` fails `extractor_failed`. The audio is the named `audioDownload` if it is `https` on an Invintus host, else
      `m-download.invintus.com/<client>/<hash>_audio.mp3`, and the video `<hash>.mp4`, the hash
      from `videoThumbnail`. With no hash, the video outputs fail `extractor_failed`. For
      `analysis-audio/1` alone, only the audio is fetched.

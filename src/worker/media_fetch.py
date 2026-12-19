@@ -195,6 +195,27 @@ class InvintusMedia:
     audio_url: str
 
 
+def _invintus_https(named: object) -> str | None:
+    """``audioDownload`` if it is ``https`` on an Invintus host, else ``None`` (CR 16).
+
+    Only those hosts keep the 1 request a second floor and the first-429 hold; any
+    other URL is ignored, logged, and the hash-derived MP3 used instead.
+    """
+    if not isinstance(named, str) or not named:
+        return None
+    try:
+        parts = urlsplit(named)
+    except ValueError:
+        parts = None
+    if parts is not None and parts.scheme == "https" and is_invintus(parts.hostname):
+        return named
+    logger.warning(
+        "an Invintus audioDownload off an Invintus https host was ignored",
+        extra={"audio_download": named[:200]},
+    )
+    return None
+
+
 def hash_of_thumbnail(thumbnail: object) -> str | None:
     """The media hash a ``videoThumbnail`` URL names: its last segment, without extension.
 
@@ -491,8 +512,7 @@ class MediaFetcher:
             if media_hash is None
             else f"{INVINTUS_DOWNLOAD_ROOT}/{source.client_id}/{media_hash}"
         )
-        named = detail.get("audioDownload")
-        audio_url = named if isinstance(named, str) and named else None
+        audio_url = _invintus_https(detail.get("audioDownload"))
         if audio_url is None and root is not None:
             audio_url = f"{root}_audio.mp3"
         if audio_url is None:

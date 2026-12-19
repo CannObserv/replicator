@@ -405,12 +405,46 @@ async def test_a_named_audio_download_is_preferred_to_the_thumbnail_hash(tmp_pat
 
 
 async def test_an_audio_download_with_no_thumbnail_names_no_video(tmp_path):
-    answer = {"data": {"eventStatus": "published", "audioDownload": "https://x.example/a.mp3"}}
+    named = "https://m-download.invintus.com/9375922947/a.mp3"
+    answer = {"data": {"eventStatus": "published", "audioDownload": named}}
     media = await _fetcher(tmp_path, lambda r: httpx.Response(200, json=answer)).resolve_invintus(
         Invintus(event_id="1", client_id="9375922947")
     )
 
-    assert (media.audio_url, media.video_url) == ("https://x.example/a.mp3", None)
+    assert (media.audio_url, media.video_url) == (named, None)
+
+
+@pytest.mark.parametrize(
+    "named",
+    [
+        "https://cdn.example/9375922947/a.mp3",
+        "http://m-download.invintus.com/9375922947/a.mp3",
+        "ftp://m-download.invintus.com/a.mp3",
+        "/9375922947/a.mp3",
+    ],
+)
+async def test_an_audio_download_off_invintus_https_is_ignored_for_the_hash(tmp_path, named):
+    """CR 16: only an Invintus https host keeps the 1 req/s floor and the first-429 hold."""
+    answer = {
+        "eventStatus": "published",
+        "audioDownload": named,
+        "videoThumbnail": "https://cdn.invintus.com/1/h4sh.jpg",
+    }
+    media = await _fetcher(tmp_path, lambda r: httpx.Response(200, json=answer)).resolve_invintus(
+        Invintus(event_id="1", client_id="9375922947")
+    )
+
+    assert media.audio_url == "https://m-download.invintus.com/9375922947/h4sh_audio.mp3"
+
+
+async def test_an_audio_download_off_invintus_with_no_hash_is_extractor_failed(tmp_path):
+    answer = {"eventStatus": "published", "audioDownload": "https://cdn.example/a.mp3"}
+    fetcher = _fetcher(tmp_path, lambda r: httpx.Response(200, json=answer))
+
+    with pytest.raises(PermanentMediaError) as caught:
+        await fetcher.resolve_invintus(Invintus(event_id="1", client_id="9375922947"))
+
+    assert caught.value.reason == MediaReason.EXTRACTOR_FAILED
 
 
 async def test_the_embedder_key_never_follows_a_redirect(tmp_path):
