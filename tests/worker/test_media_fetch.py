@@ -21,6 +21,8 @@ from src.worker.media_fetch import (
     HoldBook,
     MediaFetcher,
     hash_of_thumbnail,
+    part_of,
+    part_record_of,
 )
 from src.worker.media_plan import Invintus
 from src.worker.pacing import HostPacer
@@ -523,3 +525,356 @@ async def test_a_held_api_host_refuses_the_lookup_without_a_request(tmp_path):
         await _fetcher(tmp_path, handler).resolve_invintus(Invintus(event_id="1", client_id="2"))
 
     assert caught.value.reason == MediaReason.ORIGIN_REFUSED
+
+
+# Resuming a download (#371, Findings 3 and 4).
+
+BODY = bytes(range(256)) * 40  # 10,240 bytes, every prefix distinct
+CUT = 4096
+ETAG = '"v1"'
+
+
+@pytest.fixture
+def small_chunks(monkeypatch):
+    """httpx buffers ``aiter_bytes`` up to the chunk size: 1 MiB would hide a 4 KiB cut."""
+    monkeypatch.setattr("src.worker.media_fetch._CHUNK", 1024)
+
+
+def _cut_after(data, at):
+    async def chunks():
+        yield data[:at]
+        raise httpx.ReadError("the origin dropped the connection")
+
+    return chunks()
+
+
+def _partial(path, *, data=BODY[:CUT], url="https://example.org/a.mp4", validator=None, total=None):
+    """A partial a stopped delivery left: its bytes and what they were fetched as."""
+    part_of(path).write_bytes(data)
+    part_record_of(path).write_text(
+        json.dumps(
+            {
+                "url": url,
+                "validator": validator or {"etag": ETAG},
+                "total": len(BODY) if total is None else total,
+            }
+        )
+    )
+
+
+def _range_answer(request, *, etag=ETAG, total=len(BODY)):
+    start = int(request.headers["range"].removeprefix("bytes=").rstrip("-"))
+    return httpx.Response(
+        206,
+        content=BODY[start:],
+        headers={"etag": etag, "content-range": f"bytes {start}-{total - 1}/{total}"},
+    )
+
+
+async def test_a_dropped_body_resumes_with_a_range_in_the_same_delivery(tmp_path, small_chunks):
+    """The in-handler retry resumes too: a 206 with the same validator appends."""
+    seen = []
+
+    def handler(request):
+        seen.append(dict(request.headers))
+        if len(seen) == 1:
+            return httpx.Response(200, content=_cut_after(BODY, CUT), headers={"etag": ETAG})
+        return _range_answer(request)
+
+    got = await _fetcher(tmp_path, handler).download("https://example.org/a.mp4", tmp_path / "a")
+
+    assert "range" not in seen[0]
+    assert seen[1]["range"] == f"bytes={CUT}-"
+    assert seen[1]["if-range"] == ETAG
+    assert (tmp_path / "a").read_bytes() == BODY
+    assert got.sha256 == hashlib.sha256(BODY).hexdigest()
+    assert got.size_bytes == len(BODY)
+    assert not part_of(tmp_path / "a").exists()
+    assert not part_record_of(tmp_path / "a").exists()
+
+
+async def test_a_partial_a_stop_left_resumes_on_the_next_delivery(tmp_path):
+    dest = tmp_path / "a"
+    _partial(dest)
+    seen = []
+
+    def handler(request):
+        seen.append(request.headers.get("range"))
+        return _range_answer(request)
+
+    got = await _fetcher(tmp_path, handler).download("https://example.org/a.mp4", dest)
+
+    assert seen == [f"bytes={CUT}-"]
+    assert dest.read_bytes() == BODY
+    # The digest is of the whole file, never of the part this delivery received.
+    assert got.sha256 == hashlib.sha256(BODY).hexdigest()
+
+
+async def test_a_200_to_a_range_request_restarts_the_file(tmp_path):
+    """The origin ignored the range: its whole body replaces the partial, never appends."""
+    dest = tmp_path / "a"
+    _partial(dest, data=b"\xff" * CUT)
+
+    got = await _fetcher(
+        tmp_path, lambda r: httpx.Response(200, content=BODY, headers={"etag": ETAG})
+    ).download("https://example.org/a.mp4", dest)
+
+    assert dest.read_bytes() == BODY
+    assert got.sha256 == hashlib.sha256(BODY).hexdigest()
+
+
+async def test_a_206_with_another_validator_restarts_the_file(tmp_path):
+    """TVW re-encodes under one eventID (cli#1576): two encodes are never spliced."""
+    dest = tmp_path / "a"
+    _partial(dest, data=b"\xff" * CUT)
+    seen = []
+
+    def handler(request):
+        seen.append(request.headers.get("range"))
+        if "range" in request.headers:
+            return _range_answer(request, etag='"v2"')
+        return httpx.Response(200, content=BODY, headers={"etag": '"v2"'})
+
+    await _fetcher(tmp_path, handler).download("https://example.org/a.mp4", dest)
+
+    assert seen == [f"bytes={CUT}-", None]
+    assert dest.read_bytes() == BODY
+
+
+async def test_a_206_at_another_offset_or_total_restarts_the_file(tmp_path):
+    dest = tmp_path / "a"
+    _partial(dest, data=b"\xff" * CUT)
+    seen = []
+
+    def handler(request):
+        seen.append(request.headers.get("range"))
+        if "range" in request.headers:
+            return httpx.Response(
+                206,
+                content=BODY,
+                headers={"etag": ETAG, "content-range": f"bytes 0-{len(BODY) - 1}/{len(BODY)}"},
+            )
+        return httpx.Response(200, content=BODY, headers={"etag": ETAG})
+
+    await _fetcher(tmp_path, handler).download("https://example.org/a.mp4", dest)
+
+    assert seen == [f"bytes={CUT}-", None]
+    assert dest.read_bytes() == BODY
+
+
+async def test_a_416_restarts_the_file_rather_than_failing_it(tmp_path):
+    dest = tmp_path / "a"
+    _partial(dest)
+    seen = []
+
+    def handler(request):
+        seen.append(request.headers.get("range"))
+        if "range" in request.headers:
+            return httpx.Response(416)
+        return httpx.Response(200, content=BODY, headers={"etag": ETAG})
+
+    await _fetcher(tmp_path, handler).download("https://example.org/a.mp4", dest)
+
+    assert seen == [f"bytes={CUT}-", None]
+    assert dest.read_bytes() == BODY
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [{}, {"etag": 'W/"weak"'}],
+    ids=["no-validator", "weak-etag"],
+)
+async def test_a_body_with_no_strong_validator_is_never_resumed(tmp_path, small_chunks, headers):
+    seen = []
+
+    def handler(request):
+        seen.append(request.headers.get("range"))
+        if len(seen) == 1:
+            return httpx.Response(200, content=_cut_after(BODY, CUT), headers=headers)
+        return httpx.Response(200, content=BODY, headers=headers)
+
+    await _fetcher(tmp_path, handler).download("https://example.org/a.mp4", tmp_path / "a")
+
+    assert seen == [None, None]
+    assert (tmp_path / "a").read_bytes() == BODY
+
+
+async def test_last_modified_is_the_validator_without_a_strong_etag(tmp_path, small_chunks):
+    stamp = "Wed, 16 Dec 2026 10:00:00 GMT"
+    seen = []
+
+    def handler(request):
+        seen.append(dict(request.headers))
+        if len(seen) == 1:
+            return httpx.Response(
+                200,
+                content=_cut_after(BODY, CUT),
+                headers={"etag": 'W/"weak"', "last-modified": stamp},
+            )
+        start = CUT
+        return httpx.Response(
+            206,
+            content=BODY[start:],
+            headers={
+                "last-modified": stamp,
+                "content-range": f"bytes {start}-{len(BODY) - 1}/{len(BODY)}",
+            },
+        )
+
+    await _fetcher(tmp_path, handler).download("https://example.org/a.mp4", tmp_path / "a")
+
+    assert seen[1]["if-range"] == stamp
+    assert (tmp_path / "a").read_bytes() == BODY
+
+
+async def test_a_partial_of_another_url_is_dropped(tmp_path):
+    """Invintus re-resolves each delivery: a new hash names a new URL."""
+    dest = tmp_path / "a"
+    _partial(dest, url="https://example.org/old.mp4")
+    seen = []
+
+    def handler(request):
+        seen.append(request.headers.get("range"))
+        return httpx.Response(200, content=BODY, headers={"etag": ETAG})
+
+    await _fetcher(tmp_path, handler).download("https://example.org/a.mp4", dest)
+
+    assert seen == [None]
+    assert dest.read_bytes() == BODY
+
+
+async def test_the_range_goes_on_every_redirect_hop(tmp_path):
+    dest = tmp_path / "a"
+    _partial(dest)
+
+    def handler(request):
+        if request.url.host == "example.org":
+            return httpx.Response(302, headers={"location": "https://cdn.example.net/a.mp4"})
+        return _range_answer(request)
+
+    await _fetcher(tmp_path, handler).download("https://example.org/a.mp4", dest)
+
+    assert dest.read_bytes() == BODY
+
+
+async def test_the_ceiling_counts_the_kept_prefix(tmp_path):
+    dest = tmp_path / "a"
+    _partial(dest)
+
+    with pytest.raises(FileFailed) as caught:
+        await _fetcher(tmp_path, _range_answer, max_bytes=len(BODY) - 1).download(
+            "https://example.org/a.mp4", dest
+        )
+
+    assert _failed(caught).reason == MediaReason.MEDIA_TOO_LARGE
+    assert not part_of(dest).exists()
+    assert not part_record_of(dest).exists()
+
+
+async def test_room_is_asked_for_the_remainder_only(tmp_path, monkeypatch):
+    dest = tmp_path / "a"
+    _partial(dest)
+    fetcher = _fetcher(tmp_path, _range_answer)
+    asked = []
+    monkeypatch.setattr(fetcher, "ensure_room", lambda directory, needed: asked.append(needed))
+
+    await fetcher.download("https://example.org/a.mp4", dest)
+
+    assert asked == [len(BODY) - CUT]
+
+
+async def test_a_cancelled_download_keeps_its_partial(tmp_path, small_chunks):
+    """A stop: the next delivery resumes what arrived."""
+    arrived = asyncio.Event()
+
+    async def chunks():
+        yield BODY[:CUT]
+        arrived.set()
+        await asyncio.Event().wait()
+
+    def handler(request):
+        return httpx.Response(200, content=chunks(), headers={"etag": ETAG})
+
+    dest = tmp_path / "a"
+    task = asyncio.ensure_future(
+        _fetcher(tmp_path, handler).download("https://example.org/a.mp4", dest)
+    )
+    await asyncio.wait_for(arrived.wait(), 5)
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert part_of(dest).read_bytes() == BODY[:CUT]
+    record = json.loads(part_record_of(dest).read_text())
+    assert record == {
+        "url": "https://example.org/a.mp4",
+        "validator": {"etag": ETAG},
+        "total": None,
+    }
+
+
+async def test_a_failed_file_deletes_its_partial(tmp_path):
+    async def chunks():
+        yield BODY
+        yield BODY
+
+    def handler(request):
+        return httpx.Response(200, content=chunks(), headers={"etag": ETAG})
+
+    dest = tmp_path / "a"
+    with pytest.raises(FileFailed):
+        await _fetcher(tmp_path, handler, max_bytes=len(BODY) + 1).download(
+            "https://example.org/a.mp4", dest
+        )
+
+    assert not part_of(dest).exists()
+    assert not part_record_of(dest).exists()
+    assert not dest.exists()
+
+
+async def test_a_whole_file_is_kept_and_reused_without_a_request(tmp_path):
+    """Finding 4: a redelivery re-hashes a finished file instead of fetching it again."""
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        return httpx.Response(200, content=BODY, headers={"content-type": "video/mp4"})
+
+    dest = tmp_path / "a"
+    first = await _fetcher(tmp_path, handler).download("https://example.org/a.mp4", dest)
+    again = await _fetcher(tmp_path, handler).download("https://example.org/a.mp4", dest)
+
+    assert calls == [1]
+    assert again == first  # its fetched_at is when its last byte arrived
+
+
+async def test_a_whole_file_of_another_url_is_fetched_again(tmp_path):
+    dest = tmp_path / "a"
+    await _fetcher(tmp_path, lambda r: httpx.Response(200, content=b"old")).download(
+        "https://example.org/old.mp4", dest
+    )
+
+    got = await _fetcher(tmp_path, lambda r: httpx.Response(200, content=BODY)).download(
+        "https://example.org/a.mp4", dest
+    )
+
+    assert got.sha256 == hashlib.sha256(BODY).hexdigest()
+
+
+async def test_a_whole_file_whose_bytes_changed_is_fetched_again(tmp_path):
+    dest = tmp_path / "a"
+    await _fetcher(tmp_path, lambda r: httpx.Response(200, content=BODY)).download(
+        "https://example.org/a.mp4", dest
+    )
+    dest.write_bytes(b"\xff" + BODY[1:])
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        return httpx.Response(200, content=BODY)
+
+    got = await _fetcher(tmp_path, handler).download("https://example.org/a.mp4", dest)
+
+    assert calls == [1]
+    assert got.sha256 == hashlib.sha256(BODY).hexdigest()
