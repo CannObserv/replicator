@@ -574,8 +574,11 @@ def media_consumer_names(settings: Settings) -> tuple[str, ...]:
     )
 
 
-# What one media command holds on scratch at most, as a multiple of the ceiling: its
-# largest file and what is derived from it (#362 pre-flight, correction 1).
+# What one media command holds on scratch, as a multiple of the ceiling: a TVW video and
+# what is derived from it (#362 pre-flight, correction 1). **TVW's figure, kept by choice
+# (CR 2):** a YouTube `full` holds audio, video and the remux at once, ~2x. The boot
+# clamp admits loops on TVW's figure; a YouTube remux short of room is `room`'s transient,
+# and it loses its scratch to the redelivery 4 h 10 m later.
 SCRATCH_PER_COMMAND = 1.07
 
 

@@ -124,6 +124,9 @@ command (#371, below). With N > 1:
 
 - **TVW still drains one download at a time:** one per Invintus host, across commands, waited for
   inside the waiting command's own deadline. YouTube and plain HTTP take all N.
+- **The boot clamp sizes each loop for TVW** (1.07×). A YouTube `full` holds audio, video and
+  the remux at once, about 2× the largest file. A remux short of room retries on the reclaim,
+  4 h 10 m later, and fetches its files again.
 - **Room is claimed, not only checked:** each download claims what it has yet to write, each
   encode its estimate. A file of unannounced size claims nothing, as at N=1.
 - **The deadline's egress is shared.** N downloads split one link, so `deadline_exceeded` rises if
