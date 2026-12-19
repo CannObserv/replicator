@@ -120,21 +120,147 @@ async def test_a_single_muxed_format_is_the_plan(tmp_path):
     assert plan.single.format_id == "18"
 
 
-async def test_a_bot_challenge_is_extractor_failed(tmp_path):
-    runner = FakeYtDlp(error="ERROR: [youtube] x: Sign in to confirm you're not a bot")
+# What yt-dlp 2026.12.12 prints for each (#384): the playability reason, then its hint.
+_HINT = (
+    ". Use --cookies-from-browser or --cookies for the authentication. See  "
+    "https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  "
+    "for how to manually pass cookies"
+)
+BOT_ASCII = f"ERROR: [youtube] x: Sign in to confirm you're not a bot{_HINT}"
+BOT_CURLY = f"ERROR: [youtube] x: Sign in to confirm you\u2019re not a bot{_HINT}"
+CAPTCHA = (
+    "ERROR: [youtube] x: Video unavailable. "
+    "YouTube is requiring a captcha challenge before playback"
+)
+RATE_LIMITED = (
+    "ERROR: [youtube] x: This content isn't available, try again later. The current session "
+    "has been rate-limited by YouTube for up to an hour. It is recommended to use `-t sleep`"
+)
+HTTP_429 = "ERROR: unable to download: HTTP Error 429: Too Many Requests"
+AGE = f"ERROR: [youtube] x: Sign in to confirm your age. This video may be inappropriate{_HINT}"
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [BOT_ASCII, BOT_CURLY, CAPTCHA, RATE_LIMITED, HTTP_429],
+    ids=["bot-ascii", "bot-curly", "captcha", "rate-limited", "http-429"],
+)
+async def test_a_host_level_refusal_holds_youtube_and_is_origin_refused(tmp_path, stderr):
+    with pytest.raises(FileFailed) as caught:
+        await youtube_plan(_fetcher(tmp_path), SOURCE, tmp_path, runner=FakeYtDlp(error=stderr))
+
+    assert caught.value.reason == MediaReason.ORIGIN_REFUSED
+    assert caught.value.status_code is None
+    hold = HoldBook(tmp_path / "holds").held("www.youtube.com")
+    assert hold is not None and hold.status == 0
+    assert SOURCE.url in hold.detail
+
+
+async def test_the_hold_records_which_marker_stopped_youtube(tmp_path):
+    with pytest.raises(FileFailed):
+        await youtube_plan(_fetcher(tmp_path), SOURCE, tmp_path, runner=FakeYtDlp(error=BOT_CURLY))
+
+    assert "not a bot" in HoldBook(tmp_path / "holds").held("www.youtube.com").detail
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [AGE, "ERROR: [youtube] x: Video unavailable. This video has been removed by the uploader",
+     "ERROR: unable to download video data: HTTP Error 403: Forbidden"],
+    ids=["age", "removed", "http-403"],
+)  # fmt: skip
+async def test_a_per_video_failure_is_extractor_failed_and_holds_nothing(tmp_path, stderr):
+    """The age prompt shares the bot challenge's "Sign in to confirm" prefix: never a hold."""
+    with pytest.raises(FileFailed) as caught:
+        await youtube_plan(_fetcher(tmp_path), SOURCE, tmp_path, runner=FakeYtDlp(error=stderr))
+
+    assert caught.value.reason == MediaReason.EXTRACTOR_FAILED
+    assert HoldBook(tmp_path / "holds").held("www.youtube.com") is None
+
+
+async def test_a_transient_warning_ahead_of_a_bot_challenge_still_holds(tmp_path):
+    """The stderr tail can carry a retried 5xx before the final ERROR line."""
+    stderr = f"WARNING: HTTP Error 503: Service Unavailable. Retrying (1/3)...\n{BOT_ASCII}"
+
+    with pytest.raises(FileFailed) as caught:
+        await youtube_plan(_fetcher(tmp_path), SOURCE, tmp_path, runner=FakeYtDlp(error=stderr))
+
+    assert caught.value.reason == MediaReason.ORIGIN_REFUSED
+
+
+async def test_a_503_from_youtube_is_transient_and_holds_nothing(tmp_path):
+    runner = FakeYtDlp(error="ERROR: unable to download: HTTP Error 503: Service Unavailable")
+
+    with pytest.raises(TransientMediaError):
+        await youtube_plan(_fetcher(tmp_path), SOURCE, tmp_path, runner=runner)
+
+    assert HoldBook(tmp_path / "holds").held("www.youtube.com") is None
+
+
+async def test_held_youtube_refuses_the_plan_before_yt_dlp_runs(tmp_path):
+    """#384's done-when: a held YouTube stops the next command before any yt-dlp run."""
+    HoldBook(tmp_path / "holds").hold(
+        "www.youtube.com", status=0, detail="yt-dlp reported 'not a bot' for an earlier one"
+    )
+    runner = FakeYtDlp()
 
     with pytest.raises(FileFailed) as caught:
         await youtube_plan(_fetcher(tmp_path), SOURCE, tmp_path, runner=runner)
 
-    assert caught.value.reason == MediaReason.EXTRACTOR_FAILED
+    assert caught.value.reason == MediaReason.ORIGIN_REFUSED
     assert "not a bot" in str(caught.value)
+    assert runner.calls == []
 
 
-async def test_a_429_from_youtube_is_transient(tmp_path):
-    runner = FakeYtDlp(error="ERROR: unable to download: HTTP Error 429: Too Many Requests")
+async def test_a_hold_one_command_sets_stops_the_other_s_next_yt_dlp_run(tmp_path):
+    """At N > 1: a plan already made downloads nothing once another command held YouTube."""
+    fetcher = _fetcher(tmp_path)
+    runner = FakeYtDlp(bodies={"251": b"opus-bytes"})
+    plan = await youtube_plan(fetcher, SOURCE, tmp_path, runner=runner)
+    other = YouTube(video_id="aaaaaaaaaaa", url="https://www.youtube.com/watch?v=aaaaaaaaaaa")
+    with pytest.raises(FileFailed):
+        await youtube_plan(fetcher, other, tmp_path, runner=FakeYtDlp(error=BOT_ASCII))
+    calls = len(runner.calls)
 
-    with pytest.raises(TransientMediaError):
-        await youtube_plan(_fetcher(tmp_path), SOURCE, tmp_path, runner=runner)
+    with pytest.raises(FileFailed) as caught:
+        await youtube_download(
+            fetcher, SOURCE, plan, plan.audio, tmp_path / "a.webm", runner=runner
+        )
+
+    assert caught.value.reason == MediaReason.ORIGIN_REFUSED
+    assert len(runner.calls) == calls
+
+
+async def test_a_kept_whole_file_is_reused_while_youtube_is_held(tmp_path):
+    """A kept file makes no request, so the hold has nothing to stop."""
+    fetcher = _fetcher(tmp_path)
+    runner = FakeYtDlp(bodies={"251": b"opus-bytes"})
+    plan = await youtube_plan(fetcher, SOURCE, tmp_path, runner=runner)
+    await youtube_download(fetcher, SOURCE, plan, plan.audio, tmp_path / "a.webm", runner=runner)
+    HoldBook(tmp_path / "holds").hold("www.youtube.com", status=0, detail="earlier")
+    calls = len(runner.calls)
+
+    got = await youtube_download(
+        fetcher, SOURCE, plan, plan.audio, tmp_path / "a.webm", runner=runner
+    )
+
+    assert got.sha256 == hashlib.sha256(b"opus-bytes").hexdigest()
+    assert len(runner.calls) == calls
+
+
+async def test_a_429_during_a_download_holds_youtube(tmp_path):
+    fetcher = _fetcher(tmp_path)
+    plan = await youtube_plan(fetcher, SOURCE, tmp_path, runner=FakeYtDlp())
+
+    with pytest.raises(FileFailed) as caught:
+        await youtube_download(
+            fetcher, SOURCE, plan, plan.audio, tmp_path / "a.webm",
+            runner=FakeYtDlp(error=HTTP_429),
+        )  # fmt: skip
+
+    assert caught.value.reason == MediaReason.ORIGIN_REFUSED
+    hold = HoldBook(tmp_path / "holds").held("www.youtube.com")
+    assert hold is not None and f"{SOURCE.url}#format=251" in hold.detail
 
 
 async def test_a_download_is_hashed_and_named_by_its_format(tmp_path):

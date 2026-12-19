@@ -159,7 +159,10 @@ and serves one download at a time per host, as `co-replicator/1.0`. **The first 
 holds that host.** The command closes `origin_refused`. Every later command for that host
 is refused `origin_refused` before any request, until an operator removes the hold file
 `REPLICATOR_MEDIA_HOLDS_DIR/<host>` (`rm`). The file names the URL, the status and the time, and
-it survives a restart. Details: [POLITENESS.md](../POLITENESS.md#media-holds-362). Any other
+it survives a restart. Details: [POLITENESS.md](../POLITENESS.md#media-holds-362).
+**YouTube is held the same way** (#384), under one key, `www.youtube.com`, when a yt-dlp run
+reports a bot challenge (`not a bot`), a captcha, `rate-limited by YouTube`, or any HTTP 429.
+An age prompt, a removed video and a 403 are about one video and hold nothing. Any other HTTP
 host's 429 is fetch's: the pacer backs off, honouring `Retry-After`, and the command retries.
 
 ## What Replicator refuses: the `reason` registry
@@ -175,13 +178,13 @@ wherever the remedy is fetch's.
 | `provider_disabled` | command / output | A provider other than `gcs`, or one the binding doesn't name; the alias has no writer here (the release check, or credentials that won't build); or the provider refused the write (403). |
 | `invalid_destination` | command / output | A stem is not a usable key under the alias's root, or the provider answered 400. |
 | `media_too_large` | output | A file the output needs is over `REPLICATOR_MEDIA_MAX_BYTES`. `detail` gives the size, announced or observed. |
-| `origin_refused` | output | An Invintus host answered 429 or 503, or its API 403, or the host is held from an earlier one. Retrying is the operator's call, after removing the hold. |
+| `origin_refused` | output | An Invintus host answered 429 or 503, or its API 403; or YouTube answered a bot challenge, a captcha or a 429 (#384); or the host is held from an earlier one. Retrying is the operator's call, after removing the hold. |
 | `source_is_audio` | output, `not_applicable` | `audio_track` of an audio-only item. |
 | `no_rendition` | output, `not_applicable` | `audio_rendition` where the platform publishes none (YouTube, HTTP), or Invintus answered 403, 404 or 410 for the MP3. |
 | `not_fetchable` | command / output | Not `http(s)` with a host, a hop that isn't, or more than 10 redirects. |
 | `destination_refused` | output | The URL, a redirect hop, or a connection yt-dlp opened reached loopback, RFC 1918 or the tailnet (#89, #95). |
 | `http_status` | output | A download answered a terminal non-2xx. `status_code` gives it. |
-| `extractor_failed` | output | yt-dlp or the Invintus lookup couldn't name the media (a removed video, a bot challenge, a lookup with no hash). |
+| `extractor_failed` | output | yt-dlp or the Invintus lookup couldn't name the media (a removed or age-gated video, a lookup with no hash). |
 | `media_unreadable` | output | ffprobe or ffmpeg rejected the bytes, the stream the output needs is absent, or the container isn't one of the seven kept types. |
 | `deadline_exceeded` | output | `REPLICATOR_MEDIA_MAX_SECONDS` passed before the output was stored. |
 | `write_conflict` | output | Different bytes already sit at the output's content-addressed key. |

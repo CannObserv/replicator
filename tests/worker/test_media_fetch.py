@@ -272,6 +272,30 @@ async def test_a_held_host_stops_the_next_command_without_a_request(tmp_path):
     assert _failed(caught).reason == MediaReason.ORIGIN_REFUSED
 
 
+def test_a_refusal_names_the_held_status(tmp_path):
+    HoldBook(tmp_path / "holds").hold("m-download.invintus.com", status=429, detail="earlier")
+
+    with pytest.raises(FileFailed) as caught:
+        _fetcher(tmp_path, None).refuse_if_held("https://m-download.invintus.com/1/a.mp4")
+
+    assert "(HTTP 429)" in str(caught.value)
+    assert _failed(caught).status_code == 429
+
+
+def test_a_hold_with_no_status_is_refused_by_its_detail(tmp_path):
+    """A YouTube challenge has no HTTP status (#384): the refusal says what held it."""
+    detail = "yt-dlp reported 'not a bot' for https://www.youtube.com/watch?v=x"
+    HoldBook(tmp_path / "holds").hold("www.youtube.com", status=0, detail=detail)
+
+    with pytest.raises(FileFailed) as caught:
+        _fetcher(tmp_path, None).refuse_if_held("https://www.youtube.com/watch?v=y")
+
+    assert detail in str(caught.value)
+    assert "HTTP ?" not in str(caught.value)
+    assert _failed(caught).reason == MediaReason.ORIGIN_REFUSED
+    assert _failed(caught).status_code is None
+
+
 async def test_a_redirect_into_a_held_host_is_refused_before_the_hop(tmp_path):
     HoldBook(tmp_path / "holds").hold("m-download.invintus.com", status=503, detail="earlier")
 
