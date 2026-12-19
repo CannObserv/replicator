@@ -127,8 +127,12 @@ class ChunkedWriter:
                 if_generation_match=0,
             )
         except Exception as exc:
-            raise _classify(exc, uri) from exc
-        finished = await self._send(session, path, digests, uri)
+            if getattr(exc, "code", None) != 412:
+                raise _classify(exc, uri) from exc
+            # GCS checks ifGenerationMatch=0 when the session opens too (CR 5).
+            finished = 412
+        else:
+            finished = await self._send(session, path, digests, uri)
         if finished == 412:
             # Someone wrote it between the read and the session: decide as if it was there.
             existing = await self._existing(name)

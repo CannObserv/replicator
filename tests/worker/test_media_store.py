@@ -417,3 +417,34 @@ async def test_a_copy_that_raises_is_not_adopted(tmp_path, error):
     )
 
     assert adopted is False
+
+
+async def test_a_session_refused_412_compares_what_is_there(tmp_path):
+    """CR 5: a competing write landed between the read and the session."""
+    path = _file(tmp_path, 100)
+    digests = await file_digests(path)
+    bucket = FakeBucket()
+
+    class PreconditionFailed(Exception):
+        code = 412
+
+    def session(**kwargs):
+        bucket.existing["k"] = Existing(digests.md5_b64, 100)
+        raise PreconditionFailed("conditionNotMet")
+
+    bucket.blob = lambda name: type(
+        "B",
+        (),
+        {
+            "metadata": None,
+            "md5_hash": None,
+            "create_resumable_upload_session": staticmethod(session),
+            "public_url": f"https://storage.googleapis.com/co-gcs-media/{name}",
+        },
+    )()
+
+    result = await _writer(bucket, FakePut(digests.md5_b64)).write_if_absent(
+        "k", path, content_type="x/y", digests=digests
+    )
+
+    assert result.created is False
