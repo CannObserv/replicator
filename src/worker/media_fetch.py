@@ -714,8 +714,13 @@ def reuse_whole(url: str, dest: Path, **identity: object) -> Downloaded | None:
 
 
 def finish_whole(dest: Path, record: Mapping[str, object]) -> None:
-    """``<dest>.part`` becomes ``dest``, recorded; the partial's record goes."""
+    """``<dest>.part`` becomes ``dest``, recorded."""
     os.replace(part_of(dest), dest)
+    record_whole(dest, record)
+
+
+def record_whole(dest: Path, record: Mapping[str, object]) -> None:
+    """``dest`` is whole: record it, and forget its partial's record."""
     write_json(record_of(dest), record)
     part_record_of(dest).unlink(missing_ok=True)
 

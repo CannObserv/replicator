@@ -14,6 +14,16 @@ checked. A refused connection fails the file ``destination_refused``.
 to yt-dlp as ``--max-filesize``, and enforced by watching the file grow: past it,
 the download is cancelled and the file deleted.
 
+**A download survives a stop** (#371). Each delivery runs ``-J`` again: the
+googlevideo URLs in the info JSON expire (``expire=``, about 6 h), so a previous
+delivery's is never reused. A format announced with an exact ``filesize`` downloads
+with ``--part --continue``, and its ``<dest>.part`` is kept across a stop beside a
+record of the format id and size; the next delivery continues it only when the new
+plan names the same pair, and deletes it otherwise. A format with only
+``filesize_approx`` has no such identity and runs ``--no-part``, as before. A finished
+format is recorded and re-hashed instead of fetched again. The watcher measures the
+part file too, so the ceiling holds while it grows.
+
 **What a fetched entry's ``url`` is.** The canonical watch URL with the format id
 as its fragment (``…watch?v=ID#format=251``). The googlevideo URL that served the
 bytes expires within hours and carries this host's egress address, so it is no
@@ -21,7 +31,6 @@ lasting identity. The ``sha256`` is.
 """
 
 import asyncio
-import hashlib
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -31,7 +40,20 @@ from pathlib import Path
 from src.core.errors import MediaReason, PermanentFetchError, TransientMediaError
 from src.core.logging import get_logger
 from src.worker.browser_egress import SocksGuard
-from src.worker.media_fetch import Downloaded, FileFailed, MediaFetcher
+from src.worker.media_fetch import (
+    Downloaded,
+    FileFailed,
+    MediaFetcher,
+    drop_partial,
+    drop_whole,
+    hash_file,
+    part_of,
+    part_record_of,
+    read_json,
+    record_whole,
+    reuse_whole,
+    write_json,
+)
 from src.worker.media_plan import YouTube
 from src.worker.media_tools import ToolError, cancel_and_wait, run_tool, yt_dlp_argv
 
@@ -50,7 +72,6 @@ _TRANSIENT_MARKERS = (
     "Connection reset",
     "Temporary failure in name resolution",
 )
-_HASH_CHUNK = 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +83,8 @@ class YtFormat:
     vcodec: str | None
     acodec: str | None
     size: int | None
+    # The exact ``filesize`` alone, never ``filesize_approx``: what a kept part is matched by.
+    filesize: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +109,7 @@ def _format(entry: dict) -> YtFormat:
         vcodec=_codec(entry.get("vcodec")),
         acodec=_codec(entry.get("acodec")),
         size=int(size) if isinstance(size, int | float) else None,
+        filesize=exact if isinstance(exact := entry.get("filesize"), int) and exact > 0 else None,
     )
 
 
@@ -150,44 +174,111 @@ async def youtube_download(
     poll_seconds: float = 1.0,
 ) -> Downloaded:
     """One format of ``plan`` to ``dest``, under the ceiling, hashed once it is whole."""
+    url = f"{source.url}#format={fmt.format_id}"
+    identity = {"format_id": fmt.format_id, "filesize": fmt.filesize}
+    kept = await asyncio.to_thread(reuse_whole, url, dest, **identity)
+    if kept is not None:
+        return kept
     if fmt.size is not None and fmt.size > fetcher.max_bytes:
         raise _too_large(source, fmt, fmt.size, fetcher.max_bytes)
-    fetcher.ensure_room(dest.parent, fmt.size or 0)
+    resumable = fmt.filesize is not None
+    have = await asyncio.to_thread(_kept_part, dest, url, identity if resumable else None)
+    fetcher.ensure_room(dest.parent, max((fmt.size or 0) - have, 0))
+    if resumable:
+        await asyncio.to_thread(write_json, part_record_of(dest), {"url": url, **identity})
     args = (
         "--load-info-json", str(plan.info_path), "-f", fmt.format_id, "-o", str(dest),
-        "--no-part", "--no-mtime", "--no-progress", "--max-filesize", str(fetcher.max_bytes),
+        *(("--part", "--continue") if resumable else ("--no-part",)),
+        "--no-mtime", "--no-progress", "--max-filesize", str(fetcher.max_bytes),
     )  # fmt: skip
     download = asyncio.ensure_future(_run_guarded(fetcher, runner, *args))
     try:
         while not download.done():
             await asyncio.wait({download}, timeout=poll_seconds)
-            size = await asyncio.to_thread(_size_of, dest)
+            size = await asyncio.to_thread(_growing, dest)
             if size is not None and size > fetcher.max_bytes:
                 await cancel_and_wait(download)
                 raise _too_large(source, fmt, size, fetcher.max_bytes)
         await download
+    except FileFailed:
+        await _abandon(download, dest, keep_part=False)
+        raise
     except BaseException:
-        try:
-            if not download.done():
-                await cancel_and_wait(download)
-        finally:
-            await asyncio.to_thread(dest.unlink, missing_ok=True)
+        # A stop, the deadline, a transient yt-dlp failure: a matched part is kept.
+        await _abandon(download, dest, keep_part=resumable)
         raise
     if await asyncio.to_thread(_size_of, dest) is None:
         # yt-dlp exits 0 and writes nothing when --max-filesize refuses a format.
+        await asyncio.to_thread(drop_partial, dest)
         raise _too_large(source, fmt, None, fetcher.max_bytes)
-    digest, size = await asyncio.to_thread(_hash_file, dest)
+    digest, size = await asyncio.to_thread(hash_file, dest)
     if size > fetcher.max_bytes:
-        await asyncio.to_thread(dest.unlink, missing_ok=True)
+        await asyncio.to_thread(_drop_all, dest)
         raise _too_large(source, fmt, size, fetcher.max_bytes)
+    fetched_at = datetime.now(UTC)
+    await asyncio.to_thread(_record_whole, dest, url, digest, size, fetched_at, identity)
     return Downloaded(
-        url=f"{source.url}#format={fmt.format_id}",
+        url=url,
         path=dest,
         sha256=digest,
         size_bytes=size,
         content_type=None,
-        fetched_at=datetime.now(UTC),
+        fetched_at=fetched_at,
     )
+
+
+async def _abandon(download: asyncio.Future, dest: Path, *, keep_part: bool) -> None:
+    """Stop yt-dlp, then delete what it wrote: an unverified whole file always."""
+    try:
+        if not download.done():
+            await cancel_and_wait(download)
+    finally:
+        await asyncio.to_thread(drop_whole if keep_part else _drop_all, dest)
+
+
+def _drop_all(dest: Path) -> None:
+    drop_whole(dest)
+    drop_partial(dest)
+
+
+def _kept_part(dest: Path, url: str, identity: dict | None) -> int:
+    """The bytes a kept part holds for this format, or 0 once a mismatched one is gone."""
+    part = part_of(dest)
+    record = read_json(part_record_of(dest))
+    matches = (
+        identity is not None
+        and record is not None
+        and record.get("url") == url
+        and all(record.get(k) == v for k, v in identity.items())
+    )
+    if not matches or not part.is_file():
+        drop_partial(dest)
+        return 0
+    return part.stat().st_size
+
+
+def _record_whole(
+    dest: Path, url: str, digest: str, size: int, fetched_at: datetime, identity: dict
+) -> None:
+    # yt-dlp renamed its part already.
+    part_of(dest).unlink(missing_ok=True)
+    record_whole(
+        dest,
+        {
+            "url": url,
+            "sha256": digest,
+            "size_bytes": size,
+            "content_type": None,
+            "fetched_at": fetched_at.isoformat(),
+            **identity,
+        },
+    )
+
+
+def _growing(dest: Path) -> int | None:
+    """The larger of the file and its part: whichever yt-dlp is writing."""
+    sizes = [s for s in (_size_of(dest), _size_of(part_of(dest))) if s is not None]
+    return max(sizes) if sizes else None
 
 
 def _size_of(path: Path) -> int | None:
@@ -196,16 +287,6 @@ def _size_of(path: Path) -> int | None:
         return path.stat().st_size
     except FileNotFoundError:
         return None
-
-
-def _hash_file(path: Path) -> tuple[str, int]:
-    digest = hashlib.sha256()
-    size = 0
-    with path.open("rb") as f:
-        while chunk := f.read(_HASH_CHUNK):
-            digest.update(chunk)
-            size += len(chunk)
-    return digest.hexdigest(), size
 
 
 def _too_large(source: YouTube, fmt: YtFormat, size: int | None, maximum: int) -> FileFailed:
