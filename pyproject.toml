@@ -7,7 +7,65 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
-    # Floor is 0.54.2 (#285), for cannobserv#820: `ContentFetchCommand.wait`, the
+    # Floor is 0.54.10 (#362), for cannobserv#861: the `content.media` contract —
+    # `ContentMediaCommand`, `MediaStoredEvent`/`MediaFailedEvent` and their `*Emit`
+    # twins, `streams.CONTENT_MEDIA`, and `extension_for_media_type`'s seven audio and
+    # video types. **A loud floor**: an older wheel has none of them, an ImportError
+    # at load. The lock takes 0.54.10, the index's newest with the bound opened to
+    # `<1` [measured 2026-12-18]. `co-core-aio` and `co-core-sync` 0.54.10 require
+    # `co-core>=0.54.10,<0.55`, so the three move together.
+    #
+    # **`scripts/co_pypi_closure_diff.py 0.54.2 0.54.10`** (#145, the set's since
+    # #341), verbatim, from the wheels `scripts/co_pypi_wheels.py` fetched:
+    #
+    # ## Import closure, 0.54.2 → 0.54.10
+    #
+    # 59 files at 0.54.2, 67 at 0.54.10. 20 not identical:
+    #
+    # - `version-only` co_core/__init__.py
+    # - `changed` co_core/effects/http.py
+    # - `changed` co_core/pure/adapters/bus/envelope.py
+    # - `changed` co_core/pure/adapters/bus/streams.py
+    # - `added` co_core/pure/align/__init__.py
+    # - `added` co_core/pure/align/envelope.py
+    # - `added` co_core/pure/align/errors.py
+    # - `added` co_core/pure/align/models.py
+    # - `added` co_core/pure/align/spec.py
+    # - `changed` co_core/pure/models/changes.py
+    # - `changed` co_core/pure/util/files.py
+    # - `changed` co_core/pure/util/http.py
+    # - `added` co_core/pure/util/intermediates.py
+    # - `version-only` co_core_aio/__init__.py
+    # - `added` co_core_aio/tls.py
+    # - `changed` co_core_aio/transport.py
+    # - `version-only` co_core_sync/__init__.py
+    # - `changed` co_core_sync/drivers/http.py
+    # - `added` co_core_sync/drivers/tls.py
+    # - `changed` co_core_sync/drivers/transport.py
+    #
+    # **Requires-Dist:**
+    #
+    # - co-core: added `numpy<3,>=2.0; extra == 'align'`, `soundfile<1,>=0.14; extra == 'align'`
+    # - co-core-aio: removed `co-core<0.55,>=0.54.2`; added `co-core<0.55,>=0.54.10`
+    # - co-core-sync: removed `co-core<0.55,>=0.54.2`, `requests<3,>=2.32`; added `co-core<0.55,>=0.54.10`, `requests<3,>=2.32.3`
+    #
+    # **Third-party imports** (at 0.54.10): `google`, `google_auth_oauthlib`, `googleapiclient`, `httpx`, `pydantic`, `redis`, `requests`, `urllib3`.
+    #
+    # Not `.py`: `added` co_core/certs/mozilla-intermediates.pem.
+    #
+    # Read by hand (`--diff`). `changes.py`: additive — the media classes, and
+    # `ContentProcessCommand` gaining `ProcessInput` (cannobserv's align work, which
+    # brings `pure/align` into the closure through its import); no class
+    # Replicator decodes for fetch, replicate, persist or capture moved.
+    # `envelope.py`: the dispatch table and the idempotency key gain the three media
+    # types. `streams.py`: `CONTENT_MEDIA`, a command. `files.py`: the seven types.
+    # The `http`/`transport`/`tls` changes (the AIA completer, upstream of #298) sit
+    # behind co-core's own client builders; Replicator injects its own client on every
+    # path, so none reaches a fetch. The `align` extra is not taken.
+    #
+    # Previously:
+    #
+    # Floor was 0.54.2 (#285), for cannobserv#820: `ContentFetchCommand.wait`, the
     # browser fetch's wait condition. **A silent floor**: under `extra="ignore"` an
     # older wheel decodes the field away and the fetch stores the document at
     # `load`, the false change the field exists to prevent.
@@ -793,9 +851,9 @@ dependencies = [
     # at module load, so a skew cannot reach a running worker at all. Additive over
     # 0.8.0 for everything the fetch path uses — no field on ContentFetchCommand,
     # BlobAvailableEvent or FetchFailedEvent moved between the two.
-    "co-core>=0.54.2,<0.55",
-    "co-core-aio[bus,gcs]>=0.54.2,<0.55",
-    "co-core-sync[gcs]>=0.54.2,<0.55",
+    "co-core>=0.54.10,<0.55",
+    "co-core-aio[bus,gcs]>=0.54.10,<0.55",
+    "co-core-sync[gcs]>=0.54.10,<0.55",
     # The fetch client's trust store (#298): certifi's roots, the anchors, plus
     # the vendored Mozilla intermediates. Direct because src/worker/tls.py
     # imports both; certifi was httpx's, cryptography google-auth's. Capped at the
@@ -818,6 +876,12 @@ dependencies = [
     # Bundles its own Node (the driver): an outside-apt runtime for patching.
     "playwright==1.66.0",
     "uvicorn[standard]>=0.56.0,<1",
+    # Media preservation's YouTube extractor (#362). A Python package, run as
+    # `python -m yt_dlp` in a killable subprocess behind the SOCKS guard, so it rides
+    # the release venv instead of apt: Ubuntu 24.04's build dates from 2024, and
+    # YouTube breaks old extractors. A floor, not a cap: Dependabot proposes the
+    # bumps, and a stale extractor fails `extractor_failed`, never silently.
+    "yt-dlp>=2026.12.12",
 ]
 
 [project.scripts]
@@ -866,7 +930,7 @@ testpaths = ["tests"]
 # --strict-markers: an unregistered marker is an error, not a warning. A typo'd
 # `@pytest.mark.gsc` would otherwise leave a test that never runs under any
 # selector and never reports why (CR #9).
-addopts = "-v --tb=short --strict-markers -m 'not integration and not gcs and not browser' --cov=src --cov-report=term-missing"
+addopts = "-v --tb=short --strict-markers -m 'not integration and not gcs and not browser and not media' --cov=src --cov-report=term-missing"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
@@ -879,6 +943,7 @@ markers = [
     "integration: marks tests that hit live external services or a real Redis broker; excluded by default (run with -m integration)",
     "browser: marks tests that launch the pinned headless Chromium; excluded by default (run with -m browser). A missing runtime fails them, never skips — see docs/TESTING.md",
     "gcs: marks tests that write to the provisioned GCS test bucket; excluded by default (run with -m gcs). Deliberately not `integration` — see docs/TESTING.md",
+    "media: marks tests that run the host's ffmpeg, ffprobe and yt-dlp (never the network); excluded by default (run with -m media). A missing tool fails them, never skips — see docs/TESTING.md",
 ]
 filterwarnings = [
     "error::DeprecationWarning",

@@ -26,7 +26,7 @@ Override vendored `brainstorming`'s defaults:
 
 Python ≥3.12, uv, pytest, ruff. `ty` (`uv run ty check`) is a **non-gating** type checker — no pre-commit or CI gate.
 
-**co-core comes from the private co-pypi index, not PyPI.** `uv lock` and a cold `uv sync` need its token: `bash scripts/co-pypi.sh uv …`, never the writer's ADC. Pin the current minor — `>=0.54.2,<0.55` — and raise the **patch** floor with every co-core feature the code starts depending on. Both, and each skew so far: [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md).
+**co-core comes from the private co-pypi index, not PyPI.** `uv lock` and a cold `uv sync` need its token: `bash scripts/co-pypi.sh uv …`, never the writer's ADC. Pin the current minor — `>=0.54.10,<0.55` — and raise the **patch** floor with every co-core feature the code starts depending on. Both, and each skew so far: [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md).
 
 <!-- BEGIN socraticode-policy -->
 ## Code Exploration Policy
@@ -154,9 +154,9 @@ Replicator is a **consumer** first — follow what co-core and the archiver prod
 - **Producers own the outbox.** No DB here — the durable
   record of intent is the group's PEL; never add a Postgres outbox to the consume path.
 - **Three stream kinds, three sets of rules.** `content.fetch`, `.replicate`,
-  `.persist` and `.capture` are command streams (one group each, competing
-  consumers; persist and capture off unless `REPLICATOR_*_ENABLED`); `content.blobs`
-  carries both fetch outcomes, `content.artifacts` the other three's; `content.fetch-policy` is read **groupless** — no group, no ack, no DLQ.
+  `.persist`, `.capture` and `.media` are command streams (one group each, competing
+  consumers; the last three off unless `REPLICATOR_*_ENABLED`); `content.blobs`
+  carries both fetch outcomes, `content.artifacts` the other four's; `content.fetch-policy` is read **groupless** — no group, no ack, no DLQ.
 - **A fetch may not reach loopback, RFC 1918, or the tailnet (#89, #95).** Per redirect hop;
   a capture or browser fetch, per connection (#138, #63).
 - **The `docs/contracts/` documents are normative**, indexed below.
@@ -243,3 +243,4 @@ source — with rationale and ruff gates: [docs/STYLE.md](docs/STYLE.md).
 - [content-replicate-issuer-reference.md](docs/contracts/content-replicate-issuer-reference.md) — the why behind trust, T3a, T4, T6; triggers, Charter check, open questions
 - [content-persist-issuer-contract.md](docs/contracts/content-persist-issuer-contract.md) — keeping a blob permanently by digest: obligations, refusal registry, enabling (#114)
 - [content-capture-issuer-contract.md](docs/contracts/content-capture-issuer-contract.md) — page to PNG: limits, `reason` registry, enabling (#138)
+- [content-media-issuer-contract.md](docs/contracts/content-media-issuer-contract.md) — recording to kept outputs and `analysis-audio/1`: limits, holds, enabling (#362)

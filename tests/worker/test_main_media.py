@@ -1,0 +1,259 @@
+"""The media loop at startup (#362): off unless an operator turns it on.
+
+On, its group is created at ``0`` (capture's reason: Replicator can't prove the stream
+empty), scratch is wiped, and its loop runs with the media reclaim idle, not fetch's.
+"""
+
+import asyncio
+import json
+
+import httpx
+import pytest
+
+import src.worker.main
+from src.core.config import get_settings
+from src.worker.main import build_media_client, consumer_name_for, run
+
+MEDIA_TOPIC = "replicator.test.media"
+
+
+@pytest.fixture(autouse=True)
+def _boot(monkeypatch, tmp_path, fake_redis):
+    monkeypatch.setenv("REPLICATOR_READ_BLOCK_MS", "50")
+    monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
+    monkeypatch.setenv("REPLICATOR_MEDIA_SCRATCH_DIR", str(tmp_path / "media"))
+    monkeypatch.setenv("REPLICATOR_MEDIA_HOLDS_DIR", str(tmp_path / "holds"))
+    get_settings.cache_clear()
+    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+
+
+def _loops_started(monkeypatch) -> list:
+    started: list = []
+
+    async def stub_run_loop(*, spec, **kwargs):
+        started.append((spec.label, kwargs))
+
+    monkeypatch.setattr("src.worker.main.run_loop", stub_run_loop)
+    return started
+
+
+class FakeStore:
+    def uri_for(self, digest):
+        return f"gs://co-gcs-example-permanent/blobs/{digest}.bin"
+
+    def key_for(self, digest):
+        return f"blobs/{digest}.bin"
+
+
+def _media_on(monkeypatch):
+    monkeypatch.setenv("REPLICATOR_MEDIA_ENABLED", "true")
+    monkeypatch.setenv("REPLICATOR_PERMANENT_BUCKET", "co-gcs-example-permanent")
+    get_settings.cache_clear()
+    monkeypatch.setattr("src.worker.main.build_permanent_stores", lambda settings: (FakeStore(),))
+    built = {}
+
+    async def analysis(settings, permanent):
+        built["permanent"] = permanent
+        return src.worker.main.MediaAnalysisParts(copier=None, source_md5=None, closers=())
+
+    monkeypatch.setattr("src.worker.main.build_media_analysis_parts", analysis)
+    monkeypatch.setattr("src.worker.main.build_media_writers", lambda aliases, settings, stop: {})
+    return built
+
+
+def _ready(capsys) -> dict:
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.strip()]
+    (ready,) = [line for line in lines if line.get("message") == "worker ready"]
+    return ready
+
+
+async def test_off_by_default_the_media_stream_is_never_touched(monkeypatch, fake_redis, capsys):
+    monkeypatch.delenv("REPLICATOR_MEDIA_ENABLED", raising=False)
+    get_settings.cache_clear()
+    started = _loops_started(monkeypatch)
+
+    await run(asyncio.Event(), media_topic=MEDIA_TOPIC)
+
+    assert not await fake_redis.exists(MEDIA_TOPIC)
+    assert "content.media" not in [label for label, _ in started]
+    assert _ready(capsys)["media"] == "disabled"
+
+
+async def test_on_it_creates_its_group_at_zero_and_consumes_with_its_own_idle(
+    monkeypatch, fake_redis, capsys
+):
+    _media_on(monkeypatch)
+    await fake_redis.xadd(MEDIA_TOPIC, {"early": "entry"})
+    started = _loops_started(monkeypatch)
+
+    await run(asyncio.Event(), media_topic=MEDIA_TOPIC)
+
+    (group,) = await fake_redis.xinfo_groups(MEDIA_TOPIC)
+    assert group["name"] in (b"replicator.media", "replicator.media")
+    assert group["last-delivered-id"] in (b"0-0", "0-0")
+    labels = dict(started)
+    media = labels["content.media"]
+    assert media["group"] == "replicator.media"
+    # The media idle outlasts the deadline; every other loop keeps fetch's.
+    assert media["settings"].claim_min_idle_ms == 15_000_000
+    assert labels["content.fetch"]["settings"].claim_min_idle_ms == 60_000
+    ready = _ready(capsys)
+    assert ready["media"] == "enabled"
+    assert ready["media_group"] == "replicator.media"
+    assert ready["media_max_seconds"] == 14_400
+    assert ready["media_max_bytes"] == 6 * 1024**3
+
+
+async def test_fetch_and_media_share_one_pacer(monkeypatch, fake_redis):
+    """An origin's tolerance is one number however it is asked (#138's rule)."""
+    _media_on(monkeypatch)
+    _loops_started(monkeypatch)
+    pacers = {}
+    real_fetch = src.worker.main.build_handler
+    real_fetcher = src.worker.main.MediaFetcher
+
+    def fetch(**kwargs):
+        pacers["fetch"] = kwargs["pacer"]
+        return real_fetch(**kwargs)
+
+    def fetcher(**kwargs):
+        pacers["media"] = kwargs["pacer"]
+        return real_fetcher(**kwargs)
+
+    monkeypatch.setattr("src.worker.main.build_handler", fetch)
+    monkeypatch.setattr("src.worker.main.MediaFetcher", fetcher)
+
+    await run(asyncio.Event(), media_topic=MEDIA_TOPIC)
+
+    assert pacers["fetch"] is pacers["media"]
+
+
+async def test_boot_wipes_the_scratch_a_crash_left(monkeypatch, fake_redis, tmp_path):
+    _media_on(monkeypatch)
+    _loops_started(monkeypatch)
+    leftover = tmp_path / "media" / "01JOLD" / "video.mp4"
+    leftover.parent.mkdir(parents=True)
+    leftover.write_bytes(b"x" * 100)
+
+    await run(asyncio.Event(), media_topic=MEDIA_TOPIC)
+
+    assert not leftover.exists()
+    assert (tmp_path / "media").is_dir()
+
+
+def test_the_media_override_moves_only_its_own_group(monkeypatch):
+    monkeypatch.setenv("REPLICATOR_MEDIA_CONSUMER_NAME", "replicator-media-dev")
+    get_settings.cache_clear()
+    settings = get_settings()
+
+    assert consumer_name_for(settings, settings.media_consumer_group) == "replicator-media-dev"
+    for group in (
+        settings.consumer_group,
+        settings.replicate_consumer_group,
+        settings.persist_consumer_group,
+        settings.capture_consumer_group,
+    ):
+        assert consumer_name_for(settings, group) != "replicator-media-dev"
+
+
+async def test_the_media_client_is_guarded_and_follows_no_redirect_itself():
+    """Redirects are the fetcher's, hop by hop, so each hop is paced and held."""
+    settings = get_settings()
+    client = build_media_client(settings)
+    try:
+        assert client.follow_redirects is False
+        assert type(client._transport).__name__ == "GuardedTransport"
+        with pytest.raises(Exception, match="refused range|destination"):
+            await client.get("http://127.0.0.1:9/")
+    finally:
+        await client.aclose()
+    assert isinstance(client, httpx.AsyncClient)
+
+
+def test_a_scratch_dir_holding_what_the_worker_keeps_is_refused(monkeypatch, tmp_path):
+    """Boot empties the scratch; a mis-set path must never make that a wipe of the blobs."""
+    from src.worker.main import prepare_media_scratch
+
+    monkeypatch.setenv("REPLICATOR_MEDIA_SCRATCH_DIR", str(tmp_path))
+    get_settings.cache_clear()
+    blobs = tmp_path / "blobs"
+    blobs.mkdir()
+    (blobs / "kept").write_bytes(b"k")
+
+    with pytest.raises(ValueError, match="REPLICATOR_MEDIA_SCRATCH_DIR"):
+        prepare_media_scratch(get_settings(), keep=(blobs,))
+
+    assert (blobs / "kept").exists()
+
+
+def test_a_seed_index_that_will_not_load_adopts_nothing_and_boots(monkeypatch, tmp_path, caplog):
+    """Encoding is slower, never wrong: a bad index must not stop the fetch path."""
+    from src.worker.main import load_media_seed
+
+    bad = tmp_path / "seed.json"
+    bad.write_text('{"recipe": "analysis-audio/0", "entries": {}}')
+    monkeypatch.setenv("REPLICATOR_MEDIA_SEED_INDEX_FILE", str(bad))
+    get_settings.cache_clear()
+
+    assert len(load_media_seed(get_settings())) == 0
+    assert "the media seed index will not load" in caplog.text
+
+
+def test_a_checkout_builds_no_media_writer(monkeypatch):
+    """Media's writers take the release check replicate's do (#52)."""
+    from src.worker.aliases import AliasBinding, AliasTable
+    from src.worker.main import build_media_writers
+
+    monkeypatch.setattr("src.worker.main.checkout_refusal", lambda: "not a release")
+    built = []
+    monkeypatch.setattr("src.worker.main.storage.Client", lambda *a, **kw: built.append(kw))
+    aliases = AliasTable(bindings={"gdrive-x": AliasBinding(provider="gcs", bucket="b")})
+
+    assert build_media_writers(aliases, get_settings(), asyncio.Event()) == {}
+    assert built == []
+
+
+def test_each_writable_binding_gets_a_chunked_writer(monkeypatch):
+    from src.worker.aliases import AliasBinding, AliasTable
+    from src.worker.main import build_media_writers
+    from src.worker.media_store import ChunkedWriter
+
+    monkeypatch.setattr("src.worker.main.checkout_refusal", lambda: None)
+
+    class Client:
+        def bucket(self, name):
+            return name
+
+    monkeypatch.setattr("src.worker.main.storage.Client", lambda *a, **kw: Client())
+    aliases = AliasTable(
+        bindings={
+            "media": AliasBinding(provider="gcs", bucket="co-gcs-media"),
+            "other": AliasBinding(provider="s3", bucket="x"),
+        }
+    )
+
+    writers = build_media_writers(aliases, get_settings(), asyncio.Event())
+
+    assert list(writers) == ["media"]
+    assert isinstance(writers["media"], ChunkedWriter)
+    # One chunk is one object-store operation: the timeout already in the stop budget.
+    assert writers["media"]._timeout == get_settings().blob_timeout_seconds
+
+
+async def test_the_facts_report_the_hosts_tool_versions(monkeypatch, fake_redis):
+    """CR 2: the charter's carve-out rests on every fact naming its encoder."""
+    _media_on(monkeypatch)
+    _loops_started(monkeypatch)
+    seen = {}
+    real = src.worker.main.build_media_handler
+
+    def handler(**kwargs):
+        seen["tools"] = kwargs.get("tools")
+        return real(**kwargs)
+
+    monkeypatch.setattr("src.worker.main.build_media_handler", handler)
+
+    await run(asyncio.Event(), media_topic=MEDIA_TOPIC)
+
+    assert seen["tools"] is not None
+    assert seen["tools"].versions is src.worker.main.tool_versions

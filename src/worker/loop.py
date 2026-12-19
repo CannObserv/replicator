@@ -41,6 +41,7 @@ from co_core.pure.adapters.bus.exceptions import BusMessageAnomaly
 from co_core.pure.models.changes import (
     ContentCaptureCommand,
     ContentFetchCommand,
+    ContentMediaCommand,
     ContentPersistCommand,
     ContentReplicateCommand,
 )
@@ -249,6 +250,24 @@ class CaptureFailureReport:
     detail: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class MediaFailureReport:
+    """What a ``media_failed`` fact needs when the *loop* closes a media command (#362).
+
+    ``CaptureFailureReport``'s shape: a refusal before any output was tried, so no
+    ``outputs``. Once outputs are tried, the handler publishes the fact itself, with
+    them. ``url`` and ``info_source_id`` are echoed, never read (#28).
+    """
+
+    command_id: str
+    url: str
+    info_source_id: str
+    reason: str
+    status_code: int | None = None
+    attempts: int | None = None
+    detail: str | None = None
+
+
 class Command(Protocol):
     """The only two fields the loop reads off a command, whatever stream it came from.
 
@@ -431,6 +450,21 @@ CAPTURE_SPEC: CommandSpec[ContentCaptureCommand, CaptureFailureReport] = Command
     describe=lambda command: {"url": command.url},
 )
 
+
+# The fifth command stream (#362). Every cause carries through: the fact models them all.
+MEDIA_SPEC: CommandSpec[ContentMediaCommand, MediaFailureReport] = CommandSpec(
+    command_type=ContentMediaCommand,
+    label=streams.CONTENT_MEDIA,
+    dedupe_segment="media",
+    build_report=lambda command, **cause: MediaFailureReport(
+        command_id=command.command_id,
+        url=command.url,
+        # Copied across, never read (#28).
+        info_source_id=command.info_source_id,
+        **cause,
+    ),
+    describe=lambda command: {"url": command.url},
+)
 
 # How long an idle poll parks before looking again. On a live broker the
 # blocking XREADGROUP is the real wait and this adds ~50ms per idle tick; it is

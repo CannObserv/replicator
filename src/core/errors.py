@@ -313,6 +313,63 @@ class CaptureReason(StrEnum):
     """The image is taller or wider than a capture may be, or over the blob ceiling."""
 
 
+class MediaReason(StrEnum):
+    """The ``reason`` token on ``media_failed``, or on one output of either fact (#362).
+
+    Normative source: ``docs/contracts/content-media-issuer-contract.md``. The first
+    nine are fixed by co-core's media shape (#861); the rest are Replicator's. Fetch's
+    spelling wherever the remedy is fetch's, as capture's are.
+    """
+
+    INVALID_REQUEST_OPTIONS = "invalid_request_options"
+    """An unknown or repeated output, or a destination that does not match the outputs."""
+
+    UNSUPPORTED_SOURCE = "unsupported_source"
+    """No enabled extractor serves the URL."""
+
+    ALIAS_UNKNOWN = "alias_unknown"
+    """The destination's alias, or the source's, is not provisioned on this host."""
+
+    PROVIDER_DISABLED = "provider_disabled"
+    """The destination's provider is not one this host writes, or its writer did not build."""
+
+    INVALID_DESTINATION = "invalid_destination"
+    """A stem is not a usable key under the alias's root."""
+
+    MEDIA_TOO_LARGE = "media_too_large"
+    """A file an output needs is over ``REPLICATOR_MEDIA_MAX_BYTES``."""
+
+    ORIGIN_REFUSED = "origin_refused"
+    """The origin answered 429, 503 or an API 403, or its host is held from an earlier one."""
+
+    SOURCE_IS_AUDIO = "source_is_audio"
+    """``not_applicable``: an audio item has no separate track."""
+
+    NO_RENDITION = "no_rendition"
+    """``not_applicable``: the platform publishes no separate audio download."""
+
+    NOT_FETCHABLE = "not_fetchable"
+    """The URL is not ``http(s)`` with a host."""
+
+    DESTINATION_REFUSED = "destination_refused"
+    """The URL, a redirect hop, or a connection a tool opened, reached a refused address."""
+
+    HTTP_STATUS = "http_status"
+    """A download answered a terminal non-2xx; ``status_code`` says which."""
+
+    EXTRACTOR_FAILED = "extractor_failed"
+    """yt-dlp or the Invintus lookup could not name the media to fetch."""
+
+    MEDIA_UNREADABLE = "media_unreadable"
+    """ffprobe or ffmpeg rejected the bytes, or the stream an output needs is absent."""
+
+    DEADLINE_EXCEEDED = "deadline_exceeded"
+    """``REPLICATOR_MEDIA_MAX_SECONDS`` passed before the output was stored."""
+
+    WRITE_CONFLICT = "write_conflict"
+    """Different bytes already sit at the output's content-addressed key."""
+
+
 class HandlerError(RuntimeError):
     """Base for failures a command handler reports deliberately."""
 
@@ -460,5 +517,22 @@ class PermanentCaptureError(PermanentError):
 
     def __init__(
         self, message: str, *, reason: CaptureReason, status_code: int | None = None
+    ) -> None:
+        super().__init__(message, reason=reason, status_code=status_code)
+
+
+class TransientMediaError(TransientError):
+    """A ``content.media`` handler's transient failure: a 5xx, no response, a full disk."""
+
+
+class PermanentMediaError(PermanentError):
+    """A ``content.media`` handler's permanent failure, narrowed to ``MediaReason``.
+
+    Raised before any output is tried: a refusal of the command, or a source that names
+    nothing to fetch. Once outputs are tried, the handler publishes the fact itself.
+    """
+
+    def __init__(
+        self, message: str, *, reason: MediaReason, status_code: int | None = None
     ) -> None:
         super().__init__(message, reason=reason, status_code=status_code)

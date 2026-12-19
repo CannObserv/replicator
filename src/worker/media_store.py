@@ -1,0 +1,356 @@
+"""Where media outputs go (#362): the destination, chunk by chunk, and the seed index.
+
+**A destination write is create-if-absent and interruptible.** co-core's
+``create_if_absent`` uploads a file in one thread call, which a stop can't cancel,
+and a multi-GB upload would overrun ``TimeoutStopSec``. So :class:`ChunkedWriter`
+opens a resumable session under ``ifGenerationMatch=0``, sends one chunk per
+thread call (each bounded by ``REPLICATOR_BLOB_TIMEOUT_SECONDS``), and checks the
+stop between chunks. An abandoned session finalizes nothing, so no partial object
+is ever visible.
+
+**The key is content-addressed** (``<stem>-<sha256>.<ext>``), so an object already
+there with the same md5 is this output: a redelivery or a refresh writes nothing.
+Different bytes at that key is ``write_conflict``, which takes a hash collision or
+a hand edit.
+
+**The seed index** (archiver#410 §8) maps a fetched audio source's (``sha256``,
+size) to a Gate B analysis copy that ``scripts/import_gate_b.py`` already
+verified. Adoption re-checks the cached object's md5 against the index, then copies
+it server-side into the permanent store at ``uri_for(analysis sha256)``. If any
+check fails, the copy is encoded instead.
+"""
+
+import asyncio
+import base64
+import hashlib
+import json
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+from co_core.effects.gcs import GcsCopyIfAbsent, GcsCreateOutcome, GcsCreateResult
+from co_core.pure.util.blobstore import FINGERPRINT_RE, METADATA_CONTENT_SHA256
+
+from src.core.errors import MediaReason, TransientMediaError
+from src.core.logging import get_logger
+from src.worker.media_fetch import FileFailed
+from src.worker.media_tools import ANALYSIS_MEDIA_TYPE
+
+logger = get_logger(__name__)
+
+SEED_RECIPE = "analysis-audio/1"
+_READ_CHUNK = 1024 * 1024
+DEFAULT_RETRY_DELAYS = (5.0, 30.0)
+
+
+@dataclass(frozen=True, slots=True)
+class Digests:
+    """A file's identity, both ways a store reads it."""
+
+    sha256: str
+    md5_b64: str
+    size: int
+
+
+def _digests(path: Path) -> Digests:
+    sha, md5, size = hashlib.sha256(), hashlib.md5(usedforsecurity=False), 0
+    with path.open("rb") as f:
+        while chunk := f.read(_READ_CHUNK):
+            sha.update(chunk)
+            md5.update(chunk)
+            size += len(chunk)
+    return Digests(sha.hexdigest(), base64.b64encode(md5.digest()).decode("ascii"), size)
+
+
+async def file_digests(path: Path) -> Digests:
+    """sha256, GCS's base64 md5 and the size, read once, off the event loop."""
+    return await asyncio.to_thread(_digests, path)
+
+
+@dataclass(frozen=True, slots=True)
+class Written:
+    """Where an output now is. ``created`` is False when identical bytes were already there."""
+
+    uri: str
+    public_url: str
+    created: bool
+
+
+type Put = Callable[..., Any]
+
+
+def _requests_put(
+    url: str, *, headers: Mapping[str, str], data: bytes | None, timeout: float
+) -> Any:
+    import requests  # noqa: PLC0415 — the sync stack's, only on the write path
+
+    return requests.put(url, headers=dict(headers), data=data, timeout=timeout)
+
+
+class ChunkedWriter:
+    """Create-if-absent from a local file into one bucket, a chunk per request."""
+
+    def __init__(
+        self,
+        bucket: Any,
+        *,
+        chunk_bytes: int,
+        timeout_seconds: float,
+        stop: asyncio.Event,
+        put: Put = _requests_put,
+        retry_delays: tuple[float, ...] = DEFAULT_RETRY_DELAYS,
+    ) -> None:
+        self._bucket = bucket
+        self._chunk = chunk_bytes
+        self._timeout = timeout_seconds
+        self._stop = stop
+        self._put = put
+        self._retry_delays = retry_delays
+
+    async def write_if_absent(
+        self, name: str, path: Path, *, content_type: str, digests: Digests
+    ) -> Written:
+        """``path`` at ``name``, unless the same bytes are already there."""
+        uri = f"gs://{self._bucket.name}/{name}"
+        existing = await self._existing(name)
+        if existing is not None:
+            return self._already(name, uri, existing, digests)
+        blob = self._bucket.blob(name)
+        blob.metadata = {METADATA_CONTENT_SHA256: digests.sha256}
+        # In the session's metadata, so GCS refuses to finalize other bytes (CR 6): a
+        # check after the object exists would leave them at the content address.
+        blob.md5_hash = digests.md5_b64
+        try:
+            session = await asyncio.to_thread(
+                blob.create_resumable_upload_session,
+                content_type=content_type,
+                size=digests.size,
+                timeout=self._timeout,
+                if_generation_match=0,
+            )
+        except Exception as exc:
+            if getattr(exc, "code", None) != 412:
+                raise _classify(exc, uri) from exc
+            # GCS checks ifGenerationMatch=0 when the session opens too (CR 5).
+            finished = 412
+        else:
+            finished = await self._send(session, path, digests, uri)
+        if finished == 412:
+            # Someone wrote it between the read and the session: decide as if it was there.
+            existing = await self._existing(name)
+            if existing is None:
+                raise TransientMediaError(f"{uri}: 412 with no object to compare")
+            return self._already(name, uri, existing, digests)
+        return Written(uri=uri, public_url=blob.public_url, created=True)
+
+    async def _existing(self, name: str) -> Any:
+        try:
+            return await asyncio.to_thread(self._bucket.get_blob, name, timeout=self._timeout)
+        except Exception as exc:
+            raise _classify(exc, f"gs://{self._bucket.name}/{name}") from exc
+
+    def _already(self, name: str, uri: str, existing: Any, digests: Digests) -> Written:
+        if existing.md5_hash != digests.md5_b64:
+            raise FileFailed(
+                f"{uri} already holds different bytes (md5 {existing.md5_hash}, ours "
+                f"{digests.md5_b64}); a content-addressed key should never",
+                reason=MediaReason.WRITE_CONFLICT,
+            )
+        return Written(uri=uri, public_url=self._bucket.blob(name).public_url, created=False)
+
+    async def _send(self, session: str, path: Path, digests: Digests, uri: str) -> int:
+        """Every chunk; the final status (200/201 written, 412 already there)."""
+        offset, failures = 0, 0
+        with path.open("rb") as f:
+            while True:
+                if self._stop.is_set():
+                    raise TransientMediaError(
+                        f"{uri}: the worker is stopping; the upload is abandoned"
+                    )
+                f.seek(offset)
+                chunk = await asyncio.to_thread(f.read, self._chunk)
+                end = offset + len(chunk) - 1
+                headers = {"Content-Range": f"bytes {offset}-{end}/{digests.size}"}
+                response = await self._request(session, headers, chunk)
+                status = getattr(response, "status_code", None)
+                if status in (200, 201):
+                    self._check_md5(response, digests, uri)
+                    return status
+                if status == 412:
+                    return 412
+                if status in (404, 410):
+                    # The session expired or was lost: restartable, never a refusal (CR 7).
+                    raise TransientMediaError(
+                        f"{uri}: the upload session is gone ({status}); the next try starts one"
+                    )
+                if status == 400 and end == digests.size - 1:
+                    # The finalize refused: the bytes received miss the session's md5.
+                    raise TransientMediaError(
+                        f"{uri}: GCS refused to finalize (400): the bytes it received do not "
+                        f"match the file's md5 {digests.md5_b64}"
+                    )
+                if status == 308:
+                    offset, failures = _resume_at(response), 0
+                    continue
+                if status is not None and 400 <= status < 500 and status not in (408, 429):
+                    raise _classify_status(status, uri)
+                failures += 1
+                if failures > len(self._retry_delays):
+                    raise TransientMediaError(f"{uri}: the upload kept failing (last: {status})")
+                await asyncio.sleep(self._retry_delays[failures - 1])
+                query = await self._request(
+                    session, {"Content-Range": f"bytes */{digests.size}"}, None
+                )
+                query_status = getattr(query, "status_code", None)
+                if query_status in (200, 201):
+                    self._check_md5(query, digests, uri)
+                    return query_status
+                offset = _resume_at(query) if query_status == 308 else offset
+
+    async def _request(self, session: str, headers: dict[str, str], data: bytes | None) -> Any:
+        try:
+            return await asyncio.to_thread(
+                self._put, session, headers=headers, data=data, timeout=self._timeout
+            )
+        except Exception as exc:
+            logger.warning(
+                "a media upload request failed", extra={"error": f"{type(exc).__name__}: {exc}"}
+            )
+            return None
+
+    @staticmethod
+    def _check_md5(response: Any, digests: Digests, uri: str) -> None:
+        try:
+            remote = response.json().get("md5Hash")
+        except (ValueError, AttributeError):
+            remote = None
+        if remote is not None and remote != digests.md5_b64:
+            raise TransientMediaError(
+                f"{uri}: GCS stored md5 {remote}, the file's is {digests.md5_b64}"
+            )
+
+
+def _resume_at(response: Any) -> int:
+    """GCS's ``Range: bytes=0-N`` on a 308: resume at N+1, or 0 when it holds nothing."""
+    received = (response.headers or {}).get("Range") or (response.headers or {}).get("range")
+    if not received or "-" not in received:
+        return 0
+    return int(received.rsplit("-", 1)[1]) + 1
+
+
+def _classify_status(status: int, uri: str) -> Exception:
+    reason = MediaReason.INVALID_DESTINATION if status == 400 else MediaReason.PROVIDER_DISABLED
+    return FileFailed(f"{uri}: the provider refused the write ({status})", reason=reason)
+
+
+def _classify(exc: Exception, uri: str) -> Exception:
+    """A provider error, replicate's rule: a terminal 4xx closes the output, the rest retry."""
+    status = getattr(exc, "code", None)
+    if isinstance(status, int) and 400 <= status < 500 and status not in (408, 429):
+        return _classify_status(status, uri)
+    return TransientMediaError(f"{uri}: {type(exc).__name__}: {exc}")
+
+
+# The Gate B seed index.
+
+
+@dataclass(frozen=True, slots=True)
+class SeedEntry:
+    """One verified cached analysis copy."""
+
+    bucket: str
+    key: str
+    sha256: str
+    md5_b64: str
+    size: int
+
+
+class SeedIndex:
+    """(source sha256, source size) to a verified Gate B analysis copy, or nothing."""
+
+    def __init__(self, entries: Mapping[str, tuple[int, SeedEntry]]) -> None:
+        self._entries = dict(entries)
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+    @classmethod
+    def load(cls, path: Path | None) -> "SeedIndex":
+        if path is None:
+            return cls({})
+        document = json.loads(path.read_text(encoding="utf-8"))
+        if document.get("recipe") != SEED_RECIPE:
+            raise ValueError(
+                f"{path} is a seed index for recipe {document.get('recipe')!r}, not {SEED_RECIPE!r}"
+            )
+        bucket = str(document.get("bucket") or "")
+        entries: dict[str, tuple[int, SeedEntry]] = {}
+        for raw_sha, entry in (document.get("entries") or {}).items():
+            try:
+                seed = SeedEntry(
+                    bucket=bucket,
+                    key=str(entry["analysis_key"]),
+                    sha256=str(entry["analysis_sha256"]),
+                    md5_b64=str(entry["analysis_md5"]),
+                    size=int(entry["analysis_bytes"]),
+                )
+                raw_bytes = int(entry["raw_bytes"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if bucket and FINGERPRINT_RE.match(raw_sha) and FINGERPRINT_RE.match(seed.sha256):
+                entries[raw_sha] = (raw_bytes, seed)
+        return cls(entries)
+
+    def lookup(self, source_sha256: str, source_size: int) -> SeedEntry | None:
+        found = self._entries.get(source_sha256)
+        if found is None or found[0] != source_size:
+            return None
+        return found[1]
+
+
+class Copier(Protocol):
+    async def copy_if_absent(self, effect: GcsCopyIfAbsent) -> GcsCreateResult: ...
+
+
+async def adopt(
+    entry: SeedEntry,
+    *,
+    copier: Copier,
+    source_md5: Callable[[str, str], Awaitable[str | None]],
+    store_key: Callable[[str], str],
+    timeout_seconds: int,
+) -> bool:
+    """Copy a verified cached analysis copy to its content address; False to encode instead."""
+    current = await source_md5(entry.bucket, entry.key)
+    if current is None or current != entry.md5_b64:
+        logger.warning(
+            "a cached analysis copy no longer matches its import; encoding instead",
+            extra={"key": entry.key, "expected_md5": entry.md5_b64, "found_md5": current},
+        )
+        return False
+    try:
+        result = await copier.copy_if_absent(
+            GcsCopyIfAbsent(
+                source_bucket=entry.bucket,
+                source_blob_name=entry.key,
+                blob_name=store_key(entry.sha256),
+                content_type=ANALYSIS_MEDIA_TYPE,
+                timeout_seconds=timeout_seconds,
+            )
+        )
+    except Exception as exc:
+        # The copy gone since the md5 read, a 403, a 5xx, a timeout: each costs an
+        # encode, never the command (CR 1). Cancellation is a BaseException and passes.
+        logger.warning(
+            "a cached analysis copy could not be copied; encoding instead",
+            extra={"key": entry.key, "error": f"{type(exc).__name__}: {exc}"},
+        )
+        return False
+    if result.outcome not in (GcsCreateOutcome.WROTE, GcsCreateOutcome.ALREADY_IDENTICAL):
+        logger.warning(
+            "a cached analysis copy could not be adopted; encoding instead",
+            extra={"key": entry.key, "outcome": result.outcome.value},
+        )
+        return False
+    return True

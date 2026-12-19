@@ -794,3 +794,93 @@ def test_the_capture_bucket_is_never_a_raw_bucket(monkeypatch, other):
 
     with pytest.raises(ValidationError, match=other):
         get_settings()
+
+
+# The media loop (#362).
+
+GIB = 1024**3
+
+
+def test_media_is_off_unless_an_operator_turns_it_on(monkeypatch):
+    """Persist's and capture's reason: the group is created at boot, on a broker that
+    may not grant ``content.media`` yet (broker#185)."""
+    monkeypatch.delenv("REPLICATOR_MEDIA_ENABLED", raising=False)
+
+    settings = get_settings()
+    assert settings.media_enabled is False
+    assert settings.media_consumer_group == "replicator.media"
+    assert settings.media_consumer_name is None
+
+
+def test_the_media_defaults_are_the_ones_named_on_the_issue():
+    """The numbers #362's pre-flight posted for broker#185 and archiver#662: a 4 h
+    deadline, a reclaim idle 10 minutes past it, and a 6 GiB ceiling sized to this
+    host's 30 GiB disk."""
+    settings = get_settings()
+
+    assert settings.media_max_seconds == 14_400
+    assert settings.media_claim_min_idle_ms == 15_000_000
+    assert settings.media_max_bytes == 6 * GIB
+    assert settings.media_disk_reserve_bytes == 2 * GIB
+    assert settings.media_scratch_dir == Path("/var/lib/replicator/media")
+    assert settings.media_holds_dir == Path("/var/lib/replicator/media-holds")
+    assert settings.media_seed_index_file is None
+    assert settings.media_upload_chunk_bytes == 16 * 1024 * 1024
+
+
+def test_a_media_reclaim_idle_inside_the_deadline_is_refused(monkeypatch):
+    """A running command must never be reclaimed: the idle has to outlast the deadline."""
+    monkeypatch.setenv("REPLICATOR_MEDIA_MAX_SECONDS", "3600")
+    monkeypatch.setenv("REPLICATOR_MEDIA_CLAIM_MIN_IDLE_MS", "3600000")
+
+    with pytest.raises(ValidationError, match="REPLICATOR_MEDIA_CLAIM_MIN_IDLE_MS"):
+        get_settings()
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "nan", "inf"])
+def test_the_media_deadline_is_a_finite_positive_number(monkeypatch, value):
+    monkeypatch.setenv("REPLICATOR_MEDIA_MAX_SECONDS", value)
+
+    with pytest.raises(ValidationError):
+        get_settings()
+
+
+def test_the_upload_chunk_is_a_multiple_of_256_kib(monkeypatch):
+    """GCS refuses any other non-final chunk of a resumable upload."""
+    monkeypatch.setenv("REPLICATOR_MEDIA_UPLOAD_CHUNK_BYTES", str(1_000_000))
+
+    with pytest.raises(ValidationError):
+        get_settings()
+
+
+def test_media_needs_the_permanent_store(monkeypatch):
+    """The analysis copy goes there, and nowhere else."""
+    monkeypatch.setenv("REPLICATOR_MEDIA_ENABLED", "true")
+    monkeypatch.delenv("REPLICATOR_PERMANENT_BUCKET", raising=False)
+
+    with pytest.raises(ValidationError, match="REPLICATOR_PERMANENT_BUCKET"):
+        get_settings()
+
+
+def test_media_with_the_permanent_store_boots(monkeypatch):
+    monkeypatch.setenv("REPLICATOR_MEDIA_ENABLED", "true")
+    monkeypatch.setenv("REPLICATOR_PERMANENT_BUCKET", "a-permanent-bucket")
+
+    assert get_settings().media_enabled is True
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        "REPLICATOR_CONSUMER_GROUP",
+        "REPLICATOR_REPLICATE_CONSUMER_GROUP",
+        "REPLICATOR_PERSIST_CONSUMER_GROUP",
+        "REPLICATOR_CAPTURE_CONSUMER_GROUP",
+    ],
+)
+def test_the_media_group_may_not_collide_with_another(monkeypatch, other):
+    monkeypatch.setenv(other, "replicator.shared")
+    monkeypatch.setenv("REPLICATOR_MEDIA_CONSUMER_GROUP", "replicator.shared")
+
+    with pytest.raises(ValidationError, match="different groups"):
+        get_settings()

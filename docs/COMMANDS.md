@@ -118,6 +118,8 @@ uv run python -m scripts.seed_capture \
   --full-page --wait selector --selector main https://example.test/
 ```
 
+**The Gate B seed index** (`scripts.import_gate_b`, operator-gated): [the media contract](contracts/content-media-issuer-contract.md#the-gate-b-cache-method-adopted).
+
 ### The patching gate's in-flight count
 
 What `patching-hosts` asks before each step (#131):

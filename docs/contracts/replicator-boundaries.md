@@ -87,7 +87,8 @@ argues that some small table would be simpler.
 
 **Replicator (mechanism):** fetch execution, redirect following, retry cadence,
 fingerprinting, temp storage and its lifetime, disk ceiling, per-host pacing *enforcement*,
-archival capture (a confined browser rendering a page to an image, #138), and — future —
+archival capture (a confined browser rendering a page to an image, #138), media preservation
+(#362, one fixed-recipe rendition [below](#asked-and-answered--the-analysis-rendition-362-2026-12-17)), and — future —
 alternate fetch drivers (a browser-rendered fetch, #63) and escalation between them.
 
 **Issuer (policy/domain):** scheduling and cadence, extraction specs, change semantics,
@@ -331,6 +332,13 @@ entirely; the capability centralizes behind a bus contract orchestrated by the i
 [CannObserv/archiver#179](https://github.com/CannObserv/archiver/issues/179). The line held
 with no carve-out needed; full reasoning in #69's closing comment.
 
+## Asked and answered — the analysis rendition (#362, 2026-12-17)
+
+**May Replicator keep `analysis-audio/1`, one Ogg Opus rendition? Yes, on four conditions**
+([the media contract](content-media-issuer-contract.md#charter-check)). #69's line was against
+*specs* an issuer writes (archiver#410 §3); one recipe Replicator holds, named by id, is
+mechanism. **Still refused:** a recipe a command can vary, a second rendition, any analysis.
+
 ## Cluster-side corollary
 
 The single-fetcher invariant is only true if issuers hold up their end. Watcher's create-time
@@ -374,8 +382,9 @@ leakage arrives as a dict key or log field as often as an attribute.
 **The exemptions are carve-outs, and a second scan is what makes them ones.** The wire requires
 naming each field to copy it, so each is allowed only in the modules `DOMAIN_ECHO_MODULES` lists
 — `handler.py` and `reporter.py` (fetch's two facts), `replicate_reporter.py`,
-`capture_reporter.py`, and `loop.py`'s report types; a module that never echoes one, like
-`replicate.py`, `capture.py` or the persist publishers, stays off it — and only as the exact
+`capture_reporter.py`, `media_reporter.py` (#362), and `loop.py`'s report types; a module that
+never echoes one, like `replicate.py`, `capture.py`, `media.py` or the persist publishers, stays
+off it — and only as the exact
 identifier — no `info_source_policy` map or `info_items` collection rides in behind one. The second scan holds the real invariant as an **allow-list**: the four shapes a
 verbatim echo can take, everything else refused. It began as a deny-list of reading positions; three
 review rounds each found ones it had not enumerated, so it now asks the opposite question and is

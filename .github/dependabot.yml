@@ -39,8 +39,9 @@ updates:
     versioning-strategy: increase-if-necessary
     # One PR per runtime package not ignored, one per package the group
     # excludes, plus one per group; the test derives that bound from
-    # pyproject.toml. 12 since #298 added certifi and cryptography.
-    open-pull-requests-limit: 12
+    # pyproject.toml. 12 since #298 added certifi and cryptography; 13 since
+    # #362 added yt-dlp.
+    open-pull-requests-limit: 13
     groups:
       # Dev tooling is one PR. Not a no-deploy marker: anyio, httpx and pyyaml
       # are runtime transitives too (docs/DEPENDENCIES.md -> "Dependabot").

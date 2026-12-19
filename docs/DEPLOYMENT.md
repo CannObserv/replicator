@@ -169,6 +169,12 @@ chowns the state directory back at start, recursively, keeping modes (measured b
 `build-id.env` for exactly this. Root writes it, under a name the older unit never
 truncates, and removes the old name for the older unit to recreate as its own.
 
+### Media's tools and stop (#362)
+
+ffmpeg and ffprobe come from apt, yt-dlp from the release's venv. A stop abandons a media command
+rather than draining it, so its 4-hour deadline is outside `TimeoutStopSec`'s budget: [the media
+contract](contracts/content-media-issuer-contract.md#enabling-it-on-a-host).
+
 ### The headless shell (#228)
 
 **The deploy installs the release's pinned `chromium-headless-shell`**, in `migrate`,
@@ -242,7 +248,7 @@ anonymously, sharing 60 requests an hour with the deploy's CI gate.
 | Code merged to main | `scripts/deploy.sh` — or `shipping-work`, which runs it. No `uv sync`, no `cp`, no restart by hand |
 | Rolling back | `scripts/deploy.sh <sha12>` of the build to return to (`ls /srv/replicator/releases`) |
 | Which build is live | `readlink /srv/replicator/live`, `cat /run/replicator/build-id.env`, or the `"worker ready"` line's `build` |
-| Testing a worktree/branch | `uv run python -m src.worker.main` (set distinct `REPLICATOR_CONSUMER_NAME` **and** `REPLICATOR_REPLICATE_CONSUMER_NAME` — **required** while the service runs, since #77 makes both loops derive the names the unit registers under). It builds no provider writer: see [the release check](#the-release-check--only-a-release-builds-a-writer-52-151) |
+| Testing a worktree/branch | `uv run python -m src.worker.main` (set distinct `REPLICATOR_CONSUMER_NAME` **and** `REPLICATOR_REPLICATE_CONSUMER_NAME`, and, with media on, `REPLICATOR_MEDIA_CONSUMER_NAME` — **required** while the service runs, since #77 makes both loops derive the names the unit registers under). It builds no provider writer: see [the release check](#the-release-check--only-a-release-builds-a-writer-52-151) |
 | Debugging the live service | `journalctl -u replicator -f` (`exedev` reads the system journal through `adm`) |
 | After editing a unit in `deploy/` | Merge it and deploy: the core installs every unit that differs, `daemon-reload`s, and restarts the worker (never the handler, a template nothing runs until a unit fails) |
 | After editing `deploy/99-co-replicator-memory.conf` | `sudo cp deploy/99-co-replicator-memory.conf /etc/sysctl.d/ && sudo sysctl --system` — **`sysctl --system`, not `daemon-reload`**, which does not read this file |
