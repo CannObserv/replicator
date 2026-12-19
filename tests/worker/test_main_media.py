@@ -15,7 +15,13 @@ import pytest
 
 import src.worker.main
 from src.core.config import get_settings
-from src.worker.main import build_media_client, consumer_name_for, run
+from src.worker.main import (
+    build_media_client,
+    consumer_name_for,
+    media_consumer_names,
+    media_loops_that_fit,
+    run,
+)
 from src.worker.media import STARTED_MARKER
 
 MEDIA_TOPIC = "replicator.test.media"
@@ -328,3 +334,109 @@ async def test_the_facts_report_the_hosts_tool_versions(monkeypatch, fake_redis)
 
     assert seen["tools"] is not None
     assert seen["tools"].versions is src.worker.main.tool_versions
+
+
+# More than one media command at a time (#370).
+
+GIB = 1024**3
+
+
+def _media_loops(started) -> list[dict]:
+    return [kwargs for label, kwargs in started if label == "content.media"]
+
+
+def _scratch_free(monkeypatch, free):
+    monkeypatch.setattr("src.worker.main.scratch_free_bytes", lambda path: free)
+
+
+async def test_n_media_loops_each_read_as_their_own_consumer(monkeypatch, fake_redis, capsys):
+    """N consumers, ``-1`` unchanged, each with its own history pass; one group."""
+    monkeypatch.setenv("REPLICATOR_MEDIA_CONCURRENCY", "3")
+    _media_on(monkeypatch)
+    _scratch_free(monkeypatch, 100 * GIB)
+    started = _loops_started(monkeypatch)
+
+    await run(asyncio.Event(), media_topic=MEDIA_TOPIC)
+
+    loops = _media_loops(started)
+    names = ["replicator-media-1", "replicator-media-2", "replicator-media-3"]
+    # co-core keeps the name private; the history pass and the reader must agree on it.
+    assert [loop["consumer"]._consumer for loop in loops] == names
+    assert [loop["own_pending"].consumer for loop in loops] == names
+    assert {loop["group"] for loop in loops} == {"replicator.media"}
+    assert {loop["settings"].claim_min_idle_ms for loop in loops} == {15_000_000}
+    # One handler, so one fetcher: its pace locks, slots and ledger span every loop.
+    assert len({id(loop["handler"]) for loop in loops}) == 1
+    ready = _ready(capsys)
+    assert ready["media_concurrency"] == 3
+    assert ready["media_consumers"] == names
+    assert ready["media_consumer"] == "replicator-media-1"
+
+
+async def test_the_default_is_one_loop_named_as_before(monkeypatch, fake_redis, capsys):
+    _media_on(monkeypatch)
+    started = _loops_started(monkeypatch)
+
+    await run(asyncio.Event(), media_topic=MEDIA_TOPIC)
+
+    (loop,) = _media_loops(started)
+    assert loop["consumer"]._consumer == "replicator-media-1"
+    assert _ready(capsys)["media_consumers"] == ["replicator-media-1"]
+
+
+def test_the_names_are_the_group_s_slots_from_one(monkeypatch):
+    monkeypatch.setenv("REPLICATOR_MEDIA_CONCURRENCY", "2")
+    get_settings.cache_clear()
+
+    assert media_consumer_names(get_settings()) == ("replicator-media-1", "replicator-media-2")
+
+
+def test_an_override_names_the_one_loop(monkeypatch):
+    monkeypatch.setenv("REPLICATOR_MEDIA_CONSUMER_NAME", "replicator-media-dev")
+    get_settings.cache_clear()
+
+    assert media_consumer_names(get_settings()) == ("replicator-media-dev",)
+
+
+@pytest.mark.parametrize(
+    ("concurrency", "free", "loops"),
+    [
+        # Today's root, measured 2026-12-19: 13,087,350,784 B available. One fits.
+        (2, 13_087_350_784, 1),
+        (1, 13_087_350_784, 1),
+        # Each loop is 6 GiB x 1.07 = 6.42 GiB, plus the 2 GiB reserve once.
+        (3, 2 * GIB + 2 * int(6 * GIB * 1.07), 2),
+        (3, 2 * GIB + 3 * int(6 * GIB * 1.07) + 3, 3),
+        # Never below one: N=1 behaves as it did before #370, and the ledger waits.
+        (2, 0, 1),
+    ],
+)
+def test_the_boot_check_clamps_n_to_what_the_scratch_disk_holds(
+    monkeypatch, concurrency, free, loops
+):
+    monkeypatch.setenv("REPLICATOR_MEDIA_CONCURRENCY", str(concurrency))
+    get_settings.cache_clear()
+
+    assert media_loops_that_fit(get_settings(), free) == loops
+
+
+async def test_a_clamped_boot_says_so_with_its_numbers(monkeypatch, fake_redis, capsys):
+    monkeypatch.setenv("REPLICATOR_MEDIA_CONCURRENCY", "3")
+    _media_on(monkeypatch)
+    _scratch_free(monkeypatch, 13_087_350_784)
+    started = _loops_started(monkeypatch)
+
+    await run(asyncio.Event(), media_topic=MEDIA_TOPIC)
+
+    assert len(_media_loops(started)) == 1
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.strip()]
+    (clamp,) = [line for line in lines if "clamped" in line.get("message", "")]
+    assert clamp["level"] == "ERROR"
+    assert clamp["media_concurrency"] == 3
+    assert clamp["media_loops"] == 1
+    assert clamp["scratch_free_bytes"] == 13_087_350_784
+    assert clamp["bytes_per_loop"] == int(6 * GIB * 1.07)
+    assert clamp["stranded_until_reclaim"] == ["replicator-media-2", "replicator-media-3"]
+    (ready,) = [line for line in lines if line.get("message") == "worker ready"]
+    assert ready["media_concurrency"] == 3
+    assert ready["media_consumers"] == ["replicator-media-1"]

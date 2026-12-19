@@ -67,3 +67,27 @@ async def test_a_trimmed_entry_reads_back_empty_and_is_dead_lettered(
     assert await real_redis.xlen(dlq_name(scratch_topic)) == 1
     pending = await real_redis.xpending_range(scratch_topic, GROUP, min="-", max="+", count=10)
     assert [p["message_id"].decode() for p in pending] == [kept]
+
+
+async def test_each_of_n_consumers_walks_only_its_own_history(real_redis, scratch_topic, consumer):
+    """#370: N media loops, one group; each boot pass resumes its own, none twice."""
+    other = "replicator-itest-own-pending-2"
+    mine = await real_redis.xadd(scratch_topic, make_command(command_id="cmd-mine"))
+    await real_redis.xreadgroup(GROUP, ME, {scratch_topic: ">"}, count=1)
+    theirs = await real_redis.xadd(scratch_topic, make_command(command_id="cmd-theirs"))
+    await real_redis.xreadgroup(GROUP, other, {scratch_topic: ">"}, count=1)
+    passes = {
+        name: OwnPending(client=real_redis, topic=scratch_topic, group=GROUP, consumer=name)
+        for name in (ME, other)
+    }
+
+    taken = {name: await own.take(consumer) for name, own in passes.items()}
+
+    assert [m.message_id for m in taken[ME]] == [mine.decode()]
+    assert [m.message_id for m in taken[other]] == [theirs.decode()]
+    assert [await own.take(consumer) for own in passes.values()] == [None, None]
+    pending = await real_redis.xpending_range(scratch_topic, GROUP, min="-", max="+", count=10)
+    assert {p["message_id"].decode(): p["consumer"].decode() for p in pending} == {
+        mine.decode(): ME,
+        theirs.decode(): other,
+    }

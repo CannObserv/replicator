@@ -385,7 +385,13 @@ async def test_room_is_asked_for_what_the_part_lacks(tmp_path, monkeypatch):
     dest = tmp_path / "video"
     _kept_part(dest)
     asked = []
-    monkeypatch.setattr(fetcher, "ensure_room", lambda directory, needed: asked.append(needed))
+    real_room = fetcher.room
+
+    def room(directory, needed):
+        asked.append(needed)
+        return real_room(directory, needed)
+
+    monkeypatch.setattr(fetcher, "room", room)
 
     await youtube_download(
         fetcher, SOURCE, plan, plan.video, dest, runner=FakeYtDlp(bodies={"248": VIDEO})

@@ -389,6 +389,12 @@ class Settings(BaseSettings):
     media_consumer_name: str | None = Field(
         default=None, validation_alias="REPLICATOR_MEDIA_CONSUMER_NAME"
     )
+    # Media commands in flight per worker (#370): N consumers, `replicator-media-1`..`-N`,
+    # sharing one fetcher. Boot clamps it to what the scratch disk holds, never below 1.
+    # Lowering it strands a dropped consumer's entries for one reclaim idle.
+    media_concurrency: int = Field(
+        default=1, ge=1, le=8, validation_alias="REPLICATOR_MEDIA_CONCURRENCY"
+    )
     # The per-command deadline, claim to fact (#362 pre-flight). broker#185's undelivered
     # threshold (> 2x this) and archiver#662's reaper horizon (> 3x this, plus the idle
     # below) are sized from it: moving it is a message to both.
@@ -767,6 +773,21 @@ class Settings(BaseSettings):
             raise ValueError(
                 "REPLICATOR_MEDIA_ENABLED needs REPLICATOR_PERMANENT_BUCKET — the analysis "
                 "copy is kept in the permanent store, and none is configured"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _one_media_consumer_name_is_one_loop(self) -> "Settings":
+        """An override names one consumer, so it can't name N loops (#370 Finding 6).
+
+        Registered N times under one name, the loops would share one pending list, and
+        the boot pass would hand each of them every abandoned command.
+        """
+        if self.media_consumer_name and self.media_concurrency > 1:
+            raise ValueError(
+                f"REPLICATOR_MEDIA_CONSUMER_NAME names one consumer; "
+                f"REPLICATOR_MEDIA_CONCURRENCY={self.media_concurrency} runs that many. "
+                "Unset the name (the loops take replicator-media-1..N) or run one loop"
             )
         return self
 

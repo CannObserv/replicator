@@ -94,11 +94,12 @@ and re-trimmed archived events under the same eventID (cli#1576).
 | `REPLICATOR_MEDIA_MAX_SECONDS` | **14,400 (4 h)** | The per-command deadline: fetch, encode and every write. An output not stored by then fails `deadline_exceeded`, and the fact is published. |
 | `REPLICATOR_MEDIA_MAX_BYTES` | **6 GiB** | Any one file an output needs. The announced size is checked first, then the size counted while the file streams. An 8-hour TVW recording needs more: #372 grows the disk first. |
 | `REPLICATOR_MEDIA_CLAIM_MIN_IDLE_MS` | **15,000,000 (4 h 10 m)** | The reclaim idle on `replicator.media`. Settings construction refuses one that does not exceed the deadline. Every other loop keeps `REPLICATOR_CLAIM_MIN_IDLE_MS`. |
-| `REPLICATOR_MEDIA_DISK_RESERVE_BYTES` | 2 GiB | Free space a download or an encode must leave on the scratch filesystem. Short of it the command retries later (transient). |
+| `REPLICATOR_MEDIA_DISK_RESERVE_BYTES` | 2 GiB | Free space a download or an encode must leave on the scratch filesystem, after what every other command in flight has claimed and not yet written. Short of it the command retries later (transient). |
+| `REPLICATOR_MEDIA_CONCURRENCY` | 1 | Commands in flight per worker, 1 to 8: consumers `replicator-media-1`…`-N` (#370). Boot clamps it, never below 1, to what scratch holds: N × 1.07 × `REPLICATOR_MEDIA_MAX_BYTES` plus the reserve, against free space after the reap. Refused beside `REPLICATOR_MEDIA_CONSUMER_NAME`. |
 | `REPLICATOR_MEDIA_UPLOAD_CHUNK_BYTES` | 16 MiB | One resumable-upload request, a multiple of 256 KiB, bounded by `REPLICATOR_BLOB_TIMEOUT_SECONDS`. A stop is honoured between chunks. |
 
 The rest: `REPLICATOR_MEDIA_ENABLED` (off), `REPLICATOR_MEDIA_CONSUMER_GROUP` / `_NAME`
-(`replicator.media`, `replicator-media-1`), `REPLICATOR_MEDIA_SCRATCH_DIR`
+(`replicator.media`, `replicator-media-1`; a name is one loop), `REPLICATOR_MEDIA_SCRATCH_DIR`
 (`/var/lib/replicator/media`, refused if it holds the blob tree, the holds or the seed index; boot
 reaps a command's directory once its last delivery began more than `REPLICATOR_MEDIA_MAX_SECONDS`
 plus `REPLICATOR_MEDIA_CLAIM_MIN_IDLE_MS` ago, 8 h 10 m by default), `REPLICATOR_MEDIA_HOLDS_DIR` (`/var/lib/replicator/media-holds`) and
@@ -116,9 +117,24 @@ redelivered. 24 h was suggested on archiver#662. **The broker's pending-age aler
 the reclaim idle (broker#185: 9 h suggested). Replicator's ACL grants no `XCLAIM`, so a running
 command cannot heartbeat its entry.
 
-**One command at a time per worker.** The loop is serial, so a 4-hour command holds the media
-loop, and only it, for 4 hours. Fetch, replicate, persist and capture run beside it. Parallelism
-is #370. A restart resumes the command it stopped (#371, below).
+**`REPLICATOR_MEDIA_CONCURRENCY` commands at a time per worker, one by default (#370).** Each
+loop is serial and reads `count=1`, so a 4-hour command holds its loop, and only it, for 4 hours.
+Fetch, replicate, persist and capture run beside them. A restart resumes each loop's stopped
+command (#371, below). With N > 1:
+
+- **TVW still drains one download at a time:** one per Invintus host, across commands, waited for
+  inside the waiting command's own deadline. YouTube and plain HTTP take all N.
+- **The boot clamp sizes each loop for TVW** (1.07×). A YouTube `full` holds audio, video and
+  the remux at once, about 2× the largest file. A remux short of room retries on the reclaim,
+  4 h 10 m later, and fetches its files again.
+- **Room is claimed, not only checked:** each download claims what it has yet to write, each
+  encode its estimate. A file of unannounced size claims nothing, as at N=1.
+- **The deadline's egress is shared.** N downloads split one link, so `deadline_exceeded` rises if
+  the deadline was sized for one.
+- **The undelivered-age bound doesn't grow.** Each loop holds its own read of the stream back by
+  at most one reclaim, and a new entry goes to the first free loop: still two handler durations.
+- **Lowering N strands nothing permanently.** A dropped consumer's entries wait out one reclaim
+  idle, and its kept scratch the boot reap. Nothing calls `XGROUP DELCONSUMER`.
 
 ## What the issuer must do
 
@@ -136,9 +152,10 @@ is #370. A restart resumes the command it stopped (#371, below).
 
 ## Politeness
 
-Each host is paced by fetch's pacer, so an origin's tolerance is one number. **Invintus**
+Each HTTP request is paced by fetch's pacer, one at a time per host across commands, so an
+origin's tolerance is one number. yt-dlp's requests are its own and aren't. **Invintus**
 (`api.v3.invintus.com` and `m-download.invintus.com`) has a floor of 1 request a second per host,
-as `co-replicator/1.0`. **The first 429 or 503 from an Invintus host, or a 403 from its API,
+and serves one download at a time per host, as `co-replicator/1.0`. **The first 429 or 503 from an Invintus host, or a 403 from its API,
 holds that host.** The command closes `origin_refused`. Every later command for that host
 is refused `origin_refused` before any request, until an operator removes the hold file
 `REPLICATOR_MEDIA_HOLDS_DIR/<host>` (`rm`). The file names the URL, the status and the time, and

@@ -600,8 +600,10 @@ class _Run:
         self, output: str, source: Fetched, plan: FfmpegPlan, method: str, *, estimate: int
     ) -> None:
         try:
-            self.fetcher.ensure_room(self.workdir, estimate)
-            await self.tools.run(plan.argv)
+            # Held for the encode (#370): its output grows where ``free`` sees it twice,
+            # an over-count of at most this estimate, and never an under-count.
+            with self.fetcher.room(self.workdir, estimate):
+                await self.tools.run(plan.argv)
         except ToolError as exc:
             self._set(_failed(output, MediaReason.MEDIA_UNREADABLE, str(exc)))
             return
@@ -674,8 +676,8 @@ class _Run:
             return
         out = self.workdir / "analysis.ogg"
         try:
-            self.fetcher.ensure_room(self.workdir, source.size_bytes // 4)
-            await self.tools.run(analysis_argv(source.path, out))
+            with self.fetcher.room(self.workdir, source.size_bytes // 4):
+                await self.tools.run(analysis_argv(source.path, out))
         except ToolError as exc:
             self._set(_failed(ANALYSIS, MediaReason.MEDIA_UNREADABLE, str(exc)))
             return

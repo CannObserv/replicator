@@ -498,7 +498,7 @@ def _unreachable_levels(blob_dir: Path) -> list[tuple[Path, int]]:
     return [(level, mode) for level, mode in levels if not mode & 0o011]
 
 
-def resolve_consumer_name(group: str) -> str:
+def resolve_consumer_name(group: str, slot: int = 1) -> str:
     """Name this worker within ``group`` — the group, dashed, plus a slot ordinal.
 
     ``replicator.fetch`` -> ``replicator-fetch-1``. **Stable across restarts and
@@ -521,9 +521,13 @@ def resolve_consumer_name(group: str) -> str:
 
     The ``-1`` is a slot, not decoration: the unit runs exactly one worker, so a
     pid would carry no information a log line does not. A multi-consumer
-    deployment assigns ``-2`` upward via ``REPLICATOR_CONSUMER_NAME``.
+    deployment assigns ``-2`` upward via ``REPLICATOR_CONSUMER_NAME``. The media
+    loops are the one in-process exception (#370): ``slot`` numbers them, so in the
+    media group ``-1``..``-N`` are this worker's own, and a second worker's
+    ``REPLICATOR_MEDIA_CONSUMER_NAME`` must be none of them or the two share a
+    pending list (CR 5).
     """
-    return f"{group.replace('.', '-')}-1"
+    return f"{group.replace('.', '-')}-{slot}"
 
 
 def consumer_name_for(settings: Settings, group: str) -> str:
@@ -556,12 +560,53 @@ def consumer_name_for(settings: Settings, group: str) -> str:
     return override or resolve_consumer_name(group)
 
 
+def media_consumer_names(settings: Settings) -> tuple[str, ...]:
+    """The media loops' consumers: the group's slots ``-1``..``-N`` (#370).
+
+    ``-1`` is the name the single loop always had, so its registration and pending
+    list carry over. An override names the one loop the settings allow it.
+    """
+    if settings.media_consumer_name:
+        return (settings.media_consumer_name,)
+    group = settings.media_consumer_group
+    return tuple(
+        resolve_consumer_name(group, slot) for slot in range(1, settings.media_concurrency + 1)
+    )
+
+
+# What one media command holds on scratch, as a multiple of the ceiling: a TVW video and
+# what is derived from it (#362 pre-flight, correction 1). **TVW's figure, kept by choice
+# (CR 2):** a YouTube `full` holds audio, video and the remux at once, ~2x. The boot
+# clamp admits loops on TVW's figure; a YouTube remux short of room is `room`'s transient,
+# and it loses its scratch to the redelivery 4 h 10 m later.
+SCRATCH_PER_COMMAND = 1.07
+
+
+def scratch_free_bytes(scratch: Path) -> int:
+    """What ``room`` measures: the scratch filesystem's free bytes, after root's reserve."""
+    return shutil.disk_usage(scratch).free
+
+
+def media_loops_that_fit(settings: Settings, free_bytes: int) -> int:
+    """``REPLICATOR_MEDIA_CONCURRENCY``, clamped to what the scratch disk holds (#370).
+
+    Each loop may hold ``SCRATCH_PER_COMMAND`` x ``REPLICATOR_MEDIA_MAX_BYTES``, beside
+    one reserve: ``room``'s rule, measured once at boot after the reap. **Never below
+    one**: one loop is what ran before #370, and its shortfall is ``room``'s to wait
+    out. Clamped rather than refused, so a disk that filled doesn't take media down.
+    """
+    per_loop = int(settings.media_max_bytes * SCRATCH_PER_COMMAND)
+    fits = (free_bytes - settings.media_disk_reserve_bytes) // per_loop
+    return max(1, min(settings.media_concurrency, fits))
+
+
 def build_consumer(
     client: Redis,
     settings: Settings,
     *,
     topic: str = streams.CONTENT_FETCH,
     group: str | None = None,
+    consumer: str | None = None,
 ) -> AsyncBusConsumer:
     """Wire an ``AsyncBusConsumer`` for the ``content.fetch`` command stream.
 
@@ -587,14 +632,14 @@ def build_consumer(
 
     The consumer name comes from whichever group that resolves to, so each loop
     registers under its own — its group's override if one is set, else the
-    derivation (#77, CR round 1).
+    derivation (#77, CR round 1). ``consumer`` names a media loop's slot (#370).
     """
     resolved_group = group or settings.consumer_group
     return AsyncBusConsumer(
         client,
         topic=topic,
         group=resolved_group,
-        consumer=consumer_name_for(settings, resolved_group),
+        consumer=consumer or consumer_name_for(settings, resolved_group),
     )
 
 
@@ -1156,6 +1201,25 @@ async def run(
         if settings.media_enabled
         else None
     )
+    # How many media loops (#370): the setting, clamped to the disk after the reap.
+    media_names: tuple[str, ...] = ()
+    if media_scratch is not None:
+        free = scratch_free_bytes(media_scratch)
+        loops = media_loops_that_fit(settings, free)
+        media_names = media_consumer_names(settings)[:loops]
+        if loops < settings.media_concurrency:
+            logger.error(
+                "media concurrency clamped to what the scratch disk holds",
+                extra={
+                    "media_concurrency": settings.media_concurrency,
+                    "media_loops": loops,
+                    "scratch_free_bytes": free,
+                    "bytes_per_loop": int(settings.media_max_bytes * SCRATCH_PER_COMMAND),
+                    "media_disk_reserve_bytes": settings.media_disk_reserve_bytes,
+                    # A dropped slot's pending entries wait out one reclaim idle.
+                    "stranded_until_reclaim": list(media_consumer_names(settings)[loops:]),
+                },
+            )
 
     owns_signals = stop is None
     # Explicit connection policy (CannObserv/broker#1 R7). The bare from_url
@@ -1238,12 +1302,18 @@ async def run(
         )
         capture_consumer_name = consumer_name_for(settings, settings.capture_consumer_group)
         # The fifth (#362), on the same terms.
-        media_consumer = (
-            build_consumer(client, settings, topic=media_topic, group=settings.media_consumer_group)
-            if settings.media_enabled
-            else None
-        )
-        media_consumer_name = consumer_name_for(settings, settings.media_consumer_group)
+        # One consumer per media loop (#370), each its own slot in the one group.
+        media_consumers = [
+            build_consumer(
+                client,
+                settings,
+                topic=media_topic,
+                group=settings.media_consumer_group,
+                consumer=name,
+            )
+            for name in media_names
+        ]
+        media_consumer = media_consumers[0] if media_consumers else None
         # The fetch credential table, the same kind of host state (#216): read once,
         # values included, so a bad value file drops its binding here and not at the
         # first credentialed fetch. Never raises; unset provisions nothing.
@@ -1483,7 +1553,9 @@ async def run(
                     **(
                         {
                             "media_group": settings.media_consumer_group,
-                            "media_consumer": media_consumer_name,
+                            "media_consumer": media_names[0],
+                            "media_consumers": list(media_names),
+                            "media_concurrency": settings.media_concurrency,
                             "media_max_seconds": settings.media_max_seconds,
                             "media_max_bytes": settings.media_max_bytes,
                             "media_claim_min_idle_ms": settings.media_claim_min_idle_ms,
@@ -1624,16 +1696,17 @@ async def run(
                     )
                 ]
             ),
-            # The fifth command loop (#362), when enabled. Its own reclaim idle, longer
-            # than its deadline: the ACL grants no XCLAIM, so nothing heartbeats a
-            # running command, and fetch's minute would hand it to a peer mid-fetch.
+            # The fifth command loop (#362), when enabled, once per slot (#370). Its own
+            # reclaim idle, longer than its deadline: the ACL grants no XCLAIM, so nothing
+            # heartbeats a running command, and fetch's minute would hand it to a peer
+            # mid-fetch — a sibling loop here included.
             *(
                 []
-                if media_consumer is None or media_handler is None
+                if media_handler is None
                 else [
                     run_loop(
                         client=client,
-                        consumer=media_consumer,
+                        consumer=media_loop_consumer,
                         group=settings.media_consumer_group,
                         settings=settings.model_copy(
                             update={"claim_min_idle_ms": settings.media_claim_min_idle_ms}
@@ -1647,9 +1720,10 @@ async def run(
                             client=client,
                             topic=media_topic,
                             group=settings.media_consumer_group,
-                            consumer=media_consumer_name,
+                            consumer=name,
                         ),
                     )
+                    for name, media_loop_consumer in zip(media_names, media_consumers, strict=True)
                 ]
             ),
             # Retention is a task only over a filesystem. Under the
