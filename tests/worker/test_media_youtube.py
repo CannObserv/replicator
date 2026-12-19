@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from src.core.errors import MediaReason, TransientMediaError
+from src.worker import media_youtube
 from src.worker.egress import DestinationGuard, GuardedTransport, blocked_networks
 from src.worker.media_fetch import FileFailed, HoldBook, MediaFetcher, part_of, part_record_of
 from src.worker.media_plan import YouTube
@@ -552,3 +553,27 @@ async def test_the_hold_is_read_under_the_key_it_is_written_under(tmp_path):
 
     assert caught.value.reason == MediaReason.ORIGIN_REFUSED
     assert runner.calls == []
+
+
+async def test_a_guard_refusal_beside_a_bot_challenge_holds_nothing(tmp_path, monkeypatch):
+    """CR 3: a connection the guard refused says nothing about YouTube."""
+
+    class RefusingGuard:
+        host, port, refusal = "127.0.0.1", 1080, "10.0.0.1 is a refused address"
+
+        def __init__(self, guard):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(media_youtube, "SocksGuard", RefusingGuard)
+
+    with pytest.raises(FileFailed) as caught:
+        await youtube_plan(_fetcher(tmp_path), SOURCE, tmp_path, runner=FakeYtDlp(error=BOT_ASCII))
+
+    assert caught.value.reason == MediaReason.DESTINATION_REFUSED
+    assert HoldBook(tmp_path / "holds").held("www.youtube.com") is None
