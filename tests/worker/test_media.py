@@ -681,6 +681,29 @@ async def test_the_handler_itself_cancelled_is_not_swallowed(tmp_path):
     assert h.published == []
 
 
+async def test_a_cancelled_handler_waits_for_the_work_before_clearing_its_scratch(tmp_path):
+    """CR 19: the scratch directory goes only once the work holding it has unwound."""
+    unwound = []
+
+    class Slow(FakeTools):
+        async def run(self, argv, **kwargs):
+            try:
+                await asyncio.sleep(3600)
+            except asyncio.CancelledError:
+                await asyncio.sleep(0.2)  # a subprocess being killed and reaped
+                unwound.append(True)
+                raise
+
+    h = Harness(tmp_path, tools=Slow())
+    task = asyncio.create_task(h.handle(_command(outputs=[ANALYSIS])))
+    await asyncio.sleep(0.1)
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, timeout=5)
+    assert unwound == [True]
+
+
 @pytest.mark.parametrize("url", ["https://example.org/hearing.mp4", YT])
 async def test_a_rendition_alone_from_a_platform_with_none_fetches_nothing(tmp_path, url):
     """CR 4: only Invintus publishes a separate audio download; nothing to fetch for it."""

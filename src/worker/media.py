@@ -283,9 +283,13 @@ async def _race_stop(work: Awaitable[None], stop: asyncio.Event, deadline: float
     except TimeoutError:
         await _abandon(task, "the deadline")
         raise _DeadlinePassed from None
+    except asyncio.CancelledError:
+        # Cancelled ourselves (the loop shutting down): the work unwinds, bounded, before
+        # the caller clears the scratch directory it is still writing in (CR 19).
+        await _abandon(task, "the handler's cancellation")
+        raise
     finally:
         stopping.cancel()
-        # Cancelled ourselves (the loop shutting down): never leave the work running.
         if not task.done():
             task.cancel()
     if task in done:
