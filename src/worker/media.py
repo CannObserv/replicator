@@ -80,6 +80,9 @@ from src.worker.replicate import validate_destination
 logger = get_logger(__name__)
 
 STORED, FAILED, NOT_APPLICABLE = "stored", "failed", "not_applicable"
+# Touched in a command's scratch directory as each delivery begins: what boot's reap
+# ages it by (#371).
+STARTED_MARKER = ".started"
 _SAFE_DIR = re.compile(r"[^A-Za-z0-9_.-]")
 
 

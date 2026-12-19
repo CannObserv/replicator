@@ -1,11 +1,14 @@
 """The media loop at startup (#362): off unless an operator turns it on.
 
 On, its group is created at ``0`` (capture's reason: Replicator can't prove the stream
-empty), scratch is wiped, and its loop runs with the media reclaim idle, not fetch's.
+empty), scratch is reaped by age (#371), and its loop runs with the media reclaim idle,
+not fetch's, reading its own pending entries first.
 """
 
 import asyncio
 import json
+import os
+import time
 
 import httpx
 import pytest
@@ -13,6 +16,7 @@ import pytest
 import src.worker.main
 from src.core.config import get_settings
 from src.worker.main import build_media_client, consumer_name_for, run
+from src.worker.media import STARTED_MARKER
 
 MEDIA_TOPIC = "replicator.test.media"
 
@@ -128,17 +132,84 @@ async def test_fetch_and_media_share_one_pacer(monkeypatch, fake_redis):
     assert pacers["fetch"] is pacers["media"]
 
 
-async def test_boot_wipes_the_scratch_a_crash_left(monkeypatch, fake_redis, tmp_path):
+async def test_only_the_media_loop_reads_its_own_pending_entries_at_boot(monkeypatch, fake_redis):
+    """#371 Finding 1: an abandoned media command resumes at once, not in 4 h 10 m."""
     _media_on(monkeypatch)
-    _loops_started(monkeypatch)
-    leftover = tmp_path / "media" / "01JOLD" / "video.mp4"
-    leftover.parent.mkdir(parents=True)
-    leftover.write_bytes(b"x" * 100)
+    started = _loops_started(monkeypatch)
 
     await run(asyncio.Event(), media_topic=MEDIA_TOPIC)
 
-    assert not leftover.exists()
-    assert (tmp_path / "media").is_dir()
+    labels = dict(started)
+    own = labels["content.media"]["own_pending"]
+    assert (own.topic, own.group, own.consumer) == (
+        MEDIA_TOPIC,
+        "replicator.media",
+        consumer_name_for(get_settings(), "replicator.media"),
+    )
+    assert own.after == "0-0"
+    for label, kwargs in started:
+        if label != "content.media":
+            assert kwargs.get("own_pending") is None, label
+
+
+# A day: far past the default bound (4 h + 4 h 10 m).
+_LONG_AGO = 24 * 3600
+
+
+def _aged(path, seconds_ago):
+    stamp = time.time() - seconds_ago
+    os.utime(path, (stamp, stamp))
+
+
+async def test_boot_reaps_a_crash_s_scratch_by_age_and_keeps_a_fresh_one(
+    monkeypatch, fake_redis, tmp_path
+):
+    """#371 Finding 6: kept for a resume, reaped past the deadline plus the reclaim idle."""
+    _media_on(monkeypatch)
+    _loops_started(monkeypatch)
+    scratch = tmp_path / "media"
+    stale = scratch / "01JOLD"
+    fresh = scratch / "01JNEW"
+    unmarked = scratch / "01JUNMARKED"
+    for directory in (stale, fresh, unmarked):
+        directory.mkdir(parents=True)
+        (directory / "video.mp4.part").write_bytes(b"x" * 100)
+    (stale / STARTED_MARKER).write_text("")
+    _aged(stale / STARTED_MARKER, _LONG_AGO)
+    (fresh / STARTED_MARKER).write_text("")
+    _aged(fresh / STARTED_MARKER, 3600)
+    # A directory with no marker falls back to its own mtime.
+    _aged(unmarked, _LONG_AGO)
+    stray = scratch / "stray-file"
+    stray.write_bytes(b"x")
+
+    await run(asyncio.Event(), media_topic=MEDIA_TOPIC)
+
+    assert not stale.exists()
+    assert not unmarked.exists()
+    assert not stray.exists()
+    assert (fresh / "video.mp4.part").read_bytes() == b"x" * 100
+
+
+def test_the_reap_bound_is_the_deadline_plus_the_reclaim_idle(monkeypatch, tmp_path):
+    from src.worker.main import prepare_media_scratch, scratch_reap_seconds
+
+    monkeypatch.setenv("REPLICATOR_MEDIA_SCRATCH_DIR", str(tmp_path / "media"))
+    get_settings.cache_clear()
+    settings = get_settings()
+    bound = scratch_reap_seconds(settings)
+    just_inside = tmp_path / "media" / "inside"
+    just_outside = tmp_path / "media" / "outside"
+    for directory, age in ((just_inside, bound - 60), (just_outside, bound + 60)):
+        directory.mkdir(parents=True)
+        (directory / STARTED_MARKER).write_text("")
+        _aged(directory / STARTED_MARKER, age)
+
+    prepare_media_scratch(settings, keep=())
+
+    assert bound == 14_400 + 15_000  # 8 h 10 m by default
+    assert just_inside.exists()
+    assert not just_outside.exists()
 
 
 def test_the_media_override_moves_only_its_own_group(monkeypatch):
@@ -171,7 +242,7 @@ async def test_the_media_client_is_guarded_and_follows_no_redirect_itself():
 
 
 def test_a_scratch_dir_holding_what_the_worker_keeps_is_refused(monkeypatch, tmp_path):
-    """Boot empties the scratch; a mis-set path must never make that a wipe of the blobs."""
+    """Boot reaps the scratch; a mis-set path must never make that a wipe of the blobs."""
     from src.worker.main import prepare_media_scratch
 
     monkeypatch.setenv("REPLICATOR_MEDIA_SCRATCH_DIR", str(tmp_path))
