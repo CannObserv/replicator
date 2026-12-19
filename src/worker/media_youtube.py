@@ -167,12 +167,15 @@ async def _run_guarded(fetcher: MediaFetcher, runner: Runner, *args: str, url: s
 
 
 def _hold_youtube(fetcher: MediaFetcher, url: str, marker: str, error: ToolError) -> FileFailed:
+    # A 429's status is known (CR 4); a challenge has none, and its detail says what held it.
+    status = 429 if marker == "http error 429" else 0
     fetcher.holds.hold(
-        YOUTUBE_HOLD_HOST, status=0, detail=f"yt-dlp reported {marker!r} for {url[:200]}"
+        YOUTUBE_HOLD_HOST, status=status, detail=f"yt-dlp reported {marker!r} for {url[:200]}"
     )
     return FileFailed(
         f"yt-dlp: {error}; {YOUTUBE_HOLD_HOST} is held until an operator clears it",
         reason=MediaReason.ORIGIN_REFUSED,
+        status_code=status or None,
     )
 
 

@@ -143,8 +143,8 @@ AGE = f"ERROR: [youtube] x: Sign in to confirm your age. This video may be inapp
 
 @pytest.mark.parametrize(
     "stderr",
-    [BOT_ASCII, BOT_CURLY, CAPTCHA, RATE_LIMITED, HTTP_429],
-    ids=["bot-ascii", "bot-curly", "captcha", "rate-limited", "http-429"],
+    [BOT_ASCII, BOT_CURLY, CAPTCHA, RATE_LIMITED],
+    ids=["bot-ascii", "bot-curly", "captcha", "rate-limited"],
 )
 async def test_a_host_level_refusal_holds_youtube_and_is_origin_refused(tmp_path, stderr):
     with pytest.raises(FileFailed) as caught:
@@ -154,6 +154,18 @@ async def test_a_host_level_refusal_holds_youtube_and_is_origin_refused(tmp_path
     assert caught.value.status_code is None
     hold = HoldBook(tmp_path / "holds").held("www.youtube.com")
     assert hold is not None and hold.status == 0
+    assert SOURCE.url in hold.detail
+
+
+async def test_a_429_holds_youtube_with_its_status(tmp_path):
+    """CR 4: a 429's status is known, so the hold and the fact both carry it."""
+    with pytest.raises(FileFailed) as caught:
+        await youtube_plan(_fetcher(tmp_path), SOURCE, tmp_path, runner=FakeYtDlp(error=HTTP_429))
+
+    assert caught.value.reason == MediaReason.ORIGIN_REFUSED
+    assert caught.value.status_code == 429
+    hold = HoldBook(tmp_path / "holds").held("www.youtube.com")
+    assert hold is not None and hold.status == 429
     assert SOURCE.url in hold.detail
 
 

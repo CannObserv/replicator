@@ -42,8 +42,8 @@ it.
    - `_classify` stays pure.
    - A kept whole file (`reuse_whole`) returns before `_run_guarded`, so it makes no request and
      isn't refused.
-5. **The hold's record:** status `0`, since a challenge has no HTTP status. `detail` holds the
-   URL and the marker. `refuse_if_held` renders `HTTP <n>` when the status is known, and
+5. **The hold's record:** status `429` for a 429 (CR 4), otherwise `0`, since a challenge has
+   no HTTP status. `detail` holds the URL and the marker. `refuse_if_held` renders `HTTP <n>` when the status is known, and
    otherwise the `detail`, instead of today's `HTTP ?`.
 6. **No new setting, unit or env change.** `REPLICATOR_MEDIA_HOLDS_DIR` already exists.
 
