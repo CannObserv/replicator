@@ -183,30 +183,33 @@ async def youtube_download(
         raise _too_large(source, fmt, fmt.size, fetcher.max_bytes)
     resumable = fmt.filesize is not None
     have = await asyncio.to_thread(_kept_part, dest, url, identity if resumable else None)
-    fetcher.ensure_room(dest.parent, max((fmt.size or 0) - have, 0))
-    if resumable:
-        await asyncio.to_thread(write_json, part_record_of(dest), {"url": url, **identity})
-    args = (
-        "--load-info-json", str(plan.info_path), "-f", fmt.format_id, "-o", str(dest),
-        *(("--part", "--continue") if resumable else ("--no-part",)),
-        "--no-mtime", "--no-progress", "--max-filesize", str(fetcher.max_bytes),
-    )  # fmt: skip
-    download = asyncio.ensure_future(_run_guarded(fetcher, runner, *args))
-    try:
-        while not download.done():
-            await asyncio.wait({download}, timeout=poll_seconds)
-            size = await asyncio.to_thread(_growing, dest)
-            if size is not None and size > fetcher.max_bytes:
-                await cancel_and_wait(download)
-                raise _too_large(source, fmt, size, fetcher.max_bytes)
-        await download
-    except FileFailed:
-        await _abandon(download, dest, keep_part=False)
-        raise
-    except BaseException:
-        # A stop, the deadline, a transient yt-dlp failure: a matched part is kept.
-        await _abandon(download, dest, keep_part=resumable)
-        raise
+    # Claimed for the download (#370), shrinking as the file grows.
+    with fetcher.room(dest.parent, max((fmt.size or 0) - have, 0)) as claim:
+        if resumable:
+            await asyncio.to_thread(write_json, part_record_of(dest), {"url": url, **identity})
+        args = (
+            "--load-info-json", str(plan.info_path), "-f", fmt.format_id, "-o", str(dest),
+            *(("--part", "--continue") if resumable else ("--no-part",)),
+            "--no-mtime", "--no-progress", "--max-filesize", str(fetcher.max_bytes),
+        )  # fmt: skip
+        download = asyncio.ensure_future(_run_guarded(fetcher, runner, *args))
+        try:
+            while not download.done():
+                await asyncio.wait({download}, timeout=poll_seconds)
+                size = await asyncio.to_thread(_growing, dest)
+                if size is not None:
+                    claim.wrote(size - have)
+                if size is not None and size > fetcher.max_bytes:
+                    await cancel_and_wait(download)
+                    raise _too_large(source, fmt, size, fetcher.max_bytes)
+            await download
+        except FileFailed:
+            await _abandon(download, dest, keep_part=False)
+            raise
+        except BaseException:
+            # A stop, the deadline, a transient yt-dlp failure: a matched part is kept.
+            await _abandon(download, dest, keep_part=resumable)
+            raise
     if await asyncio.to_thread(_size_of, dest) is None:
         # yt-dlp exits 0 and writes nothing when --max-filesize refuses a format.
         await asyncio.to_thread(drop_partial, dest)

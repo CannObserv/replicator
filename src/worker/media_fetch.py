@@ -30,6 +30,17 @@ never spliced. The sha256 is always of the whole file. A file that fails
   The request is not retried, and it answers ``origin_refused``. A held host is
   refused before any request, so the next command stops too.
 
+**More than one command at a time** (#370) shares this one fetcher, so what it checks
+it also claims, with no ``await`` between the two:
+
+- a host's pace runs under that host's lock: the Invintus slot and the pacer's wait
+  are taken by one request at a time, never measured by two and spent by both;
+- each Invintus host serves ``INVINTUS_DOWNLOADS_PER_HOST`` downloads at once; the
+  rest wait their turn inside their own deadline;
+- scratch space is claimed (``room``), not only checked: a download's claim shrinks
+  as its bytes land, an encode's is held until it ends, and ``free`` counts neither
+  twice.
+
 Elsewhere, a 429 escalates the shared ``HostPacer`` as a fetch's does, and 408, 429
 and 5xx are retried in-handler a bounded number of times before the command is left
 pending (``TransientMediaError``). In-handler, because the media group's reclaim
@@ -44,7 +55,8 @@ import os
 import re
 import shutil
 import time
-from collections.abc import Awaitable, Callable, Mapping
+import weakref
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -80,14 +92,17 @@ INVINTUS_EMBEDDER_KEY = "7WhiEBzijpritypp8bqcU7pfU9uicDR"
 _INVINTUS_HEADERS = {"authorization": "embedder", "wsc-api-key": INVINTUS_EMBEDDER_KEY}
 # Seconds between two requests to one Invintus host.
 INVINTUS_INTERVAL_SECONDS = 1.0
+# Downloads one Invintus host serves this worker at once (#370). A pace governs request
+# starts; N multi-GB bodies are N long connections, which archiver#410 never agreed to.
+# The operator's rule, so a constant beside the interval, not a host setting.
+INVINTUS_DOWNLOADS_PER_HOST = 1
 # The statuses that stop Invintus, and hold the host they came from.
 _INVINTUS_STOPS = frozenset({429, 503})
 _RETRYABLE = frozenset({408, 429})
 _MAX_REDIRECTS = 10
 _CHUNK = 1024 * 1024
-# A politeness wait longer than this is left to the next attempt, not slept through.
+# A politeness wait longer than this, in all, is left to the next attempt.
 _MAX_PACE_SECONDS = 300.0
-_PACE_ROUNDS = 3
 # The default in-handler retry spacing: three attempts in all.
 DEFAULT_RETRY_DELAYS = (30.0, 120.0)
 _HASH = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
@@ -245,8 +260,22 @@ def hash_of_thumbnail(thumbnail: object) -> str | None:
     return stem if _HASH.fullmatch(stem) else None
 
 
+class Room:
+    """Scratch space claimed and not yet written (#370): what ``free`` can't see yet."""
+
+    __slots__ = ("needed", "remaining")
+
+    def __init__(self, needed: int) -> None:
+        self.needed = needed
+        self.remaining = needed
+
+    def wrote(self, written: int) -> None:
+        """``written`` bytes of it are on disk, where ``statvfs`` already counts them."""
+        self.remaining = max(self.needed - written, 0)
+
+
 class MediaFetcher:
-    """Downloads and lookups for one worker, sharing fetch's ``HostPacer``."""
+    """Downloads and lookups for one worker, shared by its media loops and fetch's pacer."""
 
     def __init__(
         self,
@@ -273,6 +302,12 @@ class MediaFetcher:
         self._retry_delays = retry_delays
         self._clock = clock
         self._invintus_last: dict[str, float] = {}
+        # Per host, alive while a pace holds or awaits it.
+        self._pace_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = (
+            weakref.WeakValueDictionary()
+        )
+        self._download_slots: dict[str, asyncio.Semaphore] = {}
+        self._claims: set[Room] = set()
 
     async def _stop_aware_sleep(self, seconds: float) -> None:
         with contextlib.suppress(TimeoutError):
@@ -298,23 +333,61 @@ class MediaFetcher:
             )
 
     async def _pace(self, url: str) -> None:
+        """Wait out the host's spacing, then stamp it: one request per host at a time (#370).
+
+        Under the host's lock, so two commands never measure the same wait and send
+        together. The pacer is re-read until it answers 0, then recorded with no
+        ``await`` between, as ``handler.pace`` does: fetch and capture share it.
+        """
         host = (urlsplit(url).hostname or "").lower()
-        if is_invintus(host) and (last := self._invintus_last.get(host)) is not None:
-            wait = INVINTUS_INTERVAL_SECONDS - (self._clock() - last)
-            if wait > 0:
+        lock = self._pace_locks.get(host)
+        if lock is None:
+            lock = self._pace_locks[host] = asyncio.Lock()
+        async with lock:
+            if is_invintus(host) and (last := self._invintus_last.get(host)) is not None:
+                wait = INVINTUS_INTERVAL_SECONDS - (self._clock() - last)
+                if wait > 0:
+                    await self._sleep(wait)
+                    self._check_stop()
+            waited = 0.0
+            while (wait := self._pacer.wait_seconds(url)) > 0:
+                if waited + wait > _MAX_PACE_SECONDS:
+                    raise _Retryable(f"{host} asks for {wait:.0f} s between requests")
                 await self._sleep(wait)
                 self._check_stop()
-        for _ in range(_PACE_ROUNDS):
-            wait = self._pacer.wait_seconds(url)
-            if wait <= 0:
-                break
-            if wait > _MAX_PACE_SECONDS:
-                raise _Retryable(f"{host} asks for {wait:.0f} s between requests")
-            await self._sleep(wait)
-            self._check_stop()
-        self._pacer.record(url)
-        if is_invintus(host):
-            self._invintus_last[host] = self._clock()
+                waited += wait
+            self._pacer.record(url)
+            if is_invintus(host):
+                self._invintus_last[host] = self._clock()
+
+    @contextlib.asynccontextmanager
+    async def _download_slot(self, url: str) -> AsyncGenerator[None]:
+        """One of an Invintus host's ``INVINTUS_DOWNLOADS_PER_HOST``; anything else at once.
+
+        Waited for inside the command's deadline, never outside it: a wait the
+        deadline didn't bound could outlast the media reclaim idle, and a sibling
+        loop would take a command still running (#370).
+        """
+        host = (urlsplit(url).hostname or "").lower()
+        if not is_invintus(host):
+            yield
+            return
+        slot = self._download_slots.get(host)
+        if slot is None:
+            slot = self._download_slots[host] = asyncio.Semaphore(INVINTUS_DOWNLOADS_PER_HOST)
+        started = self._clock()
+        if slot.locked():
+            logger.info(
+                "waiting for an Invintus host's download slot",
+                extra={"host": host, "url": url[:200]},
+            )
+        async with slot:
+            if (waited := self._clock() - started) > 0.5:
+                logger.info(
+                    "took an Invintus host's download slot",
+                    extra={"host": host, "waited_seconds": round(waited, 1)},
+                )
+            yield
 
     def _stop_on(self, url: str, status: int) -> None:
         """Hold the host and refuse, if this answer is one that stops Invintus."""
@@ -433,7 +506,10 @@ class MediaFetcher:
 
     async def download(self, url: str, dest: Path, *, refuse_html: bool = False) -> Downloaded:
         """``url`` to ``dest``, hashed as it streams; ``FileFailed`` or ``TransientMediaError``."""
-        return await self._retrying(lambda: self._download_once(url, dest, refuse_html), url[:200])
+        async with self._download_slot(url):
+            return await self._retrying(
+                lambda: self._download_once(url, dest, refuse_html), url[:200]
+            )
 
     async def _download_once(self, url: str, dest: Path, refuse_html: bool) -> Downloaded:
         kept = await asyncio.to_thread(reuse_whole, url, dest)
@@ -479,15 +555,15 @@ class MediaFetcher:
             )
             if whole is not None and whole > self.max_bytes:
                 raise _too_large(final, whole, self.max_bytes)
-            self.ensure_room(dest.parent, remaining or 0)
-            validator = partial.validator if partial is not None else _validator(response)
-            resumable = validator is not None
-            await asyncio.to_thread(
-                _write_part_record, dest, url, validator, total if resumable else None
-            )
-            digest, size = await self._stream_to(
-                response, dest, final, offset=offset, resumable=resumable
-            )
+            with self.room(dest.parent, remaining or 0) as claim:
+                validator = partial.validator if partial is not None else _validator(response)
+                resumable = validator is not None
+                await asyncio.to_thread(
+                    _write_part_record, dest, url, validator, total if resumable else None
+                )
+                digest, size = await self._stream_to(
+                    response, dest, final, offset=offset, resumable=resumable, claim=claim
+                )
         except FileFailed:
             await asyncio.to_thread(drop_partial, dest)
             raise
@@ -504,17 +580,37 @@ class MediaFetcher:
             fetched_at=fetched_at,
         )
 
-    def ensure_room(self, directory: Path, needed: int) -> None:
-        """Transient unless ``directory``'s filesystem holds ``needed`` plus the reserve."""
+    @contextlib.contextmanager
+    def room(self, directory: Path, needed: int) -> Generator[Room]:
+        """Claim ``needed`` bytes of ``directory``'s filesystem until the block ends (#370).
+
+        Transient unless free space, less the reserve and less what every other claim
+        has yet to write, holds ``needed``. Checked and claimed with no ``await``
+        between, so two commands can't both take the last of it.
+        """
         free = shutil.disk_usage(directory).free
-        if free - self._reserve < needed:
+        owed = sum(claim.remaining for claim in self._claims)
+        if free - self._reserve - owed < needed:
             raise TransientMediaError(
-                f"scratch has {free} bytes free; this file needs {needed} plus the "
-                f"{self._reserve}-byte reserve"
+                f"scratch has {free} bytes free, {owed} of them claimed by work in flight; "
+                f"this needs {needed} plus the {self._reserve}-byte reserve"
             )
+        claim = Room(needed)
+        self._claims.add(claim)
+        try:
+            yield claim
+        finally:
+            self._claims.discard(claim)
 
     async def _stream_to(
-        self, response: httpx.Response, dest: Path, url: str, *, offset: int, resumable: bool
+        self,
+        response: httpx.Response,
+        dest: Path,
+        url: str,
+        *,
+        offset: int,
+        resumable: bool,
+        claim: Room | None = None,
     ) -> tuple[str, int]:
         """The body onto ``<dest>.part`` from ``offset``; the digest is of the whole file.
 
@@ -534,6 +630,8 @@ class MediaFetcher:
                             raise _too_large(url, size, self.max_bytes, observed=True)
                         digest.update(chunk)
                         await asyncio.to_thread(out.write, chunk)
+                        if claim is not None:
+                            claim.wrote(size - offset)
                 except httpx.TransportError as exc:
                     raise _Retryable(f"{url[:200]}: the body broke off: {exc}") from exc
         except (_Retryable, asyncio.CancelledError):

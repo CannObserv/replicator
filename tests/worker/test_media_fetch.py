@@ -7,11 +7,13 @@ destination guard runs exactly as in production; the resolver is faked.
 import asyncio
 import hashlib
 import json
+import time
 
 import httpx
 import pytest
 
 from src.core.errors import MediaReason, PermanentMediaError, TransientMediaError
+from src.worker import media_fetch
 from src.worker.egress import DestinationGuard, GuardedTransport, blocked_networks
 from src.worker.media_fetch import (
     INVINTUS_API_URL,
@@ -776,7 +778,13 @@ async def test_room_is_asked_for_the_remainder_only(tmp_path, monkeypatch):
     _partial(dest)
     fetcher = _fetcher(tmp_path, _range_answer)
     asked = []
-    monkeypatch.setattr(fetcher, "ensure_room", lambda directory, needed: asked.append(needed))
+    real_room = fetcher.room
+
+    def room(directory, needed):
+        asked.append(needed)
+        return real_room(directory, needed)
+
+    monkeypatch.setattr(fetcher, "room", room)
 
     await fetcher.download("https://example.org/a.mp4", dest)
 
@@ -878,3 +886,215 @@ async def test_a_whole_file_whose_bytes_changed_is_fetched_again(tmp_path):
 
     assert calls == [1]
     assert got.sha256 == hashlib.sha256(BODY).hexdigest()
+
+
+# More than one command at a time (#370): one fetcher, N media loops.
+
+
+def _concurrent_fetcher(tmp_path, handler, *, pacer=None, reserve=0):
+    """A fetcher that really sleeps, so concurrent waits overlap as they do live."""
+    transport = GuardedTransport(
+        httpx.MockTransport(handler), blocked=blocked_networks(None), resolve=_public
+    )
+    return MediaFetcher(
+        client=httpx.AsyncClient(transport=transport, follow_redirects=False),
+        pacer=pacer or HostPacer(0.0),
+        holds=HoldBook(tmp_path / "holds"),
+        guard=DestinationGuard(blocked=blocked_networks(None), resolve=_public),
+        max_bytes=10**8,
+        disk_reserve_bytes=reserve,
+        stop=asyncio.Event(),
+        retry_delays=(),
+    )
+
+
+def _gaps(stamps):
+    stamps = sorted(stamps)
+    return [b - a for a, b in zip(stamps, stamps[1:], strict=False)]
+
+
+# Clock jitter between the loop's timer and the stamp the handler takes.
+_SLACK = 0.005
+
+
+async def test_concurrent_invintus_lookups_keep_the_one_second_floor(tmp_path, monkeypatch):
+    """Finding 1: two commands that wait together must not send together."""
+    monkeypatch.setattr(media_fetch, "INVINTUS_INTERVAL_SECONDS", 0.05)
+    sent = []
+
+    def handler(request):
+        sent.append(time.monotonic())
+        return httpx.Response(200, json={"data": {"eventStatus": "published"}})
+
+    fetcher = _concurrent_fetcher(tmp_path, handler)
+    lookups = [fetcher.resolve_invintus(Invintus(client_id=1, event_id=str(i))) for i in range(4)]
+    await asyncio.gather(*lookups, return_exceptions=True)
+
+    assert len(sent) == 4
+    assert min(_gaps(sent)) >= 0.05 - _SLACK
+
+
+async def test_concurrent_requests_to_one_host_keep_its_pacer_interval(tmp_path):
+    """Finding 1's other half: past three waiting rounds, a request went out unchecked."""
+    sent = []
+
+    def handler(request):
+        sent.append(time.monotonic())
+        return httpx.Response(200, content=b"x")
+
+    fetcher = _concurrent_fetcher(tmp_path, handler, pacer=HostPacer(0.04))
+    await asyncio.gather(
+        *(fetcher.download(f"https://example.org/{i}.mp4", tmp_path / f"f{i}") for i in range(6))
+    )
+
+    assert len(sent) == 6
+    assert min(_gaps(sent)) >= 0.04 - _SLACK
+
+
+class _Held:
+    """Bodies that stream one chunk, then wait to be released, per request path."""
+
+    def __init__(self, size=100):
+        self.size = size
+        self.release: dict[str, asyncio.Event] = {}
+        self.started: list[str] = []
+
+    def __call__(self, request):
+        path = request.url.path
+        self.started.append(f"{request.url.host}{path}")
+        gate = self.release.setdefault(path, asyncio.Event())
+
+        async def body():
+            yield b"x" * (self.size // 2)
+            await gate.wait()
+            yield b"x" * (self.size - self.size // 2)
+
+        return httpx.Response(200, content=body(), headers={"content-length": str(self.size)})
+
+    def finish(self, path):
+        self.release.setdefault(path, asyncio.Event()).set()
+
+
+async def _until(condition):
+    async with asyncio.timeout(2.0):
+        while not condition():  # noqa: ASYNC110 — a test's poll of another task's progress
+            await asyncio.sleep(0.005)
+
+
+async def test_one_invintus_download_at_a_time_per_host(tmp_path, monkeypatch):
+    """Finding 2: N long connections to m-download are not what archiver#410 agreed."""
+    monkeypatch.setattr(media_fetch, "INVINTUS_INTERVAL_SECONDS", 0.0)
+    origin = _Held()
+    fetcher = _concurrent_fetcher(tmp_path, origin)
+    first = asyncio.ensure_future(
+        fetcher.download("https://m-download.invintus.com/1/a.mp4", tmp_path / "a")
+    )
+    second = asyncio.ensure_future(
+        fetcher.download("https://m-download.invintus.com/1/b.mp4", tmp_path / "b")
+    )
+    await _until(lambda: len(origin.started) >= 1)
+    await asyncio.sleep(0.05)
+
+    assert origin.started == ["m-download.invintus.com/1/a.mp4"]
+    origin.finish("/1/a.mp4")
+    await first
+    await _until(lambda: len(origin.started) == 2)
+    origin.finish("/1/b.mp4")
+    await second
+
+
+async def test_other_hosts_download_concurrently(tmp_path):
+    """YouTube and plain HTTP take N: only Invintus is capped."""
+    origin = _Held()
+    fetcher = _concurrent_fetcher(tmp_path, origin)
+    downloads = [
+        asyncio.ensure_future(fetcher.download(f"https://example.org/{n}.mp4", tmp_path / n))
+        for n in ("a", "b")
+    ]
+
+    await _until(lambda: len(origin.started) == 2)
+    origin.finish("/a.mp4")
+    origin.finish("/b.mp4")
+    await asyncio.gather(*downloads)
+
+
+async def test_a_hold_one_command_sets_refuses_the_other_s_next_request(tmp_path, monkeypatch):
+    """Finding 2: the queued download asks nothing of a host the first one held."""
+    monkeypatch.setattr(media_fetch, "INVINTUS_INTERVAL_SECONDS", 0.0)
+    asked = []
+
+    def handler(request):
+        asked.append(request.url.path)
+        return httpx.Response(429)
+
+    fetcher = _concurrent_fetcher(tmp_path, handler)
+    results = await asyncio.gather(
+        fetcher.download("https://m-download.invintus.com/1/a.mp4", tmp_path / "a"),
+        fetcher.download("https://m-download.invintus.com/1/b.mp4", tmp_path / "b"),
+        return_exceptions=True,
+    )
+
+    assert len(asked) == 1
+    assert all(isinstance(r, FileFailed) for r in results)
+    assert {r.reason for r in results} == {MediaReason.ORIGIN_REFUSED}
+
+
+def _free_disk(monkeypatch, free_of):
+    """``shutil.disk_usage`` answering ``free_of()`` free bytes, as statvfs would."""
+
+    class Usage:
+        def __init__(self):
+            self.free = free_of()
+
+    monkeypatch.setattr(media_fetch.shutil, "disk_usage", lambda path: Usage())
+
+
+async def test_two_downloads_cannot_both_take_room_only_one_fits(tmp_path, monkeypatch):
+    """Finding 3: the second check sees the first's reservation, not the same free space."""
+    _free_disk(monkeypatch, lambda: 150)
+    origin = _Held(size=100)
+    fetcher = _concurrent_fetcher(tmp_path, origin)
+    first = asyncio.ensure_future(fetcher.download("https://example.org/a.mp4", tmp_path / "a"))
+    await _until(lambda: len(origin.started) == 1)
+
+    # Bounded: without a ledger the second download starts and waits on its body.
+    with pytest.raises(TransientMediaError, match="scratch"):
+        async with asyncio.timeout(2.0):
+            await fetcher.download("https://example.org/b.mp4", tmp_path / "b")
+
+    origin.finish("/a.mp4")
+    await first
+    # Released with the file: the next one fits again.
+    origin.finish("/c.mp4")
+    await fetcher.download("https://example.org/c.mp4", tmp_path / "c")
+
+
+async def test_a_reservation_shrinks_as_its_bytes_land(tmp_path, monkeypatch):
+    """Bytes on disk are statvfs's to count; the ledger holds only what is still to come."""
+    part = tmp_path / "a.part"
+    mib = 1024 * 1024
+    _free_disk(monkeypatch, lambda: 4 * mib - (part.stat().st_size if part.exists() else 0))
+    # Whole 1 MiB chunks, the size the stream is written in, so what arrived is on disk.
+    origin = _Held(size=2 * mib)
+    fetcher = _concurrent_fetcher(tmp_path, origin)
+    first = asyncio.ensure_future(fetcher.download("https://example.org/a.mp4", tmp_path / "a"))
+    await _until(lambda: part.exists() and part.stat().st_size == mib)
+
+    # 4 MiB - 1 on disk - 1 still owed = 2 MiB: room for exactly this one.
+    with fetcher.room(tmp_path, 2 * mib):
+        pass
+
+    origin.finish("/a.mp4")
+    await first
+
+
+def test_room_is_held_until_released(tmp_path, monkeypatch):
+    """An encode's estimate is held for the encode, then given back (Finding 3)."""
+    _free_disk(monkeypatch, lambda: 100)
+    fetcher = _concurrent_fetcher(tmp_path, lambda r: httpx.Response(200))
+
+    with fetcher.room(tmp_path, 60):
+        with pytest.raises(TransientMediaError, match="scratch"), fetcher.room(tmp_path, 60):
+            pass
+    with fetcher.room(tmp_path, 60):
+        pass
