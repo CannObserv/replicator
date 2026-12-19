@@ -522,7 +522,10 @@ def resolve_consumer_name(group: str, slot: int = 1) -> str:
     The ``-1`` is a slot, not decoration: the unit runs exactly one worker, so a
     pid would carry no information a log line does not. A multi-consumer
     deployment assigns ``-2`` upward via ``REPLICATOR_CONSUMER_NAME``. The media
-    loops are the one in-process exception (#370): ``slot`` numbers them.
+    loops are the one in-process exception (#370): ``slot`` numbers them, so in the
+    media group ``-1``..``-N`` are this worker's own, and a second worker's
+    ``REPLICATOR_MEDIA_CONSUMER_NAME`` must be none of them or the two share a
+    pending list (CR 5).
     """
     return f"{group.replace('.', '-')}-{slot}"
 
