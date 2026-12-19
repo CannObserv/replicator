@@ -19,6 +19,7 @@ import shutil
 import signal
 import ssl
 import stat
+import time
 from collections.abc import Awaitable, Callable, Coroutine
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -73,10 +74,11 @@ from src.worker.loop import (
     MEDIA_SPEC,
     PERSIST_SPEC,
     REPLICATE_SPEC,
+    OwnPending,
     retry_at_boot,
     run_loop,
 )
-from src.worker.media import Analysis, Tools, build_media_handler
+from src.worker.media import STARTED_MARKER, Analysis, Tools, build_media_handler
 from src.worker.media_fetch import HoldBook, MediaFetcher
 from src.worker.media_reporter import build_media_publisher, build_media_reporter
 from src.worker.media_store import ChunkedWriter, Copier, SeedIndex
@@ -807,14 +809,37 @@ def load_media_seed(settings: Settings) -> SeedIndex:
         return SeedIndex({})
 
 
-def prepare_media_scratch(settings: Settings, keep: tuple[Path, ...]) -> Path:
-    """Empty the media scratch directory a crash may have left full, and make it (#362).
+def scratch_reap_seconds(settings: Settings) -> float:
+    """How old a command's scratch must be before boot reaps it (#371).
 
-    A stop deletes its own command's scratch, but a SIGKILL or an OOM does not, and a
-    6 GiB leftover is most of the disk reserve. Everything in it is a command's work in
-    progress, which the reclaim redoes. **Refused if it holds anything ``keep`` names**
-    (the blob tree, the holds): a mis-set ``REPLICATOR_MEDIA_SCRATCH_DIR`` must never
-    become a wipe of what the worker keeps.
+    A delivery runs at most ``REPLICATOR_MEDIA_MAX_SECONDS``, and a command left
+    pending is handed back within ``REPLICATOR_MEDIA_CLAIM_MIN_IDLE_MS`` of its last
+    delivery, so a directory whose last delivery began longer ago than both has no
+    resume coming here: 8 h 10 m by default.
+    """
+    return settings.media_max_seconds + settings.media_claim_min_idle_ms / 1000
+
+
+def _last_started(directory: Path) -> float:
+    """When a command's last delivery began: its marker, else the directory itself."""
+    try:
+        return (directory / STARTED_MARKER).stat().st_mtime
+    except FileNotFoundError:
+        return directory.stat().st_mtime
+
+
+def prepare_media_scratch(
+    settings: Settings, keep: tuple[Path, ...], *, now: Callable[[], float] = time.time
+) -> Path:
+    """Reap the media scratch a crash or a stop left past its bound, and make it (#362, #371).
+
+    A stop keeps its command's directory for a resume (#371), and a SIGKILL or an
+    OOM keeps it too; the media loop's boot pass hands the command back at once. A
+    directory whose last delivery began before ``scratch_reap_seconds`` has no
+    resume coming, and anything that is not a command directory is never one:
+    both are deleted. **Refused if it holds anything ``keep`` names** (the blob
+    tree, the holds): a mis-set ``REPLICATOR_MEDIA_SCRATCH_DIR`` must never become a
+    reap of what the worker keeps.
     """
     scratch = settings.media_scratch_dir.resolve()
     for kept in keep:
@@ -822,15 +847,20 @@ def prepare_media_scratch(settings: Settings, keep: tuple[Path, ...]) -> Path:
         if kept == scratch or scratch in kept.parents:
             raise ValueError(
                 f"REPLICATOR_MEDIA_SCRATCH_DIR={scratch} holds {kept}; "
-                "boot wipes the scratch directory, so it must hold nothing else"
+                "boot reaps the scratch directory, so it must hold nothing else"
             )
+    oldest = now() - scratch_reap_seconds(settings)
+    reaped = resumable = 0
     try:
         if scratch.exists():
             for entry in scratch.iterdir():
-                if entry.is_dir() and not entry.is_symlink():
-                    shutil.rmtree(entry)
-                else:
+                if not entry.is_dir() or entry.is_symlink():
                     entry.unlink()
+                elif _last_started(entry) < oldest:
+                    shutil.rmtree(entry)
+                    reaped += 1
+                else:
+                    resumable += 1
         ensure_directory(scratch)
     except OSError as exc:
         logger.error(
@@ -838,6 +868,11 @@ def prepare_media_scratch(settings: Settings, keep: tuple[Path, ...]) -> Path:
             extra={"media_scratch_dir": str(scratch), "errno": exc.errno},
         )
         raise
+    if reaped or resumable:
+        logger.info(
+            "reaped the media scratch",
+            extra={"reaped": reaped, "kept_for_a_resume": resumable},
+        )
     return scratch
 
 
@@ -1607,6 +1642,13 @@ async def run(
                         reporter=build_media_reporter(client=client),
                         spec=MEDIA_SPEC,
                         stop=stop,
+                        # Its own abandoned command first, with its kept scratch (#371).
+                        own_pending=OwnPending(
+                            client=client,
+                            topic=media_topic,
+                            group=settings.media_consumer_group,
+                            consumer=media_consumer_name,
+                        ),
                     )
                 ]
             ),

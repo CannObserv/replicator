@@ -37,6 +37,7 @@ from typing import Protocol
 
 from co_core.effects.bus import BusMessage, PoisonFrame
 from co_core.pure.adapters.bus import streams
+from co_core.pure.adapters.bus.envelope import from_wire
 from co_core.pure.adapters.bus.exceptions import BusMessageAnomaly
 from co_core.pure.models.changes import (
     ContentCaptureCommand,
@@ -856,8 +857,10 @@ async def _delivery_count(client: Redis, message: BusMessage, *, group: str) -> 
     """How many times this entry has been delivered, per the broker's own PEL.
 
     XPENDING is the source of truth — no side counter to keep, expire, or
-    reconcile. Note it only advances on a claim_stale reclaim (a ``>`` read never
-    redelivers), which is what makes the ceiling a bound in time.
+    reconcile. Note it advances only on a redelivery — a claim_stale reclaim, or
+    the media loop's boot pass over its own history (``OwnPending``, #371; measured
+    on valkey 7.2.14) — never on a ``>`` read, which is what makes the ceiling a
+    bound in time.
 
     **The broker has to grant it, and until 2026-09-22 did not** (#103,
     broker#39). The grant was built from ``MONITOR`` captures, and this read runs
@@ -1209,6 +1212,69 @@ class PollCadence:
 
     stream_owed: bool = False
     reclaim_from: str = PEL_HEAD
+    # The boot pass over this consumer's own history, until it runs dry (#371).
+    own_pending: "OwnPending | None" = None
+
+
+@dataclass(slots=True)
+class OwnPending:
+    """This consumer's own pending entries, each read once, before anything else (#371).
+
+    **Media's alone.** A stop leaves a media command pending on this consumer with its
+    scratch kept for a resume, and the reclaim would not hand it back for
+    ``REPLICATOR_MEDIA_CLAIM_MIN_IDLE_MS`` (4 h 10 m) while ``>`` handed out new ones
+    onto the same disk. ``XREADGROUP … <id>`` reads this consumer's history instead:
+    the abandoned command resumes at once. The other loops' handlers are seconds
+    long, and their recovery stays ``claim_stale``'s.
+
+    **A walk, not a re-read of ``0``.** The cursor moves past every entry read, so
+    an entry that fails transiently again is left to the reclaim rather than handed
+    back every poll (#98's starvation). The pass ends at the first empty reply.
+
+    **A history read is a delivery** (valkey 7.2.14): it advances
+    ``times_delivered`` and resets the idle clock, as a reclaim does. co-core-aio's
+    ``read`` hardcodes ``>``, so the read is here, decoded with its ``from_wire``.
+    A trimmed entry reads back as ``(id, {})`` and is dead-lettered with no fields,
+    as ``dead_letter_anomaly`` does for one.
+    """
+
+    client: Redis
+    topic: str
+    group: str
+    consumer: str
+    after: str = PEL_HEAD
+    resumed: int = 0
+
+    async def take(self, consumer: AsyncBusConsumer) -> list[BusMessage] | None:
+        """The next entry of the history, ``[]`` for one routed away, ``None`` at its end."""
+        response = await self.client.xreadgroup(
+            self.group, self.consumer, {self.topic: self.after}, count=1
+        )
+        entries = response[0][1] if response else []
+        if not entries:
+            return None
+        raw_id, raw_fields = entries[0]
+        message_id = _as_str(raw_id)
+        self.after = message_id
+        fields = {_as_str(k): _as_str(v) for k, v in (raw_fields or {}).items()}
+        try:
+            message = from_wire(fields, topic=self.topic, message_id=message_id)
+        except BusMessageAnomaly as exc:
+            await _dead_letter(
+                consumer,
+                message_id,
+                fields,
+                label=self.topic,
+                reason="frame failed to decode" if fields else f"frame failed to decode: {exc}",
+                detail={"anomaly": type(exc).__name__, "recovered_fields": bool(fields)},
+            )
+            return []
+        self.resumed += 1
+        logger.info(
+            "resuming a command this consumer left pending",
+            extra={"stream": self.topic, "group": self.group, "message_id": message_id},
+        )
+        return [message]
 
 
 async def claim_once(
@@ -1336,6 +1402,15 @@ async def poll_once(
     same poll, so paying it costs a round trip rather than ``read_block_ms`` on
     every retry.
     """
+    if cadence is not None and cadence.own_pending is not None:
+        resumed = await cadence.own_pending.take(consumer)
+        if resumed is not None:
+            return resumed
+        logger.info(
+            "read this consumer's own pending entries",
+            extra={"group": group, "resumed": cadence.own_pending.resumed},
+        )
+        cadence.own_pending = None
     if cadence is not None and cadence.stream_owed:
         fresh = await _read(client, consumer, block_ms=None)
         # Cleared only once the read has answered: a broker that refused it has
@@ -1396,8 +1471,12 @@ async def run_loop[C: Command, R: Report](
     reporter: FailureReporter[R],
     spec: CommandSpec[C, R],
     stop: asyncio.Event,
+    own_pending: OwnPending | None = None,
 ) -> None:
     """Poll and dispatch until ``stop`` is set.
+
+    ``own_pending``, media's alone (#371), reads this consumer's own pending entries
+    before anything else, once.
 
     A failing *message* is decided by ``process_message``; a failing *cycle* —
     the broker refusing a read, an ack, or a DLQ write — is this loop's problem.
@@ -1411,7 +1490,7 @@ async def run_loop[C: Command, R: Report](
     frame that sees both (#98).
     """
     consecutive_failures = 0
-    cadence = PollCadence()
+    cadence = PollCadence(own_pending=own_pending)
     while not stop.is_set():
         # Bound before the try: the read below is only valid by the except
         # branch always continuing, and a future branch that falls through

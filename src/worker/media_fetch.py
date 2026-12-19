@@ -11,6 +11,16 @@ announced, and enforced while streaming. A file past it is abandoned and deleted
 announced size plus ``REPLICATOR_MEDIA_DISK_RESERVE_BYTES``. A shortfall is
 transient: the command waits for room, nothing closes.
 
+**A download survives a stop** (#371). The body streams to ``<name>.part`` beside a
+record of its URL and validator (``<name>.part.json``); a finished file is renamed to
+``<name>`` beside a record of its digest (``<name>.json``). The next delivery re-hashes
+a finished file instead of fetching it, and resumes a partial with ``Range`` and
+``If-Range``, appending only to a ``206`` whose ``Content-Range`` starts at the kept
+size and whose strong ``ETag`` (else ``Last-Modified``) is the recorded one. Anything
+else restarts the file, so two encodes TVW published under one eventID (cli#1576) are
+never spliced. The sha256 is always of the whole file. A file that fails
+(``FileFailed``) takes its partial with it.
+
 **Invintus is the operator's politeness** (archiver#410 §7):
 
 - at most one request a second to each Invintus host, whatever the fetch policy says;
@@ -107,6 +117,10 @@ class FileFailed(Exception):
 
 class _Retryable(Exception):
     """A failure worth another attempt: a 5xx, 408, a non-Invintus 429, a dropped socket."""
+
+
+class _Restart(Exception):
+    """The origin would not continue the kept partial: drop it and fetch from zero."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -360,15 +374,21 @@ class MediaFetcher:
         url: str,
         *,
         first_hop_headers: Mapping[str, str] | None = None,
+        every_hop_headers: Mapping[str, str] | None = None,
         **kwargs: object,
     ) -> tuple[str, httpx.Response]:
         """Follow redirects hop by hop; return the final URL and its (streaming) response.
 
         ``first_hop_headers`` go to ``url``, and on while a redirect stays https on its host.
+        ``every_hop_headers`` (a resume's ``Range``, never a credential) go to every hop.
         """
         # Identity: the digest is of the file, and a compressed transfer would only be
         # decoded again on the way to disk.
-        base = {"user-agent": USER_AGENT, "accept-encoding": "identity"}
+        base = {
+            "user-agent": USER_AGENT,
+            "accept-encoding": "identity",
+            **(every_hop_headers or {}),
+        }
         keyed = {**(first_hop_headers or {}), **base}
         first = urlsplit(url)
         headers = keyed
@@ -416,8 +436,27 @@ class MediaFetcher:
         return await self._retrying(lambda: self._download_once(url, dest, refuse_html), url[:200])
 
     async def _download_once(self, url: str, dest: Path, refuse_html: bool) -> Downloaded:
-        final, response = await self._open("GET", url)
+        kept = await asyncio.to_thread(reuse_whole, url, dest)
+        if kept is not None:
+            return kept
         try:
+            return await self._fetch_to(url, dest, refuse_html, await _resumable(url, dest))
+        except _Restart as why:
+            logger.warning(
+                "a media partial could not be continued; fetching it from zero",
+                extra={"url": url[:200], "why": str(why)},
+            )
+            await asyncio.to_thread(drop_partial, dest)
+            return await self._fetch_to(url, dest, refuse_html, None)
+
+    async def _fetch_to(
+        self, url: str, dest: Path, refuse_html: bool, partial: "_Partial | None"
+    ) -> Downloaded:
+        headers = None if partial is None else partial.request_headers()
+        final, response = await self._open("GET", url, every_hop_headers=headers)
+        try:
+            if partial is not None:
+                partial = partial.continued_by(response)
             self._classify_status(final, response)
             content_type = response.headers.get("content-type")
             if refuse_html and (content_type or "").split(";")[0].strip().lower() in (
@@ -428,20 +467,41 @@ class MediaFetcher:
                     f"{final[:200]} is a page, not a media file; no extractor here serves it",
                     reason=MediaReason.UNSUPPORTED_SOURCE,
                 )
-            announced = _announced(response)
-            if announced is not None and announced > self.max_bytes:
-                raise _too_large(final, announced, self.max_bytes)
-            self.ensure_room(dest.parent, announced or 0)
-            digest, size = await self._stream_to(response, dest, final)
+            remaining = _announced(response)
+            offset = 0 if partial is None else partial.kept
+            total = (
+                partial.total
+                if partial is not None
+                else (remaining if response.status_code == 200 else None)
+            )
+            whole = (
+                total if total is not None else (None if remaining is None else offset + remaining)
+            )
+            if whole is not None and whole > self.max_bytes:
+                raise _too_large(final, whole, self.max_bytes)
+            self.ensure_room(dest.parent, remaining or 0)
+            validator = partial.validator if partial is not None else _validator(response)
+            resumable = validator is not None
+            await asyncio.to_thread(
+                _write_part_record, dest, url, validator, total if resumable else None
+            )
+            digest, size = await self._stream_to(
+                response, dest, final, offset=offset, resumable=resumable
+            )
+        except FileFailed:
+            await asyncio.to_thread(drop_partial, dest)
+            raise
         finally:
             await response.aclose()
+        fetched_at = datetime.now(UTC)
+        await asyncio.to_thread(_finish, dest, url, final, digest, size, content_type, fetched_at)
         return Downloaded(
             url=final,
             path=dest,
             sha256=digest,
             size_bytes=size,
             content_type=content_type,
-            fetched_at=datetime.now(UTC),
+            fetched_at=fetched_at,
         )
 
     def ensure_room(self, directory: Path, needed: int) -> None:
@@ -453,11 +513,20 @@ class MediaFetcher:
                 f"{self._reserve}-byte reserve"
             )
 
-    async def _stream_to(self, response: httpx.Response, dest: Path, url: str) -> tuple[str, int]:
-        digest = hashlib.sha256()
-        size = 0
+    async def _stream_to(
+        self, response: httpx.Response, dest: Path, url: str, *, offset: int, resumable: bool
+    ) -> tuple[str, int]:
+        """The body onto ``<dest>.part`` from ``offset``; the digest is of the whole file.
+
+        The kept prefix is hashed before anything is appended, never trusted from the
+        run that wrote it. A stop's cancellation, or a body that broke off, keeps a
+        ``resumable`` partial; any other failure deletes it.
+        """
+        part = part_of(dest)
+        digest = await asyncio.to_thread(_hash_prefix, part, offset)
+        size = offset
         try:
-            with dest.open("wb") as out:
+            with part.open("ab" if offset else "wb") as out:
                 try:
                     async for chunk in response.aiter_bytes(_CHUNK):
                         size += len(chunk)
@@ -467,8 +536,12 @@ class MediaFetcher:
                         await asyncio.to_thread(out.write, chunk)
                 except httpx.TransportError as exc:
                     raise _Retryable(f"{url[:200]}: the body broke off: {exc}") from exc
+        except (_Retryable, asyncio.CancelledError):
+            if not resumable:
+                await asyncio.to_thread(drop_partial, dest)
+            raise
         except BaseException:
-            await asyncio.to_thread(dest.unlink, missing_ok=True)
+            await asyncio.to_thread(drop_partial, dest)
             raise
         return digest.hexdigest(), size
 
@@ -531,6 +604,228 @@ class MediaFetcher:
                 reason=MediaReason.EXTRACTOR_FAILED,
             )
         return InvintusMedia(video_url=None if root is None else f"{root}.mp4", audio_url=audio_url)
+
+
+# Scratch files (#371): where a download's partial, its record and a whole file's record live.
+
+
+def part_of(dest: Path) -> Path:
+    """Where ``dest`` grows until it is whole."""
+    return dest.with_name(f"{dest.name}.part")
+
+
+def part_record_of(dest: Path) -> Path:
+    """What a partial was fetched as: its URL, its validator and the whole file's size."""
+    return dest.with_name(f"{dest.name}.part.json")
+
+
+def record_of(dest: Path) -> Path:
+    """What a whole file is: its URL, digest, size, type and when its last byte arrived."""
+    return dest.with_name(f"{dest.name}.json")
+
+
+def write_json(path: Path, record: Mapping[str, object]) -> None:
+    """``record`` at ``path``, whole or not at all."""
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(json.dumps(record), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def read_json(path: Path) -> dict | None:
+    """The record at ``path``, or ``None`` for one missing or unreadable."""
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def drop_partial(dest: Path) -> None:
+    """Forget ``dest``'s partial and its record."""
+    for path in (part_of(dest), part_record_of(dest)):
+        path.unlink(missing_ok=True)
+
+
+def drop_whole(dest: Path) -> None:
+    """Forget a whole file and its record."""
+    for path in (dest, record_of(dest)):
+        path.unlink(missing_ok=True)
+
+
+def hash_file(path: Path) -> tuple[str, int]:
+    """sha256 and size of ``path``, read in chunks."""
+    digest = hashlib.sha256()
+    size = 0
+    with path.open("rb") as f:
+        while chunk := f.read(_CHUNK):
+            digest.update(chunk)
+            size += len(chunk)
+    return digest.hexdigest(), size
+
+
+def _hash_prefix(part: Path, offset: int) -> "hashlib._Hash":
+    """A sha256 already fed the first ``offset`` bytes of ``part``, which is cut there."""
+    digest = hashlib.sha256()
+    if not offset:
+        return digest
+    with part.open("r+b") as f:
+        f.truncate(offset)
+        remaining = offset
+        while remaining and (chunk := f.read(min(_CHUNK, remaining))):
+            digest.update(chunk)
+            remaining -= len(chunk)
+    return digest
+
+
+def reuse_whole(url: str, dest: Path, **identity: object) -> Downloaded | None:
+    """A whole file an earlier delivery finished, re-hashed; ``None`` to fetch it.
+
+    Reused only when its record names ``url`` (and every ``identity`` field) and its
+    bytes still hash to the recorded digest. Anything else is deleted.
+    """
+    record = read_json(record_of(dest))
+    if record is None or not dest.is_file():
+        drop_whole(dest)
+        return None
+    if record.get("url") != url or any(record.get(k) != v for k, v in identity.items()):
+        drop_whole(dest)
+        return None
+    digest, size = hash_file(dest)
+    if digest != record.get("sha256") or size != record.get("size_bytes"):
+        logger.warning(
+            "a finished media file no longer matches its record; fetching it again",
+            extra={"url": url[:200], "path": str(dest)},
+        )
+        drop_whole(dest)
+        return None
+    try:
+        fetched_at = datetime.fromisoformat(str(record["fetched_at"]))
+    except (KeyError, ValueError):
+        drop_whole(dest)
+        return None
+    return Downloaded(
+        url=str(record.get("final_url") or url),
+        path=dest,
+        sha256=digest,
+        size_bytes=size,
+        content_type=record.get("content_type"),
+        fetched_at=fetched_at,
+    )
+
+
+def finish_whole(dest: Path, record: Mapping[str, object]) -> None:
+    """``<dest>.part`` becomes ``dest``, recorded."""
+    os.replace(part_of(dest), dest)
+    record_whole(dest, record)
+
+
+def record_whole(dest: Path, record: Mapping[str, object]) -> None:
+    """``dest`` is whole: record it, and forget its partial's record."""
+    write_json(record_of(dest), record)
+    part_record_of(dest).unlink(missing_ok=True)
+
+
+def _finish(
+    dest: Path,
+    url: str,
+    final: str,
+    digest: str,
+    size: int,
+    content_type: str | None,
+    fetched_at: datetime,
+) -> None:
+    finish_whole(
+        dest,
+        {
+            "url": url,
+            "final_url": final,
+            "sha256": digest,
+            "size_bytes": size,
+            "content_type": content_type,
+            "fetched_at": fetched_at.isoformat(),
+        },
+    )
+
+
+def _write_part_record(
+    dest: Path, url: str, validator: Mapping[str, str] | None, total: int | None
+) -> None:
+    if validator is None:
+        part_record_of(dest).unlink(missing_ok=True)
+        return
+    write_json(part_record_of(dest), {"url": url, "validator": dict(validator), "total": total})
+
+
+def _validator(response: httpx.Response) -> dict[str, str] | None:
+    """A strong ``ETag``, else ``Last-Modified``: what a resume must find unchanged."""
+    etag = response.headers.get("etag")
+    if etag and not etag.startswith("W/"):
+        return {"etag": etag}
+    modified = response.headers.get("last-modified")
+    return {"last_modified": modified} if modified else None
+
+
+_CONTENT_RANGE = re.compile(r"bytes (\d+)-(\d+)/(\d+|\*)\Z")
+
+
+@dataclass(frozen=True, slots=True)
+class _Partial:
+    """A kept partial an origin may continue."""
+
+    kept: int
+    validator: Mapping[str, str]
+    total: int | None
+
+    def request_headers(self) -> dict[str, str]:
+        value = self.validator.get("etag") or self.validator.get("last_modified") or ""
+        return {"range": f"bytes={self.kept}-", "if-range": value}
+
+    def continued_by(self, response: httpx.Response) -> "_Partial | None":
+        """This partial, if ``response`` continues it; ``None`` if it is a fresh 200.
+
+        ``_Restart`` for a 416, or a 206 at another offset, of another total, or under
+        another validator. Any other status is the caller's to classify.
+        """
+        status = response.status_code
+        if status == 200:
+            return None
+        if status == 416:
+            raise _Restart("the origin answered 416 to the kept range")
+        if status != 206:
+            return self
+        match = _CONTENT_RANGE.match(response.headers.get("content-range", ""))
+        if match is None or int(match.group(1)) != self.kept:
+            raise _Restart("a 206 that does not start at the kept size")
+        total = None if match.group(3) == "*" else int(match.group(3))
+        if self.total is not None and total != self.total:
+            raise _Restart(f"a 206 of {total} bytes, not the recorded {self.total}")
+        if _validator(response) != dict(self.validator):
+            raise _Restart("a 206 under another validator")
+        return _Partial(kept=self.kept, validator=self.validator, total=total or self.total)
+
+
+async def _resumable(url: str, dest: Path) -> _Partial | None:
+    """The kept partial for ``url``, or ``None`` (and nothing kept) when there is none to use."""
+
+    def look() -> _Partial | None:
+        part = part_of(dest)
+        record = read_json(part_record_of(dest))
+        size = part.stat().st_size if part.is_file() else 0
+        validator = None if record is None else record.get("validator")
+        total = None if record is None else record.get("total")
+        if (
+            size < 1
+            or record is None
+            or record.get("url") != url
+            or not isinstance(validator, dict)
+            or not (validator.get("etag") or validator.get("last_modified"))
+            or not (total is None or (isinstance(total, int) and size < total))
+        ):
+            drop_partial(dest)
+            return None
+        return _Partial(kept=size, validator=validator, total=total)
+
+    return await asyncio.to_thread(look)
 
 
 def _announced(response: httpx.Response) -> int | None:

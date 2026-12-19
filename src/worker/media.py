@@ -19,10 +19,14 @@ The shape is archiver#410's decision (§§2–7), as co-core 0.54.10 built it (#
    ``media_failed`` carrying the outputs. Both are the handler's to publish, so the
    loop acks either way; a refusal in step 1 is the loop's ``PermanentError`` path.
 
-**A stop abandons the command.** The work runs as a task raced against the stop
-event: on a stop it is cancelled, its subprocesses killed, its scratch deleted, and
-the entry left pending with no fact. **The deadline closes it**: outputs not stored by
-then fail ``deadline_exceeded``, and the fact is published as above.
+**A stop abandons the command, and keeps its scratch** (#371). The work runs as a
+task raced against the stop event: on a stop it is cancelled, its subprocesses
+killed, and the entry left pending with no fact. Its scratch directory stays for the
+next delivery, which the media loop's boot pass makes immediate: whole files are
+re-hashed instead of fetched, partials resume, an upload resumes its session.
+Published, the fact clears the directory; a transient failure with no stop clears it
+too, since its reclaim is hours away. **The deadline closes it**: outputs not stored
+by then fail ``deadline_exceeded``, and the fact is published as above.
 """
 
 import asyncio
@@ -80,6 +84,9 @@ from src.worker.replicate import validate_destination
 logger = get_logger(__name__)
 
 STORED, FAILED, NOT_APPLICABLE = "stored", "failed", "not_applicable"
+# Touched in a command's scratch directory as each delivery begins: what boot's reap
+# ages it by (#371).
+STARTED_MARKER = ".started"
 _SAFE_DIR = re.compile(r"[^A-Za-z0-9_.-]")
 
 
@@ -226,20 +233,34 @@ def build_media_handler(
                 "can't be fetched",
                 reason=MediaReason.ALIAS_UNKNOWN,
             )
-        workdir = scratch_dir / _SAFE_DIR.sub("_", command.command_id)[:120]
-        shutil.rmtree(workdir, ignore_errors=True)
-        workdir.mkdir(parents=True, exist_ok=True)
+        # Never emptied on entry: what a stopped delivery kept is this one's head start.
+        workdir = await asyncio.to_thread(
+            _open_workdir, scratch_dir / _SAFE_DIR.sub("_", command.command_id)[:120]
+        )
         outcome = MediaOutcome(tools=await tool_versions())
         results: dict[str, OutputResult] = {}
         run = _Run(fetcher, tools, analysis, destination, workdir, outputs, outcome, results)
+        keep = False
         try:
             await _race_stop(run.go(source), stop, deadline_seconds)
         except _DeadlinePassed:
             logger.warning(
                 "a media command reached its deadline", extra={"command_id": command.command_id}
             )
+        except asyncio.CancelledError:
+            keep = True
+            raise
+        except TransientMediaError:
+            keep = stop.is_set()
+            raise
         finally:
-            shutil.rmtree(workdir, ignore_errors=True)
+            if keep:
+                logger.info(
+                    "kept a stopped media command's scratch for its next delivery",
+                    extra={"command_id": command.command_id},
+                )
+            else:
+                await asyncio.to_thread(shutil.rmtree, workdir, ignore_errors=True)
         detail = f"REPLICATOR_MEDIA_MAX_SECONDS ({deadline_seconds:g} s) passed first"
         outcome.outputs = [
             results.get(o) or _failed(o, MediaReason.DEADLINE_EXCEEDED, detail) for o in outputs
@@ -257,6 +278,18 @@ def build_media_handler(
         )
 
     return handle
+
+
+def _open_workdir(workdir: Path) -> Path:
+    """The command's directory, 0700, its delivery marker touched (#371).
+
+    0700 because an upload session kept in it authorizes that upload by itself. The
+    marker is what boot's reap ages the directory by.
+    """
+    workdir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    workdir.chmod(0o700)
+    (workdir / STARTED_MARKER).touch()
+    return workdir
 
 
 # How long a stop or the deadline waits for cancelled work to unwind. ``run_tool``
@@ -593,7 +626,11 @@ class _Run:
         key = f"{self.destination.keys[output]}-{digests.sha256}.{extension}"
         try:
             written = await self.destination.writer.write_if_absent(
-                key, path, content_type=media_type, digests=digests
+                key,
+                path,
+                content_type=media_type,
+                digests=digests,
+                session_file=path.with_name(f"{path.name}.upload.json"),
             )
         except FileFailed as exc:
             self._set(_from_file_failure(output, exc))

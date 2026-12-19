@@ -76,7 +76,8 @@ six extensions (`mp4`, `webm`, `mkv`, `mp3`, `m4a`, `ogg`), are kept. Any other 
 
 **The fact.** `fetched[]` lists each file fetched: `url`, `via` (`invintus`, `youtube` or `http`),
 `sha256`, `size_bytes`, `media_type`, `container_start_us` and `duration_us` (integer µs from
-ffprobe, nullable, and a start may be negative) and `fetched_at`. `outputs[]` gives one result
+ffprobe, nullable, and a start may be negative) and `fetched_at`, when the file's last byte
+arrived: for a file a stopped delivery finished, that earlier delivery's time. `outputs[]` gives one result
 per output asked: `stored` with `content_fingerprint`, `uri`, `public_url`, `media_type`,
 `size_bytes`, `source_sha256` and `method`; or `failed` / `not_applicable` with `reason`,
 `detail` and `status_code`. `method` is `fetched`, `remux`, `stream_copy`, `encoded` or
@@ -98,8 +99,9 @@ and re-trimmed archived events under the same eventID (cli#1576).
 
 The rest: `REPLICATOR_MEDIA_ENABLED` (off), `REPLICATOR_MEDIA_CONSUMER_GROUP` / `_NAME`
 (`replicator.media`, `replicator-media-1`), `REPLICATOR_MEDIA_SCRATCH_DIR`
-(`/var/lib/replicator/media`, emptied at boot, refused if it holds the blob tree, the holds or the
-seed index), `REPLICATOR_MEDIA_HOLDS_DIR` (`/var/lib/replicator/media-holds`) and
+(`/var/lib/replicator/media`, refused if it holds the blob tree, the holds or the seed index; boot
+reaps a command's directory once its last delivery began more than `REPLICATOR_MEDIA_MAX_SECONDS`
+plus `REPLICATOR_MEDIA_CLAIM_MIN_IDLE_MS` ago, 8 h 10 m by default), `REPLICATOR_MEDIA_HOLDS_DIR` (`/var/lib/replicator/media-holds`) and
 `REPLICATOR_MEDIA_SEED_INDEX_FILE` (unset: every analysis copy encoded; an index that won't load
 is logged and treated as empty). Enabling needs `REPLICATOR_PERMANENT_BUCKET`, where the analysis
 copy lands.
@@ -116,7 +118,7 @@ command cannot heartbeat its entry.
 
 **One command at a time per worker.** The loop is serial, so a 4-hour command holds the media
 loop, and only it, for 4 hours. Fetch, replicate, persist and capture run beside it. Parallelism
-is #370; a restart begins a command again from zero, and resuming is #371.
+is #370. A restart resumes the command it stopped (#371, below).
 
 ## What the issuer must do
 
@@ -125,8 +127,8 @@ is #370; a restart begins a command again from zero, and resuming is #371.
   `REPLICATOR_DEDUPE_TTL_SECONDS` once it has completed.
 - **MUST** name a destination whose `stems` match the kept outputs exactly, one stem per output.
 - **MUST** treat `fetched[].sha256` as the identity of the recording.
-- **MUST** re-issue on silence past the reaper horizon above: a stop abandons a command with no
-  fact, and the reclaim redoes it.
+- **MUST** re-issue on silence past the reaper horizon above: a stop leaves a command pending with
+  no fact, and the next boot or the reclaim resumes it.
 - **SHOULD** issue YouTube first: a channel can remove a video, while TVW can be fetched again from
   Invintus (archiver#410 §8).
 - **SHOULD NOT** ask for `audio_rendition` from YouTube or plain HTTP. It is `not_applicable`
@@ -214,16 +216,38 @@ ffmpeg (with libopus) and ffprobe come from apt (6.1.1 on co-replicator, 2026-12
 the host and never installed by a deploy. yt-dlp rides the release's venv, so a deploy updates it
 and Dependabot proposes the bumps.
 
-**A stop abandons a media command; it does not drain it.** The handler cancels the work, kills its
-subprocess group, deletes its scratch directory and leaves the entry pending for the reclaim. So
-the deadline is outside `TimeoutStopSec`'s budget. Inside it: one upload chunk in flight, or one
+**A stop abandons a media command; it does not drain it, and the next boot resumes it (#371).** The
+handler cancels the work, kills its subprocess group and leaves the entry pending, its scratch
+directory kept. At boot the media loop reads its own pending entries (`XREADGROUP … <id>`, one
+pass) before any new command, so the stopped command comes back at once rather than after the
+reclaim idle. That read counts as a delivery: it advances `times_delivered` (valkey 7.2.14), as a
+reclaim does. The next delivery re-hashes a finished file instead of fetching it, continues a
+partial, and resumes an upload's session:
+
+- **HTTP and Invintus** continue with `Range` and `If-Range`, appending only to a `206` that starts
+  at the kept size, of the recorded total, under the same strong `ETag` (else `Last-Modified`).
+  Anything else, a `416` included, restarts the file. TVW re-encodes under one eventID
+  (cli#1576), so two encodes are never spliced. Invintus is resolved again on every delivery.
+- **YouTube** runs `-J` again on every delivery, since the googlevideo URLs expire. A part
+  continues (`--part --continue`) only when the new plan names the same format id and exact
+  `filesize`; a format announced only approximately runs `--no-part`.
+- **Uploads** keep the resumable session URI in the command's directory, 0600 in a 0700
+  directory, deleted when final and never logged. It is bound to the file's md5.
+- **The sha256 is always of the whole file**, re-read, never carried from a partial run.
+
+A transient failure with no stop deletes the directory, as does a published fact: its reclaim is
+hours away, and kept scratch would sit beside new commands. A stop's worst case for one entry
+becomes about 8 h (a delivery, then the next in full). So the deadline is outside
+`TimeoutStopSec`'s budget. Inside it: one upload chunk in flight, or one
 Gate B adoption copy (`REPLICATOR_REPLICATE_WRITE_TIMEOUT_SECONDS`), alongside the other loops'
 drains.
 
 ## Charter check
 
 **Test 1:** every byte is content-addressed and rebuildable by re-fetch. The holds are host state
-an operator clears, not per-resource history. **Test 2:** the pacer, the holds, the disk reserve
+an operator clears, not per-resource history. A stopped command's kept scratch (#371) is a cache of
+the same bytes, rebuildable by re-fetch, reaped on a bound derived from the deadline and the
+reclaim idle; it records nothing about a resource beyond one command. **Test 2:** the pacer, the holds, the disk reserve
 and the egress guard are cross-command resources only the fetcher sees. **Test 3:**
 `info_source_id` and `info_item_rep_spec_id` are echoed, never read (`media_reporter.py` is on
 `DOMAIN_ECHO_MODULES`, `media.py` is not).

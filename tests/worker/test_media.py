@@ -9,6 +9,7 @@ the per-output fates, the keys, the deadline and the stop.
 import asyncio
 import hashlib
 import json
+import stat
 from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
@@ -21,7 +22,13 @@ from co_core.pure.models.changes import ContentMediaCommand, MediaDestination
 from src.core.errors import MediaReason, PermanentMediaError, TransientMediaError
 from src.worker.aliases import AliasBinding, AliasTable
 from src.worker.egress import DestinationGuard, GuardedTransport, blocked_networks
-from src.worker.media import Analysis, MediaOutcome, Tools, build_media_handler
+from src.worker.media import (
+    STARTED_MARKER,
+    Analysis,
+    MediaOutcome,
+    Tools,
+    build_media_handler,
+)
 from src.worker.media_fetch import HoldBook, MediaFetcher
 from src.worker.media_store import SeedIndex, Written
 from src.worker.media_tools import Probe, ToolError
@@ -121,8 +128,9 @@ class FakeWriter:
         self.bucket = bucket
         self.writes = {}
 
-    async def write_if_absent(self, name, path, *, content_type, digests):
+    async def write_if_absent(self, name, path, *, content_type, digests, session_file=None):
         self.writes[name] = (path.read_bytes(), content_type)
+        self.session_files = {**getattr(self, "session_files", {}), name: session_file}
         return Written(
             uri=f"gs://{self.bucket}/{name}",
             public_url=f"https://storage.googleapis.com/{self.bucket}/{name}",
@@ -583,7 +591,83 @@ async def test_a_stop_leaves_the_command_pending_with_no_fact(tmp_path):
     await stopper
 
     assert h.published == []
+    # Kept for the resume (#371): the boot pass hands the command back at once.
+    workdir = h.scratch / "01JMEDIA"
+    assert (workdir / "rendition.mp3").read_bytes() == MP3
+
+
+async def _stopped_mid_encode(h, command):
+    async def stop_soon():
+        await asyncio.sleep(0.1)
+        h.stop.set()
+
+    stopper = asyncio.create_task(stop_soon())
+    with pytest.raises(TransientMediaError, match="stopping"):
+        await h.handle(command)
+    await stopper
+
+
+async def test_a_redelivery_resumes_from_what_the_stop_kept(tmp_path):
+    """#371: the finished MP3 is re-hashed, not fetched; Invintus is asked again."""
+    h = Harness(tmp_path, tools=FakeTools(hang=True))
+    await _stopped_mid_encode(h, _command())
+    first = list(h.origin.requests)
+    h.origin.requests.clear()
+    h.tools.hang = False
+    h.stop.clear()
+
+    await h.handle(_command())
+
+    assert "GET m-download.invintus.com/9375922947/h4sh_audio.mp3" in first
+    assert h.origin.requests == [
+        "POST api.v3.invintus.com/v2/Event/getDetailed",
+        "GET m-download.invintus.com/9375922947/h4sh.mp4",
+    ]
+    assert h.by_output()["audio_rendition"].status == "stored"
+    assert not (h.scratch / "01JMEDIA").exists()  # a published fact clears it
+
+
+async def test_a_cancelled_handler_keeps_its_scratch(tmp_path):
+    h = Harness(tmp_path, tools=FakeTools(hang=True))
+    task = asyncio.create_task(h.handle(_command()))
+    await asyncio.sleep(0.1)
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, timeout=5)
+
+    assert (h.scratch / "01JMEDIA" / "rendition.mp3").read_bytes() == MP3
+
+
+async def test_a_transient_failure_with_no_stop_deletes_the_scratch(tmp_path):
+    """Kept only on a stop: a reclaim 4 h 10 m away would sit on it beside new commands."""
+    h = Harness(tmp_path, origin=Origin({"/hearing.mp4": 502}))
+
+    with pytest.raises(TransientMediaError):
+        await h.handle(_command(url="https://example.org/hearing.mp4", outputs=["full"]))
+
     assert not (h.scratch / "01JMEDIA").exists()
+
+
+async def test_the_command_directory_is_private_and_marked_each_delivery(tmp_path):
+    """0700: an upload session kept there authorizes the upload by itself."""
+    h = Harness(tmp_path, tools=FakeTools(hang=True))
+    await _stopped_mid_encode(h, _command())
+
+    workdir = h.scratch / "01JMEDIA"
+    assert stat.S_IMODE(workdir.stat().st_mode) == 0o700
+    assert (workdir / STARTED_MARKER).exists()
+
+
+async def test_each_upload_keeps_its_session_beside_its_file(tmp_path):
+    h = Harness(tmp_path)
+
+    await h.handle(_command(outputs=["audio_rendition"]))
+
+    (name,) = h.writer.writes
+    session_file = h.writer.session_files[name]
+    assert session_file.parent == h.scratch / "01JMEDIA"
+    assert session_file.name == "rendition.mp3.upload.json"
 
 
 async def test_nothing_stored_still_publishes_with_the_outputs(tmp_path):
@@ -681,8 +765,8 @@ async def test_the_handler_itself_cancelled_is_not_swallowed(tmp_path):
     assert h.published == []
 
 
-async def test_a_cancelled_handler_waits_for_the_work_before_clearing_its_scratch(tmp_path):
-    """CR 19: the scratch directory goes only once the work holding it has unwound."""
+async def test_a_cancelled_handler_waits_for_the_work_before_returning(tmp_path):
+    """CR 19: the work unwinds before the handler does, so nothing writes after it."""
     unwound = []
 
     class Slow(FakeTools):
@@ -702,6 +786,7 @@ async def test_a_cancelled_handler_waits_for_the_work_before_clearing_its_scratc
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(task, timeout=5)
     assert unwound == [True]
+    assert (h.scratch / "01JMEDIA").is_dir()  # and keeps it for the resume (#371)
 
 
 @pytest.mark.parametrize("url", ["https://example.org/hearing.mp4", YT])

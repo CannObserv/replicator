@@ -4,6 +4,8 @@ import asyncio
 import base64
 import hashlib
 import json
+import logging
+import stat
 
 import pytest
 from co_core.effects.gcs import GcsCopyIfAbsent, GcsCreateOutcome, GcsCreateResult
@@ -43,7 +45,7 @@ class FakeBlob:
         self.bucket.sessions.append((self.name, kwargs, dict(self.metadata or {})))
         if self.bucket.session_error is not None:
             raise self.bucket.session_error
-        return "https://upload.example/session-1"
+        return self.bucket.session_uri
 
 
 class Existing:
@@ -58,6 +60,7 @@ class FakeBucket:
         self.existing = existing or {}
         self.sessions = []
         self.session_error = None
+        self.session_uri = "https://upload.example/session-1"
 
     def get_blob(self, name, timeout=None):
         return self.existing.get(name)
@@ -242,6 +245,176 @@ async def test_a_refused_session_closes_the_output(tmp_path, status, reason):
         )
 
     assert caught.value.reason == reason
+
+
+# A session that outlives a stop (#371, Finding 5).
+
+
+def _session_file(path):
+    return path.with_name(f"{path.name}.upload.json")
+
+
+async def _stopped_after_one_chunk(tmp_path, bucket, put, path, digests, session_file):
+    stop = asyncio.Event()
+
+    class StopAfterOne:
+        def __call__(self, url, **kwargs):
+            stop.set()
+            return put(url, **kwargs)
+
+    with pytest.raises(TransientMediaError, match="stopping"):
+        await _writer(bucket, StopAfterOne(), stop=stop).write_if_absent(
+            "k", path, content_type="x/y", digests=digests, session_file=session_file
+        )
+
+
+async def test_a_stopped_upload_keeps_its_session_and_the_next_delivery_resumes_it(tmp_path):
+    path = _file(tmp_path, CHUNK * 3)
+    digests = await file_digests(path)
+    bucket = FakeBucket()
+    put = FakePut(digests.md5_b64)  # GCS: it remembers what it received
+    session_file = _session_file(path)
+    await _stopped_after_one_chunk(tmp_path, bucket, put, path, digests, session_file)
+
+    kept = json.loads(session_file.read_text())
+    assert stat.S_IMODE(session_file.stat().st_mode) == 0o600
+    assert kept == {
+        "name": "k",
+        "md5": digests.md5_b64,
+        "size": CHUNK * 3,
+        "session": "https://upload.example/session-1",
+    }
+
+    put.calls.clear()
+    result = await _writer(bucket, put).write_if_absent(
+        "k", path, content_type="x/y", digests=digests, session_file=session_file
+    )
+
+    assert result.created is True
+    assert len(bucket.sessions) == 1  # no second session
+    assert put.calls[0] == f"bytes */{CHUNK * 3}"  # asked where to resume
+    assert put.calls[1].startswith(f"bytes {CHUNK}-")  # and sent only the rest
+    assert not session_file.exists()
+
+
+@pytest.mark.parametrize(
+    "field", [{"name": "other"}, {"md5": "b3RoZXI="}, {"size": 1}], ids=["key", "md5", "size"]
+)
+async def test_a_kept_session_for_other_bytes_is_never_resumed(tmp_path, field):
+    path = _file(tmp_path, CHUNK)
+    digests = await file_digests(path)
+    session_file = _session_file(path)
+    session_file.write_text(
+        json.dumps(
+            {
+                "name": "k",
+                "md5": digests.md5_b64,
+                "size": CHUNK,
+                "session": "https://upload.example/old",
+                **field,
+            }
+        )
+    )
+    bucket = FakeBucket()
+    put = FakePut(digests.md5_b64)
+
+    await _writer(bucket, put).write_if_absent(
+        "k", path, content_type="x/y", digests=digests, session_file=session_file
+    )
+
+    assert len(bucket.sessions) == 1
+    assert "*/" not in put.calls[0]
+
+
+async def test_a_kept_session_gcs_has_lost_starts_a_new_one(tmp_path):
+    path = _file(tmp_path, CHUNK)
+    digests = await file_digests(path)
+    session_file = _session_file(path)
+    session_file.write_text(
+        json.dumps({"name": "k", "md5": digests.md5_b64, "size": CHUNK, "session": "https://gone"})
+    )
+    bucket = FakeBucket()
+    inner = FakePut(digests.md5_b64)
+
+    def put(url, **kwargs):
+        if url == "https://gone":
+            return Response(404)
+        return inner(url, **kwargs)
+
+    result = await _writer(bucket, put).write_if_absent(
+        "k", path, content_type="x/y", digests=digests, session_file=session_file
+    )
+
+    assert result.created is True
+    assert len(bucket.sessions) == 1
+    assert not session_file.exists()
+
+
+async def test_a_kept_session_gcs_already_finalized_is_done(tmp_path):
+    path = _file(tmp_path, CHUNK)
+    digests = await file_digests(path)
+    session_file = _session_file(path)
+    session_file.write_text(
+        json.dumps({"name": "k", "md5": digests.md5_b64, "size": CHUNK, "session": "https://s"})
+    )
+    bucket = FakeBucket()
+
+    def put(url, *, headers, data, timeout):
+        assert data is None, "a finalized session gets only a status query"
+        return Response(200, body={"md5Hash": digests.md5_b64})
+
+    result = await _writer(bucket, put).write_if_absent(
+        "k", path, content_type="x/y", digests=digests, session_file=session_file
+    )
+
+    assert result.created is True
+    assert bucket.sessions == []
+    assert not session_file.exists()
+
+
+async def test_a_session_that_fails_the_output_is_deleted(tmp_path):
+    path = _file(tmp_path, CHUNK)
+    digests = await file_digests(path)
+    session_file = _session_file(path)
+
+    with pytest.raises(FileFailed):
+        await _writer(FakeBucket(), lambda url, **kw: Response(403)).write_if_absent(
+            "k", path, content_type="x/y", digests=digests, session_file=session_file
+        )
+
+    assert not session_file.exists()
+
+
+async def test_the_session_uri_never_reaches_the_journal(tmp_path, caplog):
+    """A session URI authorizes the upload without further auth (GCS docs)."""
+    import requests  # noqa: PLC0415
+
+    path = _file(tmp_path, CHUNK)
+    digests = await file_digests(path)
+    bucket = FakeBucket()
+    bucket.session_uri = (
+        "https://storage.googleapis.com/upload?uploadType=resumable&upload_id=SECRET"
+    )
+    inner = FakePut(digests.md5_b64)
+    failed = []
+
+    def put(url, **kwargs):
+        if not failed:
+            failed.append(1)
+            raise requests.ConnectionError(
+                f"HTTPSConnectionPool(host='storage.googleapis.com', port=443): Max retries "
+                f"exceeded with url: {url.removeprefix('https://storage.googleapis.com')}"
+            )
+        return inner(url, **kwargs)
+
+    with caplog.at_level(logging.DEBUG):
+        await _writer(bucket, put).write_if_absent(
+            "k", path, content_type="x/y", digests=digests, session_file=_session_file(path)
+        )
+
+    (error,) = [r.error for r in caplog.records if hasattr(r, "error")]
+    assert "SECRET" not in error
+    assert "upload_id=<redacted>" in error  # the line is still there, redacted
 
 
 # The seed index.

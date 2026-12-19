@@ -8,6 +8,14 @@ thread call (each bounded by ``REPLICATOR_BLOB_TIMEOUT_SECONDS``), and checks th
 stop between chunks. An abandoned session finalizes nothing, so no partial object
 is ever visible.
 
+**A session outlives a stop** (#371). With a ``session_file``, the session URI is
+kept beside the file, mode 0600, with the key, md5 and size it was opened for. The
+next delivery asks GCS where it stands (``bytes */<size>``) and sends only the rest;
+a session for other bytes, or one GCS has lost (404/410), is replaced by a new one.
+The URI authorizes the upload without further auth, so it is deleted once the
+object is final or the output fails, and never logged: a request error's text is
+redacted before it reaches the journal. The session's md5 binds it to these bytes.
+
 **The key is content-addressed** (``<stem>-<sha256>.<ext>``), so an object already
 there with the same md5 is this output: a redelivery or a refresh writes nothing.
 Different bytes at that key is ``write_conflict``, which takes a hash collision or
@@ -22,8 +30,11 @@ check fails, the copy is encoded instead.
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import json
+import os
+import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -109,13 +120,62 @@ class ChunkedWriter:
         self._retry_delays = retry_delays
 
     async def write_if_absent(
-        self, name: str, path: Path, *, content_type: str, digests: Digests
+        self,
+        name: str,
+        path: Path,
+        *,
+        content_type: str,
+        digests: Digests,
+        session_file: Path | None = None,
     ) -> Written:
-        """``path`` at ``name``, unless the same bytes are already there."""
+        """``path`` at ``name``, unless the same bytes are already there.
+
+        ``session_file`` keeps the resumable session across a stop (#371).
+        """
         uri = f"gs://{self._bucket.name}/{name}"
         existing = await self._existing(name)
         if existing is not None:
+            await _forget(session_file)
             return self._already(name, uri, existing, digests)
+        try:
+            finished = await self._upload(name, path, content_type, digests, uri, session_file)
+        except BaseException as exc:
+            # A stop keeps the session for the next delivery; anything else ends it.
+            if not (self._stop.is_set() or isinstance(exc, asyncio.CancelledError)):
+                await _forget(session_file)
+            raise
+        await _forget(session_file)
+        if finished == 412:
+            # Someone wrote it between the read and the session: decide as if it was there.
+            existing = await self._existing(name)
+            if existing is None:
+                raise TransientMediaError(f"{uri}: 412 with no object to compare")
+            return self._already(name, uri, existing, digests)
+        return Written(uri=uri, public_url=self._bucket.blob(name).public_url, created=True)
+
+    async def _upload(
+        self,
+        name: str,
+        path: Path,
+        content_type: str,
+        digests: Digests,
+        uri: str,
+        session_file: Path | None,
+    ) -> int:
+        """The final status: 200/201 written, 412 already there."""
+        kept = await asyncio.to_thread(_load_session, session_file, name, digests)
+        if kept is not None:
+            query = await self._request(kept, {"Content-Range": f"bytes */{digests.size}"}, None)
+            status = getattr(query, "status_code", None)
+            if status in (200, 201):
+                self._check_md5(query, digests, uri)
+                return status
+            if status == 308:
+                return await self._send(kept, path, digests, uri, offset=_resume_at(query))
+            logger.info(
+                "a kept media upload session is gone; opening a new one",
+                extra={"uri": uri, "status": status},
+            )
         blob = self._bucket.blob(name)
         blob.metadata = {METADATA_CONTENT_SHA256: digests.sha256}
         # In the session's metadata, so GCS refuses to finalize other bytes (CR 6): a
@@ -133,16 +193,10 @@ class ChunkedWriter:
             if getattr(exc, "code", None) != 412:
                 raise _classify(exc, uri) from exc
             # GCS checks ifGenerationMatch=0 when the session opens too (CR 5).
-            finished = 412
-        else:
-            finished = await self._send(session, path, digests, uri)
-        if finished == 412:
-            # Someone wrote it between the read and the session: decide as if it was there.
-            existing = await self._existing(name)
-            if existing is None:
-                raise TransientMediaError(f"{uri}: 412 with no object to compare")
-            return self._already(name, uri, existing, digests)
-        return Written(uri=uri, public_url=blob.public_url, created=True)
+            return 412
+        if session_file is not None:
+            await asyncio.to_thread(_save_session, session_file, name, digests, session)
+        return await self._send(session, path, digests, uri)
 
     async def _existing(self, name: str) -> Any:
         try:
@@ -159,9 +213,11 @@ class ChunkedWriter:
             )
         return Written(uri=uri, public_url=self._bucket.blob(name).public_url, created=False)
 
-    async def _send(self, session: str, path: Path, digests: Digests, uri: str) -> int:
-        """Every chunk; the final status (200/201 written, 412 already there)."""
-        offset, failures = 0, 0
+    async def _send(
+        self, session: str, path: Path, digests: Digests, uri: str, *, offset: int = 0
+    ) -> int:
+        """Every chunk from ``offset``; the final status (200/201 written, 412 already there)."""
+        failures = 0
         with path.open("rb") as f:
             while True:
                 if self._stop.is_set():
@@ -214,8 +270,10 @@ class ChunkedWriter:
                 self._put, session, headers=headers, data=data, timeout=self._timeout
             )
         except Exception as exc:
+            # Redacted: a requests error's text carries the session URI (#371).
             logger.warning(
-                "a media upload request failed", extra={"error": f"{type(exc).__name__}: {exc}"}
+                "a media upload request failed",
+                extra={"error": redact_session(f"{type(exc).__name__}: {exc}")},
             )
             return None
 
@@ -229,6 +287,52 @@ class ChunkedWriter:
             raise TransientMediaError(
                 f"{uri}: GCS stored md5 {remote}, the file's is {digests.md5_b64}"
             )
+
+
+_UPLOAD_ID = re.compile(r"(upload_id=)[^&\s'\"]+")
+
+
+def redact_session(text: str) -> str:
+    """``text`` with any resumable session's ``upload_id`` removed."""
+    return _UPLOAD_ID.sub(r"\1<redacted>", text)
+
+
+def _load_session(session_file: Path | None, name: str, digests: Digests) -> str | None:
+    """The kept session for exactly this key and these bytes, else ``None`` (and none kept)."""
+    if session_file is None:
+        return None
+    try:
+        record = json.loads(session_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        record = None
+    if (
+        isinstance(record, dict)
+        and record.get("name") == name
+        and record.get("md5") == digests.md5_b64
+        and record.get("size") == digests.size
+        and isinstance(record.get("session"), str)
+    ):
+        return record["session"]
+    session_file.unlink(missing_ok=True)
+    return None
+
+
+def _save_session(session_file: Path, name: str, digests: Digests, session: str) -> None:
+    """The session at ``session_file``, created 0600: it is a credential."""
+    tmp = session_file.with_name(f".{session_file.name}.tmp")
+    tmp.unlink(missing_ok=True)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as out:
+        json.dump(
+            {"name": name, "md5": digests.md5_b64, "size": digests.size, "session": session}, out
+        )
+    os.replace(tmp, session_file)
+
+
+async def _forget(session_file: Path | None) -> None:
+    if session_file is not None:
+        with contextlib.suppress(OSError):
+            await asyncio.to_thread(session_file.unlink, missing_ok=True)
 
 
 def _resume_at(response: Any) -> int:
