@@ -241,7 +241,7 @@ The next request reads the directory again, so no restart is needed.
 (`not a bot`, either apostrophe), `captcha challenge`, `rate-limited by YouTube` or `HTTP Error
 429` holds `www.youtube.com`, the one host every YouTube form is rewritten to before yt-dlp runs.
 googlevideo is reached only inside a run the hold has already stopped. The hold is checked before
-each yt-dlp run, so a kept whole file is still reused. The file's `status` is `429` for a 429
+each yt-dlp run; a kept whole file needs no run, so it is still reused. The file's `status` is `429` for a 429
 and `0` otherwise, and its `detail` names the marker and the URL. The age prompt shares the bot challenge's `Sign in to
 confirm` prefix, which is why the marker is `not a bot`: an age-gated, removed or 403'd video says
 something about that video, fails `extractor_failed` and holds nothing. A yt-dlp run already in
