@@ -64,8 +64,8 @@ six extensions (`mp4`, `webm`, `mkv`, `mp3`, `m4a`, `ogg`), are kept. Any other 
      SOCKS destination guard.
    - **Anything else:** plain HTTP behind the destination guard, each redirect hop checked, paced
      and held. A page (`text/html`) is refused `unsupported_source`.
-   - **Google Drive:** refused `alias_unknown` until a `gdrive-<role>` source alias exists (a
-     follow-up issue).
+   - **Google Drive:** refused `alias_unknown` until a `gdrive-<role>` source alias exists
+     (#369).
 3. **Keeps each output independently.** A file over the ceiling fails only the outputs that need
    it; the rest are still stored. A kept output is written **create-if-absent**: identical bytes
    already at the key count as stored, and different bytes fail `write_conflict`. Writes are
@@ -91,7 +91,7 @@ and re-trimmed archived events under the same eventID (cli#1576).
 | Setting | Default | What it bounds |
 |---|---|---|
 | `REPLICATOR_MEDIA_MAX_SECONDS` | **14,400 (4 h)** | The per-command deadline: fetch, encode and every write. An output not stored by then fails `deadline_exceeded`, and the fact is published. |
-| `REPLICATOR_MEDIA_MAX_BYTES` | **6 GiB** | Any one file an output needs. The announced size is checked first, then the size counted while the file streams. |
+| `REPLICATOR_MEDIA_MAX_BYTES` | **6 GiB** | Any one file an output needs. The announced size is checked first, then the size counted while the file streams. An 8-hour TVW recording needs more: #372 grows the disk first. |
 | `REPLICATOR_MEDIA_CLAIM_MIN_IDLE_MS` | **15,000,000 (4 h 10 m)** | The reclaim idle on `replicator.media`. Settings construction refuses one that does not exceed the deadline. |
 
 **Archiver's reaper horizon must exceed the deadline plus the reclaim idle, with room for a
@@ -101,7 +101,8 @@ the reclaim idle (broker#185: 9 h suggested). Replicator's ACL grants no `XCLAIM
 command cannot heartbeat its entry.
 
 **One command at a time per worker.** The loop is serial, so a 4-hour command holds the media
-loop, and only it, for 4 hours. Fetch, replicate, persist and capture run beside it.
+loop, and only it, for 4 hours. Fetch, replicate, persist and capture run beside it. Parallelism
+is #370; a restart begins a command again from zero, and resuming is #371.
 
 ## What the issuer must do
 
