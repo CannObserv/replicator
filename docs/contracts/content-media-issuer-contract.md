@@ -42,8 +42,8 @@ and the `reason` registry. Why Replicator may make a rendition at all:
 | `audio_rendition` | The platform's separate audio download, kept verbatim. Today only Invintus's `<hash>_audio.mp3`. | the same |
 | `analysis-audio/1` | Ogg Opus: mono, 16 kHz, 24 kbps, bitexact, metadata stripped. It's made from the best audio fetched, or adopted from the Gate B cache. | `gs://co-gcs-replicator/blobs/<sha256>.bin`, the URI the `content.process` allowlist checks with `uri_for(digest)` |
 
-`<ext>` comes from co-core's `extension_for_media_type`. Only its seven audio and video types
-(`mp4`, `webm`, `mkv`, `mp3`, `m4a`, `ogg`) are kept. Any other container fails that output
+`<ext>` comes from co-core's `extension_for_media_type`. Only its seven audio and video types,
+six extensions (`mp4`, `webm`, `mkv`, `mp3`, `m4a`, `ogg`), are kept. Any other container fails that output
 `media_unreadable`, so that no `.bin` reaches the issuer's tree.
 
 ## What Replicator does
