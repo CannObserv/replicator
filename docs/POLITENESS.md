@@ -225,8 +225,8 @@ That field appears on any frame that failed validation; the frame's values never
 
 ## Media holds (#362)
 
-The media loop paces every request with fetch's `HostPacer`, so an origin's tolerance is one
-number however it is asked. **Invintus** (`api.v3.invintus.com`, `m-download.invintus.com`) adds
+Media paces each HTTP request with fetch's `HostPacer` (yt-dlp's are its own), one per host at a
+time across its loops (#370), so an origin's tolerance is one number however it is asked. **Invintus** (`api.v3.invintus.com`, `m-download.invintus.com`) adds
 a floor of one request a second per host, as `co-replicator/1.0`, whatever its policy says.
 
 **Its first 429 or 503, or the API's first 403, holds the host.** That command's outputs fail
