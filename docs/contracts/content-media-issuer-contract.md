@@ -92,7 +92,21 @@ and re-trimmed archived events under the same eventID (cli#1576).
 |---|---|---|
 | `REPLICATOR_MEDIA_MAX_SECONDS` | **14,400 (4 h)** | The per-command deadline: fetch, encode and every write. An output not stored by then fails `deadline_exceeded`, and the fact is published. |
 | `REPLICATOR_MEDIA_MAX_BYTES` | **6 GiB** | Any one file an output needs. The announced size is checked first, then the size counted while the file streams. An 8-hour TVW recording needs more: #372 grows the disk first. |
-| `REPLICATOR_MEDIA_CLAIM_MIN_IDLE_MS` | **15,000,000 (4 h 10 m)** | The reclaim idle on `replicator.media`. Settings construction refuses one that does not exceed the deadline. |
+| `REPLICATOR_MEDIA_CLAIM_MIN_IDLE_MS` | **15,000,000 (4 h 10 m)** | The reclaim idle on `replicator.media`. Settings construction refuses one that does not exceed the deadline. Every other loop keeps `REPLICATOR_CLAIM_MIN_IDLE_MS`. |
+| `REPLICATOR_MEDIA_DISK_RESERVE_BYTES` | 2 GiB | Free space a download or an encode must leave on the scratch filesystem. Short of it the command retries later (transient). |
+| `REPLICATOR_MEDIA_UPLOAD_CHUNK_BYTES` | 16 MiB | One resumable-upload request, a multiple of 256 KiB, bounded by `REPLICATOR_BLOB_TIMEOUT_SECONDS`. A stop is honoured between chunks. |
+
+The rest: `REPLICATOR_MEDIA_ENABLED` (off), `REPLICATOR_MEDIA_CONSUMER_GROUP` / `_NAME`
+(`replicator.media`, `replicator-media-1`), `REPLICATOR_MEDIA_SCRATCH_DIR`
+(`/var/lib/replicator/media`, emptied at boot, refused if it holds the blob tree, the holds or the
+seed index), `REPLICATOR_MEDIA_HOLDS_DIR` (`/var/lib/replicator/media-holds`) and
+`REPLICATOR_MEDIA_SEED_INDEX_FILE` (unset: every analysis copy encoded; an index that won't load
+is logged and treated as empty). Enabling needs `REPLICATOR_PERMANENT_BUCKET`, where the analysis
+copy lands.
+
+The deadline is sized for a 6 GiB file at a slow origin, plus the encode and the writes. The
+ceiling is sized against the disk: co-replicator's root is 30 GiB with about 9.5 GiB under the 84%
+alarm, and a remux holds the parts and the result at once.
 
 **Archiver's reaper horizon must exceed the deadline plus the reclaim idle, with room for a
 retry:** a command can run 4 h, fail transiently at the end, and wait 4 h 10 m before it is
@@ -167,6 +181,20 @@ md5 and confirms it is Ogg Opus. After a fetch whose audio source has a recorded
 `blobs/<sha256>.bin`. A missing or changed copy is encoded instead, so the index costs time, never
 a wrong byte. **Running the import, and removing `staging/` afterwards, are operator acts on #362.**
 
+The import reads the whole staged cache (about 7 GB) on the worker's identity, streamed and never
+written to disk. A listing that misses the counts exits 1 before anything is hashed:
+
+```bash
+cd /srv/replicator/live && sudo -u replicator env \
+  GOOGLE_APPLICATION_CREDENTIALS=/etc/replicator/co-gcs-replicator-writer.json \
+  .venv/bin/python -m scripts.import_gate_b \
+  --out /var/lib/replicator/media-seed.json \
+  --expect-entries 784 --expect-files 1838 --expect-bytes 7051734443
+```
+
+Then set `REPLICATOR_MEDIA_SEED_INDEX_FILE=/var/lib/replicator/media-seed.json` and restart. The
+report gives `indexed`, `duplicates`, `conflicts`, `refused` and `by_host`.
+
 ## Enabling it on a host
 
 All operator acts, in order:
@@ -177,13 +205,20 @@ All operator acts, in order:
    bucket, and Replicator's create grant on it (cli#1558). Also `create` on `co-gcs-replicator`,
    which persist already holds.
 3. **`/etc/replicator/.env`:** `REPLICATOR_MEDIA_ENABLED=true`. Optionally
-   `REPLICATOR_MEDIA_SEED_INDEX_FILE`. [ENVIRONMENT.md](../ENVIRONMENT.md) lists the rest.
+   `REPLICATOR_MEDIA_SEED_INDEX_FILE`. [The limits](#limits-and-the-numbers-to-size-against) list the rest.
 4. **Deploy and restart.** Then check that `worker ready` reports `media: enabled`, `media_group`,
    `media_max_seconds`, `media_max_bytes` and `media_seed_entries`.
 5. **Tell Archiver** the group exists (archiver#662).
 
-ffmpeg (with libopus) and ffprobe come from apt. yt-dlp rides the release's venv, so a deploy
-updates it.
+ffmpeg (with libopus) and ffprobe come from apt (6.1.1 on co-replicator, 2026-12-18), patched with
+the host and never installed by a deploy. yt-dlp rides the release's venv, so a deploy updates it
+and Dependabot proposes the bumps.
+
+**A stop abandons a media command; it does not drain it.** The handler cancels the work, kills its
+subprocess group, deletes its scratch directory and leaves the entry pending for the reclaim. So
+the deadline is outside `TimeoutStopSec`'s budget. Inside it: one upload chunk in flight, or one
+Gate B adoption copy (`REPLICATOR_REPLICATE_WRITE_TIMEOUT_SECONDS`), alongside the other loops'
+drains.
 
 ## Charter check
 
@@ -191,5 +226,17 @@ updates it.
 an operator clears, not per-resource history. **Test 2:** the pacer, the holds, the disk reserve
 and the egress guard are cross-command resources only the fetcher sees. **Test 3:**
 `info_source_id` and `info_item_rep_spec_id` are echoed, never read (`media_reporter.py` is on
-`DOMAIN_ECHO_MODULES`, `media.py` is not). The one rendition is the charter's settled carve-out,
-on its four conditions.
+`DOMAIN_ECHO_MODULES`, `media.py` is not).
+
+**The one rendition is the charter's settled carve-out** ([the
+charter](replicator-boundaries.md#asked-and-answered--the-analysis-rendition-362-2026-12-17)),
+on four conditions:
+
+1. **The recipe is a constant, not a parameter.** `ANALYSIS_RECIPE` in `media_tools.py`; a command
+   names the rendition id and nothing about how it is made. A second recipe is a new id, a co-core
+   change and a charter edit, never a setting.
+2. **Its output is content-addressed and rebuildable.** `blobs/<sha256>.bin` in the permanent
+   store, encoded and addressed by this process, re-derivable from the kept original.
+3. **The toolchain is reported, not hidden.** Every fact carries `tools`.
+4. **No interpretation.** Nothing here reads the audio: no transcript, alignment or feature; those
+   are `content.process` (Processor). The kept outputs are verbatim bytes or a stream copy.

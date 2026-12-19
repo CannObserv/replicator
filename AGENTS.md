@@ -243,4 +243,4 @@ source — with rationale and ruff gates: [docs/STYLE.md](docs/STYLE.md).
 - [content-replicate-issuer-reference.md](docs/contracts/content-replicate-issuer-reference.md) — the why behind trust, T3a, T4, T6; triggers, Charter check, open questions
 - [content-persist-issuer-contract.md](docs/contracts/content-persist-issuer-contract.md) — keeping a blob permanently by digest: obligations, refusal registry, enabling (#114)
 - [content-capture-issuer-contract.md](docs/contracts/content-capture-issuer-contract.md) — page to PNG: limits, `reason` registry, enabling (#138)
-- [content-media-issuer-contract.md](docs/contracts/content-media-issuer-contract.md) — recording to kept outputs and `analysis-audio/1`: deadline, ceiling, holds, `reason` registry, enabling (#362)
+- [content-media-issuer-contract.md](docs/contracts/content-media-issuer-contract.md) — recording to kept outputs and `analysis-audio/1`: limits, holds, enabling (#362)

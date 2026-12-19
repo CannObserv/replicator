@@ -43,11 +43,9 @@ Third, and for any credential: **the broker has one database** since 2026-09-10 
 
 ## Testing media (#362)
 
-`-m media` (`tests/worker/test_media_tools.py`) runs the host's real `ffmpeg` and `ffprobe` on
-generated input: the `analysis-audio/1` recipe and the probe. It's deselected by default and,
-like `-m browser`, **never skips**: a missing tool fails it. Nothing in it reaches the network;
-yt-dlp, Invintus and GCS are faked in the default suite. The YouTube egress check and the first
-Invintus request are operator-gated on #362, never a test.
+`-m media` runs the host's real `ffmpeg` and `ffprobe` on generated input. Deselected by default
+and, like `-m browser`, **never skips**. Nothing reaches the network: yt-dlp, Invintus and GCS are
+faked. The YouTube egress check is operator-gated on #362, never a test.
 
 ## Testing the browser (#138)
 

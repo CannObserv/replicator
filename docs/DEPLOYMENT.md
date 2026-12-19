@@ -171,19 +171,9 @@ truncates, and removes the old name for the older unit to recreate as its own.
 
 ### Media's tools and stop (#362)
 
-**ffmpeg and ffprobe come from apt** (6.1.1 with libopus on co-replicator, measured
-2026-12-18), so they are patched with the host and never installed by a deploy. **yt-dlp
-rides the release's venv** (`pyproject.toml`), so a deploy updates it and Dependabot proposes
-the bumps. Each fact reports all three versions, because two builds may encode different bytes
-for one rendition id.
-
-**A stop abandons a media command and does not drain it.** The handler cancels the work,
-kills its subprocess group, deletes its scratch directory and leaves the entry pending. The
-reclaim redoes it after `REPLICATOR_MEDIA_CLAIM_MIN_IDLE_MS`. So the 4-hour deadline is not in
-`TimeoutStopSec`'s budget. What is in it: one upload chunk in flight
-(`REPLICATOR_MEDIA_UPLOAD_CHUNK_BYTES`, bounded by `REPLICATOR_BLOB_TIMEOUT_SECONDS`, already
-budgeted), or one Gate B adoption copy (`REPLICATOR_REPLICATE_WRITE_TIMEOUT_SECONDS`), alongside
-the other loops' drains, not after them.
+ffmpeg and ffprobe come from apt, yt-dlp from the release's venv. A stop abandons a media command
+rather than draining it, so its 4-hour deadline is outside `TimeoutStopSec`'s budget: [the media
+contract](contracts/content-media-issuer-contract.md#enabling-it-on-a-host).
 
 ### The headless shell (#228)
 
@@ -258,7 +248,7 @@ anonymously, sharing 60 requests an hour with the deploy's CI gate.
 | Code merged to main | `scripts/deploy.sh` — or `shipping-work`, which runs it. No `uv sync`, no `cp`, no restart by hand |
 | Rolling back | `scripts/deploy.sh <sha12>` of the build to return to (`ls /srv/replicator/releases`) |
 | Which build is live | `readlink /srv/replicator/live`, `cat /run/replicator/build-id.env`, or the `"worker ready"` line's `build` |
-| Testing a worktree/branch | `uv run python -m src.worker.main` (set distinct `REPLICATOR_CONSUMER_NAME` **and** `REPLICATOR_REPLICATE_CONSUMER_NAME`, and `REPLICATOR_MEDIA_CONSUMER_NAME` with media on, — **required** while the service runs, since #77 makes both loops derive the names the unit registers under). It builds no provider writer: see [the release check](#the-release-check--only-a-release-builds-a-writer-52-151) |
+| Testing a worktree/branch | `uv run python -m src.worker.main` (set distinct `REPLICATOR_CONSUMER_NAME` **and** `REPLICATOR_REPLICATE_CONSUMER_NAME`, and, with media on, `REPLICATOR_MEDIA_CONSUMER_NAME` — **required** while the service runs, since #77 makes both loops derive the names the unit registers under). It builds no provider writer: see [the release check](#the-release-check--only-a-release-builds-a-writer-52-151) |
 | Debugging the live service | `journalctl -u replicator -f` (`exedev` reads the system journal through `adm`) |
 | After editing a unit in `deploy/` | Merge it and deploy: the core installs every unit that differs, `daemon-reload`s, and restarts the worker (never the handler, a template nothing runs until a unit fails) |
 | After editing `deploy/99-co-replicator-memory.conf` | `sudo cp deploy/99-co-replicator-memory.conf /etc/sysctl.d/ && sudo sysctl --system` — **`sysctl --system`, not `daemon-reload`**, which does not read this file |

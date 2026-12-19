@@ -88,8 +88,7 @@ argues that some small table would be simpler.
 **Replicator (mechanism):** fetch execution, redirect following, retry cadence,
 fingerprinting, temp storage and its lifetime, disk ceiling, per-host pacing *enforcement*,
 archival capture (a confined browser rendering a page to an image, #138), media preservation
-(a recording fetched once, its kept outputs written to an issuer's destination, and one
-fixed-recipe analysis rendition, #362 — [below](#asked-and-answered--the-analysis-rendition-362-2026-12-17)), and — future —
+(#362, one fixed-recipe rendition [below](#asked-and-answered--the-analysis-rendition-362-2026-12-17)), and — future —
 alternate fetch drivers (a browser-rendered fetch, #63) and escalation between them.
 
 **Issuer (policy/domain):** scheduling and cadence, extraction specs, change semantics,
@@ -335,28 +334,10 @@ with no carve-out needed; full reasoning in #69's closing comment.
 
 ## Asked and answered — the analysis rendition (#362, 2026-12-17)
 
-**May Replicator make `analysis-audio/1`, an Ogg Opus rendition of a recording, and keep it in
-its permanent store? Yes — on four conditions, each enforced where it can be.** #69 refused a
-*pinned toolchain* as a hosting commitment, and this is one: ffmpeg and libopus, on the host. The
-operator's settlement (archiver#410 §3, 2026-12-17) is that the line #69 drew was against
-*specs* — extraction rules an issuer writes and Replicator would have to understand — and a
-rendition made by **one recipe Replicator holds, named by its id, never by a field of the
-command**, is mechanism:
-
-1. **The recipe is a constant, not a parameter.** `ANALYSIS_RECIPE` in `media_tools.py`; a
-   command names the rendition id and nothing about how it is made. A second recipe is a new id,
-   a co-core change and a charter edit, never a setting.
-2. **Its output is content-addressed and rebuildable.** `blobs/<sha256>.bin` in the permanent
-   store, the claim-check rule unchanged: this process encodes and addresses it. Test 1 holds —
-   the rendition is re-derivable from the kept original.
-3. **The toolchain is reported, not hidden.** Every fact carries `tools` (ffmpeg, libopus,
-   yt-dlp versions), because two builds may encode different bytes for the same id.
-4. **No interpretation.** Nothing here reads the audio — no transcript, no alignment, no feature;
-   those are `content.process` (Processor). The kept outputs are verbatim bytes or a stream copy
-   (a YouTube video and audio merged without re-encoding).
-
-**Still refused:** any recipe a command can vary, any rendition but the one id, and any analysis
-of what the bytes say.
+**May Replicator keep `analysis-audio/1`, one Ogg Opus rendition? Yes, on four conditions**
+([the media contract](content-media-issuer-contract.md#charter-check)). #69's line was against
+*specs* an issuer writes (archiver#410 §3); one recipe Replicator holds, named by id, is
+mechanism. **Still refused:** a recipe a command can vary, a second rendition, any analysis.
 
 ## Cluster-side corollary
 
