@@ -14,7 +14,8 @@ import uuid
 import pytest
 from google.cloud import storage
 
-from src.core.errors import TransientMediaError
+from src.core.errors import MediaReason, TransientMediaError
+from src.worker.media_fetch import FileFailed
 from src.worker.media_store import ChunkedWriter, Digests, file_digests
 
 pytestmark = pytest.mark.gcs
@@ -92,3 +93,33 @@ async def test_the_destinations_object_options_reach_the_object(gcs_blob_bucket,
         if (blob := bucket.get_blob(name)) is not None:
             blob.delete()
         assert bucket.get_blob(name) is None
+
+
+async def test_a_refused_object_option_closes_the_output_at_the_session(gcs_blob_bucket, tmp_path):
+    """CR 1: GCS refuses a bad class when the session opens, never at the finalize.
+
+    A finalize 400 reads as an md5 refusal, which is transient and retries every
+    reclaim; the session's 400 closes the output ``invalid_destination``.
+    """
+    path = tmp_path / "media.bin"
+    path.write_bytes(uuid.uuid4().bytes * 64)
+    digests = await file_digests(path)
+    bucket = storage.Client().bucket(gcs_blob_bucket)
+    writer = ChunkedWriter(
+        bucket, chunk_bytes=CHUNK, timeout_seconds=60, stop=asyncio.Event(), retry_delays=()
+    )
+    name = f"media-options/{uuid.uuid4().hex}.bin"
+    try:
+        with pytest.raises(FileFailed) as caught:
+            await writer.write_if_absent(
+                name,
+                path,
+                content_type="application/octet-stream",
+                digests=digests,
+                options={"storage_class": "NOT-A-CLASS"},
+            )
+        assert caught.value.reason == MediaReason.INVALID_DESTINATION
+        assert bucket.get_blob(name) is None
+    finally:
+        if (blob := bucket.get_blob(name)) is not None:
+            blob.delete()
