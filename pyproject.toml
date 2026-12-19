@@ -861,7 +861,7 @@ dependencies = [
     # leaves (51 refuses an empty SAN on first field access, after a clean load; #311).
     "certifi>=2026.11.20",
     "cryptography>=51.0.1,<52",
-    "fastapi>=0.168.0,<1",
+    "fastapi>=0.168.1,<1",
     "pydantic>=2.14.4,<3",
     "pydantic-settings>=2.16.4,<3",
     "python-json-logger>=4.2.0,<5",
