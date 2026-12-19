@@ -31,7 +31,7 @@ and the `reason` registry. Why Replicator may make a rendition at all:
 | `url` | `http(s)` only. Echoed on both facts. |
 | `info_source_id` | Echoed, never read (#28). |
 | `outputs` | One or more of `full`, `audio_track`, `audio_rendition`, `analysis-audio/1`, with no repeats. |
-| `destination` | Needed whenever a kept output (the first three) is asked for. `provider` must be `gcs`. `credentials_alias` must be provisioned here. `stems` must hold exactly one stem per kept output. `info_item_rep_spec_id` is echoed, never read. |
+| `destination` | Needed whenever a kept output (the first three) is asked for. `provider` must be `gcs`. `credentials_alias` must be provisioned here. `stems` must hold exactly one stem per kept output. `object_options`' `storage_class`, `cache_control` and `content_disposition` are set on each kept output as `content.replicate` sets them; other keys are never sent, and a value the provider refuses (400) closes the output `invalid_destination`. Unset, an output takes the bucket's defaults. `info_item_rep_spec_id` is echoed, never read. |
 
 **The outputs:**
 
@@ -203,9 +203,10 @@ All operator acts, in order:
 
 1. **The broker:** `content.media` and `content.media.dlq` granted to `replicator`, including
    `XGROUP CREATE` (broker#185).
-2. **The destination:** a `gcs` binding in `REPLICATOR_REPLICATION_ALIASES_FILE` for the media
-   bucket, and Replicator's create grant on it (cli#1558). Also `create` on `co-gcs-replicator`,
-   which persist already holds.
+2. **The destination:** done. Media writes through the existing `gcs-publication` binding to
+   `co-gcs-publication` (cli#1558, 2026-12-19): its writer holds `objectCreator`, and the bucket's
+   `allUsers` read covers the read before each write. Also `create` on `co-gcs-replicator`, which
+   persist already holds.
 3. **`/etc/replicator/.env`:** `REPLICATOR_MEDIA_ENABLED=true`. Optionally
    `REPLICATOR_MEDIA_SEED_INDEX_FILE`. [The limits](#limits-and-the-numbers-to-size-against) list the rest.
 4. **Deploy and restart.** Then check that `worker ready` reports `media: enabled`, `media_group`,
