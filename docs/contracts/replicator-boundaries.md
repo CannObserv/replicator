@@ -284,7 +284,7 @@ tokens Replicator emits is the contract working.
 ## Known violation — closed 2026-08-20
 
 `blob_uri` was a host-local `file://` path; the deployment has announced `gs://` since
-2026-08-20, and the default backend stays `local` deliberately. The violation, its closure and
+2026-08-20 (the boot log is the evidence), and the default backend stays `local` deliberately. The violation, its closure and
 the residual IAM coupling: [the history annex](replicator-boundaries-history.md#known-violation--closed-in-deployment-2026-08-20-tracked-here-through-its-life).
 
 ## Asked and answered — the derived-sidecar question (#69, 2026-08-20)

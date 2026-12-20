@@ -103,15 +103,15 @@ claim moves down a level rather than adding a second one. The browser leaf claim
 - `memory.oom.group=1` (a runaway render is group-killed, and the worker sees `TargetClosedError`);
 - `pids.max=512`.
 
+Its two variables, indexed in [ENVIRONMENT.md](ENVIRONMENT.md):
+
+- `REPLICATOR_CAPTURE_MEMORY_MAX_BYTES` — the browser cgroup's `memory.max`, default 1536 MiB (2× the spike's longest page, 768 MiB), floor 256 MiB. Over it the kernel group-kills the browser, not the worker.
+- `REPLICATOR_CAPTURE_CGROUP` — default `true`. `false` renders with no cgroup, no cap and no group-kill: the escape for a dev run outside the delegated unit, **never set on a host**; it logs a warning at boot.
+
 `scripts/browser_exec.sh` sets the browser to adj 500, and Chromium ranks its own children from
 200 up, all far above the worker's -900. Playwright's Node driver stays in the worker leaf.
 `tests/test_deploy.py` reads the leaf's claim back on this host once the installed unit
 delegates.
-
-Its two variables, indexed in [ENVIRONMENT.md](ENVIRONMENT.md):
-
-- `REPLICATOR_CAPTURE_MEMORY_MAX_BYTES` — the browser cgroup's `memory.max`, default 1536 MiB (2× the spike's longest page, 768 MiB), floor 256 MiB. Over it the kernel group-kills the browser, not the worker ([MEMORY-PROTECTION.md](MEMORY-PROTECTION.md)).
-- `REPLICATOR_CAPTURE_CGROUP` — default `true`. `false` renders with no cgroup, no cap and no group-kill: the escape for a dev run outside the delegated unit, **never set on a host**; it logs a warning at boot.
 
 What this is not:
 

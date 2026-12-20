@@ -1019,9 +1019,6 @@ docs/DEPLOYMENT.md :: tighten :: **Not a measurement commit the bot pushed.** Un
 docs/DEPLOYMENT.md :: tighten :: row straight to `main` as `github-actions[bot]`, and a `GITHUB_TOKEN` push gets no CI
 docs/DEPLOYMENT.md :: tighten :: run, so the core refuses those commits: deploy the commit under it. Since #208 the row
 docs/DEPLOYMENT.md :: tighten :: reaches `main` through a PR, and the merge commit gets the push's CI run.
-docs/DEPLOYMENT.md :: tighten :: read-only, and `/tmp` and `/var/tmp` private. Each was proven before it landed: `-m browser`
-docs/DEPLOYMENT.md :: tighten :: in a transient system service with all four, as a uid with no home, a live public render
-docs/DEPLOYMENT.md :: tighten :: and browser fetch, and the handler delivering a webhook. `RestrictNamespaces=` is ruled out
 docs/DEPLOYMENT.md :: disproven :: Each revision is ~282 MB (1255, Playwright 1.65.2). The GC runs while the release this deploy
 docs/DEPLOYMENT.md :: tighten :: **What it replaced.** Until #151 the service ran the checkout, and
 docs/DEPLOYMENT.md :: tighten :: `scripts/check_main_checkout.sh` (#37, #48) refused to start it off `main` or off
@@ -1032,4 +1029,12 @@ docs/DEPLOYMENT.md :: tighten :: could not be asked of a tree with no `.git`.
 docs/DEPLOYMENT.md :: tighten :: `replicator:cmd:fetch:<id>` since #29, where they were `replicator:cmd:<id>`, so a
 docs/DEPLOYMENT.md :: tighten :: second command stream can never dedupe a command against the other's. The old
 docs/DEPLOYMENT.md :: tighten :: keys expired on `REPLICATOR_DEDUPE_TTL_SECONDS` and nothing reads them. Why
+# retarget: the moved bullet's link pointed at MEMORY-PROTECTION.md, the doc it now sits in.
+docs/ENVIRONMENT.md :: retarget :: - `REPLICATOR_CAPTURE_MEMORY_MAX_BYTES` — the browser cgroup's `memory.max`, default 1536 MiB (2× the spike's longest page, 768 MiB), floor 256 MiB. Over it the kernel group-kills the browser, not the worker ([MEMORY-PROTECTION.md](MEMORY-PROTECTION.md)).
+# Review round (fresh-eyes CR): line 29's pointer at CO_PYPI_KEY's default moved with that
+# default into DEPENDENCIES.md, and its #86 clause was tightened; DEPLOYMENT history trims.
+docs/ENVIRONMENT.md :: retarget :: - `GOOGLE_APPLICATION_CREDENTIALS` — the worker's ADC: the writer SA key (`/etc/replicator/co-gcs-replicator-writer.json`, `co-gcs-replicator-writer` since #114; it replaced `co-gcs-replicator`). **Not** the co-pypi reader — that is `CO_PYPI_KEY`'s default above, split off precisely so the worker and the package index never share an identity (#29); this line said otherwise until #86 verified the file
+docs/DEPLOYMENT.md :: tighten :: two, against the patching run's 84.0% ceiling. `KEEP=0` was chosen at 20 GiB, by
+docs/DEPLOYMENT.md :: tighten :: the design doc's *Disk* table.
+docs/DEPLOYMENT.md :: tighten :: **Eight starts in two hours, and an iterative session will spend them.** `StartLimitIntervalSec=7200` with `StartLimitBurst=8` is sized against `worst_case_outage_seconds` so a permanently unreachable Redis surfaces as a *stopped unit* rather than a hot restart loop. The cost is that a ninth `systemctl restart` inside two hours — ordinary when shipping several commits in one sitting — fails with `Start request repeated too quickly` and `Result: start-limit-hit`, which reads as a broken deploy and is not one: the previous instance stops cleanly and logs `worker stopped` on its way out. Check `systemctl status` for `start-limit-hit` before debugging the build — #77 hit this twice in one session.
 # @run end

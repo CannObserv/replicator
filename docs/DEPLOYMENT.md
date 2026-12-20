@@ -65,8 +65,7 @@ no `/srv/replicator/live`, and the core refuses it before switching anything.
 **Two releases on disk, three for the minute a build takes.** `KEEP=0`: the core
 always keeps the live release and the one it replaced, so a one-step rollback needs
 no spare. Each is ~304 MB, about 0.5% of the 60 GiB root (#372): root sits near 29% with
-two, against the patching run's 84.0% ceiling. `KEEP=0` was chosen at 20 GiB, by
-the design doc's *Disk* table.
+two, against the patching run's 84.0% ceiling.
 
 ### `main` takes pull requests (#208)
 
@@ -142,8 +141,9 @@ new login.
 
 **Confinement.** Both units set `NoNewPrivileges=yes`, `ProtectSystem=strict`,
 `ProtectHome=yes` and `PrivateTmp=yes`. That makes `/home` invisible, the system
-read-only, and `/tmp` and `/var/tmp` private. Each was proven before it landed, all four at once
-in a transient system service, as a uid with no home. `RestrictNamespaces=` is ruled out
+read-only, and `/tmp` and `/var/tmp` private. Each was proven before it landed: `-m browser`
+in a transient system service with all four, as a uid with no home, a live public render
+and browser fetch, and the handler delivering a webhook. `RestrictNamespaces=` is ruled out
 by measurement: Chromium's sandbox is user namespaces, and with them restricted every launch
 fails `No usable sandbox!` (`tests/test_deploy.py`). Commands and logs are on #202.
 
@@ -179,7 +179,7 @@ contract](contracts/content-media-issuer-contract.md#enabling-it-on-a-host).
 before the switch. It installs as `replicator`, into the state directory, from the release's
 own venv, so a Playwright bump (a Dependabot PR included) needs no hand step, and a rollback
 installs its own revision. When the revision is already there, the install does nothing.
-Each revision is ~282 MB. The GC runs while the release this deploy
+Each revision is ~282 MB (measured on Playwright 1.65.2). The GC runs while the release this deploy
 prunes is still on disk, so up to three revisions can be kept (~0.85 GB), and only after
 consecutive bumps.
 
@@ -276,7 +276,7 @@ compares each with the **live release's** copy, as `tests/deploy/test_deploy_uni
 on the host: never the working tree's, so a merge not yet deployed is not drift. A hand edit
 under `/etc/systemd/system` is.
 
-**Eight starts in two hours, and an iterative session will spend them.** `StartLimitIntervalSec=7200` with `StartLimitBurst=8` is sized against `worst_case_outage_seconds` so a permanently unreachable Redis surfaces as a *stopped unit* rather than a hot restart loop. The cost is that a ninth `systemctl restart` inside two hours — ordinary when shipping several commits in one sitting — fails with `Start request repeated too quickly` and `Result: start-limit-hit`, which reads as a broken deploy and is not one: the previous instance stops cleanly and logs `worker stopped` on its way out. Check `systemctl status` for `start-limit-hit` before debugging the build — #77 hit this twice in one session.
+**Eight starts in two hours, and an iterative session will spend them.** `StartLimitIntervalSec=7200` with `StartLimitBurst=8` is sized against `worst_case_outage_seconds` so a permanently unreachable Redis surfaces as a *stopped unit* rather than a hot restart loop. The cost is that a ninth `systemctl restart` inside two hours — ordinary when shipping several commits in one sitting — fails with `Start request repeated too quickly` and `Result: start-limit-hit`, which reads as a broken deploy and is not one: the previous instance stops cleanly and logs `worker stopped` on its way out. Check `systemctl status` for `start-limit-hit` before debugging the build.
 
 **Why eight and not three** (#94, #134), and the outage `tests/test_deploy.py` holds it to: [FAILURE-NOTIFICATION.md](FAILURE-NOTIFICATION.md#why-the-unit-gives-up-after-eight-starts-94-134).
 
