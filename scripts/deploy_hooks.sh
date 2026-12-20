@@ -62,7 +62,8 @@ ENABLE_NEW=(replicator-drift.timer)
 # KEEP says, so a one-step rollback needs none, and any older deployable commit
 # rebuilds (`scripts/deploy.sh <sha12>`). Chosen on the 20 GiB root, where two
 # ~259 MB releases put it at ~82.7% against the patching run's 84.0% ceiling (the
-# design doc's Disk section); kept on the 30 GiB one (#204), where two are ~54%.
+# design doc's Disk section); kept on the 30 GiB one (#204), and on the 60 GiB one
+# (#372), where two ~304 MB releases leave root near 29%.
 KEEP=0
 
 # --- hooks -------------------------------------------------------------------

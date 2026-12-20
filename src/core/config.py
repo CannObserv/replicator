@@ -411,16 +411,19 @@ class Settings(BaseSettings):
     media_claim_min_idle_ms: int = Field(
         default=15_000_000, gt=0, validation_alias="REPLICATOR_MEDIA_CLAIM_MIN_IDLE_MS"
     )
-    # The media ceiling, per fetched file (archiver#410 §5). Sized to this host's disk,
-    # not to the longest hearing: 6 GiB is ~5.1 h of TVW video at 1.25 GB/h, and a
-    # command holds ~1.07x its video on scratch (#362 pre-flight, correction 1).
+    # The media ceiling, per fetched file (archiver#410 §5). 6 GiB is ~5.1 h of TVW video
+    # at 1.25 GB/h, and a command holds ~1.07x its video on scratch (#362 pre-flight,
+    # correction 1). The 60 GiB root has room for 12 GiB (8 h) at N=2, but the raise
+    # waits on a measured TVW rate: 12 GiB in the 4 h deadline needs ~14.3 Mbit/s (#372).
     media_max_bytes: int = Field(
         default=6 * 1024**3, ge=1024**2, validation_alias="REPLICATOR_MEDIA_MAX_BYTES"
     )
     # Kept free on the scratch filesystem beyond a download's announced size. A
-    # shortfall is transient: the command waits for room, nothing closes.
+    # shortfall is transient: the command waits for room, nothing closes. This is what
+    # keeps root under the disk sensor's 84% line, so it is at least 16% of df's total
+    # (used + available): 9.67 GB on the 60 GiB root, measured 2026-12-20 (#372).
     media_disk_reserve_bytes: int = Field(
-        default=2 * 1024**3, ge=0, validation_alias="REPLICATOR_MEDIA_DISK_RESERVE_BYTES"
+        default=10 * 1024**3, ge=0, validation_alias="REPLICATOR_MEDIA_DISK_RESERVE_BYTES"
     )
     # One directory per command, kept across a stop for its resume and reaped at boot past
     # the deadline plus the reclaim idle (#371). Under the unit's StateDirectory=.

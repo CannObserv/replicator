@@ -401,12 +401,17 @@ def test_an_override_names_the_one_loop(monkeypatch):
 @pytest.mark.parametrize(
     ("concurrency", "free", "loops"),
     [
-        # Today's root, measured 2026-12-19: 13,087,350,784 B available. One fits.
+        # The 60 GiB root, measured 2026-12-20 (#372): 42,758,918,144 B available.
+        # Four fit, so N=2 runs as asked.
+        (2, 42_758_918_144, 2),
+        (8, 42_758_918_144, 4),
+        (1, 42_758_918_144, 1),
+        # Each loop is 6 GiB x 1.07 = 6.42 GiB, plus the 10 GiB reserve once.
+        (3, 10 * GIB + 2 * int(6 * GIB * 1.07), 2),
+        (3, 10 * GIB + 3 * int(6 * GIB * 1.07) + 3, 3),
+        # The 30 GiB root, measured 2026-12-19: 13,087,350,784 B. Under a 10 GiB reserve
+        # it would hold no loop, which is why the reserve waited for the grow (#372).
         (2, 13_087_350_784, 1),
-        (1, 13_087_350_784, 1),
-        # Each loop is 6 GiB x 1.07 = 6.42 GiB, plus the 2 GiB reserve once.
-        (3, 2 * GIB + 2 * int(6 * GIB * 1.07), 2),
-        (3, 2 * GIB + 3 * int(6 * GIB * 1.07) + 3, 3),
         # Never below one: N=1 behaves as it did before #370, and the ledger waits.
         (2, 0, 1),
     ],
