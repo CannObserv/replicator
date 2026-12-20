@@ -427,8 +427,9 @@ class Settings(BaseSettings):
     media_scratch_dir: Path = Field(
         default=Path("/var/lib/replicator/media"), validation_alias="REPLICATOR_MEDIA_SCRATCH_DIR"
     )
-    # One file per held host (archiver#410 §7): written on a 429, 503 or API 403,
-    # removed only by an operator. Host state, so it outlives a restart.
+    # One file per held host (archiver#410 §7): written on Invintus's 429, 503 or API 403,
+    # or YouTube's bot challenge or 429 (#384); removed only by an operator. Host state,
+    # so it outlives a restart.
     media_holds_dir: Path = Field(
         default=Path("/var/lib/replicator/media-holds"),
         validation_alias="REPLICATOR_MEDIA_HOLDS_DIR",

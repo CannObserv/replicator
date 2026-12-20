@@ -93,9 +93,12 @@ PROBES = {
 class FakeTools:
     """ffprobe by file name; ffmpeg writes ``derived:<output name>``; yt-dlp from ``info``."""
 
-    def __init__(self, probes=None, info=None, yt_bodies=None, fail=None, hang=False):
+    def __init__(
+        self, probes=None, info=None, yt_bodies=None, fail=None, hang=False, yt_error=None
+    ):
         self.probes = {**PROBES, **(probes or {})}
         self.info = info
+        self.yt_error = yt_error
         self.yt_bodies = yt_bodies or {}
         self.fail = fail or set()
         self.hang = hang
@@ -109,6 +112,8 @@ class FakeTools:
         if self.hang:
             await asyncio.sleep(3600)
         if any("yt_dlp" in a for a in argv):
+            if self.yt_error is not None:
+                raise ToolError(self.yt_error)
             if "-J" in argv:
                 return json.dumps(self.info).encode()
             out = Path(argv[argv.index("-o") + 1])
@@ -457,6 +462,40 @@ async def test_a_seeded_youtube_source_is_adopted_not_encoded(tmp_path):
     assert not any(a[0] == "ffmpeg" for a in tools.argvs)
 
 
+BOT = "ERROR: [youtube] dQw4w9WgXcQ: Sign in to confirm you\u2019re not a bot. Use --cookies"
+
+
+async def test_a_bot_challenge_holds_youtube_and_the_next_command_runs_no_yt_dlp(tmp_path):
+    """#384's done-when, end to end: the first command holds, the second never asks."""
+    first = Harness(tmp_path, tools=FakeTools(yt_error=BOT))
+
+    await first.handle(_command(url=YT))
+
+    assert {r.reason for r in first.outcome.outputs if r.status == "failed"} == {
+        MediaReason.ORIGIN_REFUSED
+    }
+    assert (first.holds / "www.youtube.com").is_file()
+    tools = FakeTools(info=YT_INFO, yt_bodies={"248": b"v", "251": b"a"})
+    second = Harness(tmp_path, tools=tools)
+
+    await second.handle(_command(url=YT))
+
+    assert {r.reason for r in second.outcome.outputs if r.status == "failed"} == {
+        MediaReason.ORIGIN_REFUSED
+    }
+    assert not second.outcome.stored
+    assert not any(any("yt_dlp" in a for a in argv) for argv in tools.argvs)
+
+
+async def test_a_youtube_hold_leaves_tvw_alone(tmp_path):
+    h = Harness(tmp_path)
+    HoldBook(h.holds).hold("www.youtube.com", status=0, detail="earlier")
+
+    await h.handle(_command())
+
+    assert h.by_output()[ANALYSIS].status == "stored"
+
+
 def _seed_file(tmp_path, raw_sha, raw_bytes):
     path = tmp_path / "seed.json"
     path.write_text(
@@ -490,7 +529,7 @@ async def test_a_youtube_bot_challenge_fails_every_output(tmp_path):
     await h.handle(_command(url=YT))
 
     assert {r.reason for r in h.outcome.outputs if r.output != "audio_rendition"} == {
-        MediaReason.EXTRACTOR_FAILED
+        MediaReason.ORIGIN_REFUSED  # and YouTube is held (#384)
     }
     # CR 8: YouTube never publishes a rendition, whether or not extraction worked.
     rendition = h.by_output()["audio_rendition"]

@@ -325,9 +325,11 @@ class MediaFetcher:
         host = (urlsplit(url).hostname or "").lower()
         held = self.holds.held(host) if host else None
         if held is not None:
+            # A YouTube challenge has no status (#384): its detail says what held it.
+            why = f"HTTP {held.status}" if held.status else (held.detail or "HTTP ?")
             raise FileFailed(
                 f"{host} is held since {held.held_at or 'an earlier refusal'} "
-                f"(HTTP {held.status or '?'}); an operator clears it",
+                f"({why}); an operator clears it",
                 reason=MediaReason.ORIGIN_REFUSED,
                 status_code=held.status or None,
             )

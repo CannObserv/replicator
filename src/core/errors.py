@@ -340,7 +340,7 @@ class MediaReason(StrEnum):
     """A file an output needs is over ``REPLICATOR_MEDIA_MAX_BYTES``."""
 
     ORIGIN_REFUSED = "origin_refused"
-    """The origin answered 429, 503 or an API 403, or its host is held from an earlier one."""
+    """The origin refused the host (a 429, 503, API 403, YouTube challenge), or it is held."""
 
     SOURCE_IS_AUDIO = "source_is_audio"
     """``not_applicable``: an audio item has no separate track."""

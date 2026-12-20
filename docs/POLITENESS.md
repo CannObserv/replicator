@@ -237,6 +237,16 @@ clears it. It survives a restart, and nothing in the worker removes it. **Cleari
 operator act:** `rm /var/lib/replicator/media-holds/<host>`, after reading why the host refused.
 The next request reads the directory again, so no restart is needed.
 
+**YouTube is held too (#384), on what yt-dlp prints.** A run whose stderr names a bot challenge
+(`not a bot`, either apostrophe), `captcha challenge`, `rate-limited by YouTube` or `HTTP Error
+429` holds `www.youtube.com`, the one host every YouTube form is rewritten to before yt-dlp runs.
+googlevideo is reached only inside a run the hold has already stopped. The hold is checked before
+each yt-dlp run; a kept whole file needs no run, so it is still reused. The file's `status` is `429` for a 429
+and `0` otherwise, and its `detail` names the marker and the URL. The age prompt shares the bot challenge's `Sign in to
+confirm` prefix, which is why the marker is `not a bot`: an age-gated, removed or 403'd video says
+something about that video, fails `extractor_failed` and holds nothing. A yt-dlp run already in
+flight when another command sets the hold runs to its end.
+
 Why a hold and not fetch's escalation: Invintus is one vendor serving every TVW recording, and a
 refusal from it is a statement about all of them. Fetch's per-host backoff would retry a
 4-hour backlog into an origin that has already said no. Other hosts keep fetch's rules: a 429

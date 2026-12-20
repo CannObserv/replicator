@@ -24,6 +24,14 @@ plan names the same pair, and deletes it otherwise. A format with only
 format is recorded and re-hashed instead of fetched again. The watcher measures the
 part file too, so the ceiling holds while it grows.
 
+**A refusal from YouTube holds it** (#384), as Invintus's first 429 holds Invintus.
+A failed run whose stderr names a bot challenge, a captcha, yt-dlp's "rate-limited by
+YouTube", or any HTTP 429 writes one hold, ``www.youtube.com``: every YouTube source
+is canonicalised to that host before yt-dlp runs, and googlevideo is only reached
+inside a run the hold stops. The run fails ``origin_refused``, and every later yt-dlp
+run is refused before it starts, until an operator removes the hold. The age prompt
+shares the bot challenge's "Sign in to confirm" prefix, so the marker is "not a bot".
+
 **What a fetched entry's ``url`` is.** The canonical watch URL with the format id
 as its fragment (``…watch?v=ID#format=251``). The googlevideo URL that served the
 bytes expires within hours and carries this host's egress address, so it is no
@@ -61,9 +69,8 @@ logger = get_logger(__name__)
 
 type Runner = Callable[..., Awaitable[bytes]]
 
-# stderr markers of a failure the next attempt may not see.
+# stderr markers of a failure the next attempt may not see. Never a 429: it holds (#384).
 _TRANSIENT_MARKERS = (
-    "HTTP Error 429",
     "HTTP Error 500",
     "HTTP Error 502",
     "HTTP Error 503",
@@ -71,6 +78,18 @@ _TRANSIENT_MARKERS = (
     "timed out",
     "Connection reset",
     "Temporary failure in name resolution",
+)
+
+# The one hold a YouTube refusal writes: ``classify_source`` sends every form here.
+YOUTUBE_HOLD_HOST = "www.youtube.com"
+
+# Lowercased stderr markers of YouTube refusing this host, not one video (#384). Checked
+# before ``_TRANSIENT_MARKERS``, which a 429 was in before the operator chose to hold on it.
+_HOLD_MARKERS = (
+    "not a bot",
+    "captcha challenge",
+    "rate-limited by youtube",
+    "http error 429",
 )
 
 
@@ -113,6 +132,12 @@ def _format(entry: dict) -> YtFormat:
     )
 
 
+def _hold_marker(text: str) -> str | None:
+    """The marker in ``text`` that says YouTube refused this host, if any."""
+    lowered = text.lower()
+    return next((m for m in _HOLD_MARKERS if m in lowered), None)
+
+
 def _classify(error: ToolError, socks: SocksGuard) -> Exception:
     if socks.refusal is not None:
         return FileFailed(str(socks.refusal), reason=MediaReason.DESTINATION_REFUSED)
@@ -122,12 +147,17 @@ def _classify(error: ToolError, socks: SocksGuard) -> Exception:
     return FileFailed(f"yt-dlp: {text}", reason=MediaReason.EXTRACTOR_FAILED)
 
 
-async def _run_guarded(fetcher: MediaFetcher, runner: Runner, *args: str) -> bytes:
+async def _run_guarded(fetcher: MediaFetcher, runner: Runner, *args: str, url: str) -> bytes:
+    """One yt-dlp run for ``url``: refused while YouTube is held, and holding it on a refusal."""
+    # The key the hold is written under, whatever host ``url`` names (CR 2).
+    fetcher.refuse_if_held(f"https://{YOUTUBE_HOLD_HOST}/")
     async with SocksGuard(fetcher.guard) as socks:
         argv = yt_dlp_argv("--proxy", f"socks5h://{socks.host}:{socks.port}", *args)
         try:
             out = await runner(argv)
         except ToolError as exc:
+            if socks.refusal is None and (marker := _hold_marker(str(exc))) is not None:
+                raise _hold_youtube(fetcher, url, marker, exc) from exc
             raise _classify(exc, socks) from exc
         except PermanentFetchError as exc:
             raise FileFailed(str(exc), reason=MediaReason.DESTINATION_REFUSED) from exc
@@ -136,13 +166,29 @@ async def _run_guarded(fetcher: MediaFetcher, runner: Runner, *args: str) -> byt
         return out
 
 
+def _hold_youtube(fetcher: MediaFetcher, url: str, marker: str, error: ToolError) -> FileFailed:
+    # A 429's status is known (CR 4); a challenge has none, and its detail says what held it.
+    status = 429 if marker == "http error 429" else 0
+    fetcher.holds.hold(
+        YOUTUBE_HOLD_HOST, status=status, detail=f"yt-dlp reported {marker!r} for {url[:200]}"
+    )
+    return FileFailed(
+        f"yt-dlp: {error}; {YOUTUBE_HOLD_HOST} is held until an operator clears it",
+        reason=MediaReason.ORIGIN_REFUSED,
+        status_code=status or None,
+    )
+
+
 async def youtube_plan(
     fetcher: MediaFetcher, source: YouTube, workdir: Path, *, runner: Runner = run_tool
 ) -> YtPlan:
     """Resolve ``source`` once; the info JSON is kept in ``workdir`` for the downloads."""
     out = await _run_guarded(
-        fetcher, runner, "--no-playlist", "-J", "-f", "bestvideo+bestaudio/best", source.url
-    )
+        fetcher,
+        runner,
+        "--no-playlist", "-J", "-f", "bestvideo+bestaudio/best", source.url,
+        url=source.url,
+    )  # fmt: skip
     try:
         info = json.loads(out)
     except ValueError as exc:
@@ -192,7 +238,7 @@ async def youtube_download(
             *(("--part", "--continue") if resumable else ("--no-part",)),
             "--no-mtime", "--no-progress", "--max-filesize", str(fetcher.max_bytes),
         )  # fmt: skip
-        download = asyncio.ensure_future(_run_guarded(fetcher, runner, *args))
+        download = asyncio.ensure_future(_run_guarded(fetcher, runner, *args, url=url))
         try:
             while not download.done():
                 await asyncio.wait({download}, timeout=poll_seconds)
