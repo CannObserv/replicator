@@ -158,8 +158,10 @@ All of it is additive. Replicator's pin rises to that release's patch floor.
   - a permanent-store failure is transient and files nothing;
   - `kept_uri` rides a `media_failed` fact.
 - **The rehearsal, operator-run on the test buckets:**
-  - a 6 GiB object, `co-gcs-test-replicator` → `co-gcs-test-publication`, same class and
-    `COLDLINE` → `STANDARD`;
+  - an object at the current `REPLICATOR_MEDIA_MAX_BYTES`, 12 GiB since #393, copied
+    `co-gcs-test-replicator` → `co-gcs-test-publication`, same class and `COLDLINE` →
+    `STANDARD`. Rehearse at the ceiling, not a fixed size: a raise moves the bound this
+    proves;
   - recorded: rewrite calls, bytes per call, the longest single call, elapsed time, and the
     time from a stop to the return of the call in flight;
   - if the longest call exceeds about 120 s (inside `TimeoutStopSec=180`, with the other
