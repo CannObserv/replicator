@@ -55,10 +55,9 @@ is the release, then its own `"worker ready"` line naming the build. A failed
 verify switches back and restarts the old build. The restart counts toward
 `StartLimitBurst=8`, as a manual one always did.
 
-**Not a measurement commit the bot pushed.** Until #208 the weekly cadence pushed its
-row straight to `main` as `github-actions[bot]`, and a `GITHUB_TOKEN` push gets no CI
-run, so the core refuses those commits: deploy the commit under it. Since #208 the row
-reaches `main` through a PR, and the merge commit gets the push's CI run.
+**Not a measurement commit the bot pushed** to `main` before #208, as `github-actions[bot]`:
+a `GITHUB_TOKEN` push gets no CI run, so the core refuses it; deploy the commit under it.
+Since #208 the row arrives by PR, and the merge commit gets the push's CI run.
 
 **Only commits from #151's merge on are deployable.** An older commit's units name
 no `/srv/replicator/live`, and the core refuses it before switching anything.
@@ -143,9 +142,8 @@ new login.
 
 **Confinement.** Both units set `NoNewPrivileges=yes`, `ProtectSystem=strict`,
 `ProtectHome=yes` and `PrivateTmp=yes`. That makes `/home` invisible, the system
-read-only, and `/tmp` and `/var/tmp` private. Each was proven before it landed: `-m browser`
-in a transient system service with all four, as a uid with no home, a live public render
-and browser fetch, and the handler delivering a webhook. `RestrictNamespaces=` is ruled out
+read-only, and `/tmp` and `/var/tmp` private. Each was proven before it landed, all four at once
+in a transient system service, as a uid with no home. `RestrictNamespaces=` is ruled out
 by measurement: Chromium's sandbox is user namespaces, and with them restricted every launch
 fails `No usable sandbox!` (`tests/test_deploy.py`). Commands and logs are on #202.
 
@@ -181,7 +179,7 @@ contract](contracts/content-media-issuer-contract.md#enabling-it-on-a-host).
 before the switch. It installs as `replicator`, into the state directory, from the release's
 own venv, so a Playwright bump (a Dependabot PR included) needs no hand step, and a rollback
 installs its own revision. When the revision is already there, the install does nothing.
-Each revision is ~282 MB (1255, Playwright 1.65.2). The GC runs while the release this deploy
+Each revision is ~282 MB. The GC runs while the release this deploy
 prunes is still on disk, so up to three revisions can be kept (~0.85 GB), and only after
 consecutive bumps.
 
@@ -321,18 +319,15 @@ anyway, which is how a branch is tested against the **test** bucket (#50).
 The deploy asks the same function from each release before switching to it
 (`post_build_check`), so a release that would refuse its own writers never goes live.
 
-**What it replaced.** Until #151 the service ran the checkout, and
-`scripts/check_main_checkout.sh` (#37, #48) refused to start it off `main` or off
-unpushed commits, after a 2026-08-14 restart deployed a feature branch. That guard
-turned a mis-deploy into a failed start, which is still an outage (#94). It was
-deleted, not ported: the release is the evidence now, and the git verdicts it drew
-could not be asked of a tree with no `.git`.
+**What it replaced:** `scripts/check_main_checkout.sh` (#37, #48), which refused to start the
+checkout off `main`, turning a mis-deploy into a failed start, still an outage (#94). #151
+deleted it, not ported: the release is the evidence now, and a tree with no `.git` has no git
+verdicts.
 
 ### Dedupe keys carry a stream segment
 
-`replicator:cmd:fetch:<id>` since #29, where they were `replicator:cmd:<id>`, so a
-second command stream can never dedupe a command against the other's. The old
-keys expired on `REPLICATOR_DEDUPE_TTL_SECONDS` and nothing reads them. Why
+`replicator:cmd:fetch:<id>` since #29, so a second command stream can never dedupe a
+command against the other's. Why
 losing any `replicator:cmd:*` key costs a re-fetch rather than correctness,
 including an empty namespace after a flush:
 [CONVENTIONS.md](CONVENTIONS.md#the-replicatorcmd-keys).

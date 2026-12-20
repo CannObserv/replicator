@@ -136,11 +136,9 @@ Replicator is a **consumer** first — follow what co-core and the archiver prod
 - **Deterministic ⇒ DLQ; transient ⇒ retry; completed without bytes ⇒ fact + ack,
   no DLQ (#17).** `dead_letter` acks inside itself, so a fact is published
   *before* it; **draining the queue is ours too** (broker#12, #86). Retry cadence
-  is `REPLICATOR_CLAIM_MIN_IDLE_MS`; a failing *cycle* is `run_loop`'s problem,
-  not the message's.
+  is `REPLICATOR_CLAIM_MIN_IDLE_MS`.
 - **A capped broker and an ACL denial are both transient (#79, #82)** —
-  `OutOfMemoryError` and `NoPermissionError`, the two `ResponseError` subclasses
-  in `_TRANSIENT_ERRORS`, are exempt from the delivery ceiling: an OOM is a
+  `OutOfMemoryError` and `NoPermissionError` are exempt from the delivery ceiling: an OOM is a
   *publishing* incident, a wrong grant backs off instead of closing valid
   commands. Boot retries outages (#133), **never** its `XGROUP CREATE` ACL
   refusal. Cap a broker the tests spawn, **never the shared one**; never

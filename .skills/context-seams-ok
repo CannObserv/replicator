@@ -626,3 +626,25 @@ docs/DEPLOYMENT.md :: The drift check (#288)
 docs/FAILURE-NOTIFICATION.md :: Why the unit gives up after eight starts (#94, #134)
 # Linked from SKILLS.md's patching-hosts row.
 docs/reference/tailscale.md :: The daily inventory report (#267)
+
+# @run base=2e199ab
+# --- judged during the 2026-12-20 curation (charter split, five over-budget docs) ---
+# Provenance headings, the established convention judged above; none is this run's.
+docs/DEPLOYMENT.md :: Media's tools and stop (#362)
+docs/POLITENESS.md :: Media holds (#362)
+docs/STORAGE.md :: Media's bytes (#362)
+docs/TESTING.md :: Testing media (#362)
+docs/contracts/replicator-boundaries.md :: Test 2 assumes one worker (#390, 2026-12-20)
+docs/contracts/replicator-boundaries.md :: Asked and answered — the analysis rendition (#362, 2026-12-17)
+docs/reference/tailscale.md :: The hourly patch-due check (#339)
+# The charter split moved only "Known violation" into replicator-boundaries-history.md.
+# Each back-reference below targets a section that stayed (the three tests, the
+# payload-field review, the analysis rendition), or is the annex naming its parent.
+docs/STREAMS.md :: - **What Replicator is allowed to become is also written down.**
+docs/contracts/content-capture-issuer-contract.md :: Against the three tests in [replicator-boundaries.md](replicator-boundaries.md#the-three-tests):
+docs/contracts/content-media-issuer-contract.md :: [the charter](replicator-boundaries.md#asked-and-answered--the-analysis-rendition-362-2026-12-17).
+docs/contracts/content-media-issuer-contract.md :: charter](replicator-boundaries.md#asked-and-answered--the-analysis-rendition-362-2026-12-17)),
+docs/contracts/content-persist-issuer-contract.md :: Against the three tests in [replicator-boundaries.md](replicator-boundaries.md#the-three-tests):
+docs/contracts/content-replicate-issuer-reference.md :: [**replicator-boundaries.md**](replicator-boundaries.md#reviewing-a-proposed-payload-field). Note
+docs/contracts/replicator-boundaries-history.md :: **Status:** normative, and an annex to [`replicator-boundaries.md`](replicator-boundaries.md),
+# @run end

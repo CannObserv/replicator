@@ -3,30 +3,31 @@
 # The offline estimators prefer a file's own last exact measurement to the
 # repo-wide figure in .skills/context-token-ratio, falling back to it for a
 # file never counted exactly or since drifted far from the size recorded here.
-14067 5960 AGENTS.md
-8805 3380 docs/ARCHITECTURE.md
-25099 9994 docs/COMMANDS.md
-26543 9896 docs/CONVENTIONS.md
-14720 5877 docs/DEPENDENCIES.md
-24969 9983 docs/DEPLOYMENT.md
-24596 9991 docs/ENVIRONMENT.md
+14243 6033 AGENTS.md
+9783 3774 docs/ARCHITECTURE.md
+25267 10064 docs/COMMANDS.md
+26732 9967 docs/CONVENTIONS.md
+14760 5895 docs/DEPENDENCIES.md
+25339 10148 docs/DEPLOYMENT.md
+24952 10172 docs/ENVIRONMENT.md
 10387 3846 docs/FAILURE-NOTIFICATION.md
-24681 9787 docs/INFRASTRUCTURE.md
+25009 9912 docs/INFRASTRUCTURE.md
 10405 4259 docs/MEMORY-PROTECTION.md
-22353 7958 docs/POLITENESS.md
+24953 8919 docs/POLITENESS.md
 25803 9895 docs/SKILLS.md
 21602 8321 docs/SOCRATICODE.md
-25318 9315 docs/STORAGE.md
-27248 9977 docs/STREAMS.md
+26347 9808 docs/STORAGE.md
+27602 10119 docs/STREAMS.md
 3322 1192 docs/STYLE.md
-26002 9876 docs/TESTING.md
+26222 9958 docs/TESTING.md
 11775 4680 docs/contracts/content-capture-issuer-contract.md
 27311 10000 docs/contracts/content-fetch-issuer-contract.md
 4355 1632 docs/contracts/content-fetch-issuer-history.md
 26286 9420 docs/contracts/content-fetch-issuer-reference.md
 26379 9998 docs/contracts/content-fetch-outcome-reference.md
+22412 9135 docs/contracts/content-media-issuer-contract.md
 10179 3814 docs/contracts/content-persist-issuer-contract.md
 28024 9999 docs/contracts/content-replicate-issuer-contract.md
 12475 4331 docs/contracts/content-replicate-issuer-reference.md
-28026 9983 docs/contracts/replicator-boundaries.md
-17843 7409 docs/reference/tailscale.md
+30029 10732 docs/contracts/replicator-boundaries.md
+17858 7416 docs/reference/tailscale.md

@@ -108,6 +108,11 @@ claim moves down a level rather than adding a second one. The browser leaf claim
 `tests/test_deploy.py` reads the leaf's claim back on this host once the installed unit
 delegates.
 
+Its two variables, indexed in [ENVIRONMENT.md](ENVIRONMENT.md):
+
+- `REPLICATOR_CAPTURE_MEMORY_MAX_BYTES` — the browser cgroup's `memory.max`, default 1536 MiB (2× the spike's longest page, 768 MiB), floor 256 MiB. Over it the kernel group-kills the browser, not the worker ([MEMORY-PROTECTION.md](MEMORY-PROTECTION.md)).
+- `REPLICATOR_CAPTURE_CGROUP` — default `true`. `false` renders with no cgroup, no cap and no group-kill: the escape for a dev run outside the delegated unit, **never set on a host**; it logs a warning at boot.
+
 What this is not:
 
 - **Not a substitute for capping the launch.** The cap bounds a SocratiCode
