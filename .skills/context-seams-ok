@@ -8,44 +8,42 @@
 # incident narrative — prose about 2026-08-14, not a pointer.
 #
 # One entry per judged line.
+#
+# Scope (2026-12-20 prune): an entry only one sweep needs sits in a `# @run file=<target>`
+# group — `file=AGENTS.md` for the policy sweep, `file=docs/X.md` for a --file sweep of X —
+# so no other sweep reads it as "matched nothing". A line naming several docs gets a copy
+# per target. Never stamp back-reference or provenance-heading acks with `base=`: they
+# recur on every sweep, and a run stamp retires them the moment that run merges.
 
 # --- back-references describing the AGENTS.md <-> docs relationship itself.
 # Each states the split that this skill maintains, so each is made MORE true by
 # a demotion, not less. They point at the arrangement, never at a given block.
+# @run file=AGENTS.md
 docs/ARCHITECTURE.md :: keeps the rules needed on nearly every task; what each
 docs/ARCHITECTURE.md :: Reference docs; the Detail Docs index in AGENTS.md is the roster
-docs/CONVENTIONS.md :: touches, with the reasoning that makes each one non-negotiable.
 docs/DEPLOYMENT.md :: `AGENTS.md` keeps the two-env-file boundary and
 docs/STYLE.md :: Code style beyond the conventions `AGENTS.md` keeps inline. Today that is the
-
-# --- narrative, not a pointer: the 2026-08-14 branch-deploy incident that #37
-# closes. "AGENTS.md asserted" the main-is-deployed invariant, which it still
-# does, under ## Infrastructure.
-docs/DEPLOYMENT.md :: was an invariant AGENTS.md asserted and nothing enforced
+# @run end
 
 # --- docs/SKILLS.md rows: an inventory of tooling that ACTS on AGENTS.md.
 # These name the file as a target, so they stay true wherever its content sits.
+# @run file=AGENTS.md
 docs/SKILLS.md :: Curates `AGENTS.md` and its live reference docs against a token budget
 docs/SKILLS.md :: write guard: warns when an edit pushes `AGENTS.md` over
-docs/SKILLS.md :: and every doc here are registered artifacts; nothing re-embeds them
-docs/SKILLS.md :: Repo-specific *prose* needs no re-applying — it lives in `AGENTS.md` under
+# @run end
 
 # --- docs/SOCRATICODE.md: points at two AGENTS.md SECTION HEADINGS, both of
 # which this run left in place (## Code Exploration Policy, ## Code Exploration
 # Notes (repo-specific)). Re-checked against the current headings.
-docs/SOCRATICODE.md :: Detail doc for the `## Code Exploration Policy` block in `AGENTS.md`. That block
-docs/SOCRATICODE.md :: file wholesale. Repo-specific exploration notes belong in `AGENTS.md` under
+# @run file=AGENTS.md
 docs/SOCRATICODE.md :: `AGENTS.md` → `## Code Exploration Notes (repo-specific)`.
-docs/SOCRATICODE.md :: Two ways this check lies on this repo — both in `AGENTS.md` under
+# @run end
 
 # --- provenance headings: `(#NN)` in a heading makes the anchor slug carry an
 # issue number. An established convention here rather than drift — 8 of the 9
 # predate this branch, across four docs and three contracts. Renaming them is a
 # repo-wide decision with its own dead-anchor risk, not a curation side effect.
 docs/COMMANDS.md :: Politeness — `content.fetch-policy` (#19)
-docs/DEPLOYMENT.md :: The checkout guard — the service refuses to start off `main` (#37)
-docs/DEPLOYMENT.md :: The co-core 0.8.0 cutover is a two-repo deploy, streams flushed between (#28)
-docs/DEPLOYMENT.md :: The dedupe keys gain a stream segment (#29) — no action, but know why
 docs/contracts/content-fetch-issuer-contract.md :: Request options: what Replicator will send, and what it refuses (#11)
 docs/contracts/content-fetch-issuer-reference.md :: Request options: what Replicator will send, and what it refuses (#11)
 docs/contracts/content-replicate-issuer-contract.md :: T3a — the *source* is a path too, and it is the sharper half (#29)
@@ -55,7 +53,6 @@ docs/contracts/replicator-boundaries.md :: The fallback default (was the interim
 # 2026-08-19 curation (#67). The split's own back-references: the ARCHITECTURE.md
 # stub and the intro line that moved with the section both name AGENTS.md because
 # they say what AGENTS.md states in one line — true before the split, true after.
-docs/ARCHITECTURE.md :: What each stream carries, and the reasoning behind each rule
 # Pre-existing, unrelated to the split: provenance in a heading is legitimate here —
 # the two issue numbers are what distinguishes this bucket from the production one.
 docs/INFRASTRUCTURE.md :: The GCS test bucket — the opposite grant, on purpose
@@ -64,11 +61,9 @@ docs/INFRASTRUCTURE.md :: The GCS test bucket — the opposite grant, on purpose
 # 2026-08-19, #67 CR #14. The new ENVIRONMENT.md preamble points back at
 # DEPLOYMENT.md for the lifecycle and the unit — neither moved in this split.
 
-docs/STREAMS.md :: Each rule `AGENTS.md` states in one line, with the reasoning
 # --- judged during the #72 curation -------------------------------------
 # Points at `## Code Exploration Notes (repo-specific)`, which this curation did
 # not touch: the back-reference is accurate, not fallout.
-docs/SKILLS.md :: case, which is why the rule in `AGENTS.md` → `## Code Exploration Notes (repo-specific)` is to
 # Provenance heading from #69, unrelated to this run and the same shape as the
 # ten provenance-headings already judged legitimate above.
 docs/contracts/replicator-boundaries.md :: Asked and answered — the derived-sidecar question (#69, 2026-08-20)
@@ -79,9 +74,11 @@ docs/contracts/replicator-boundaries.md :: Asked and answered — the derived-si
 # content each sentence describes — this run tightened their prose and moved the
 # command→fact diagram to docs/ARCHITECTURE.md, neither of which is what these
 # lines name. Verified by reading all three against the sections they point at.
+# @run file=AGENTS.md
 docs/SKILLS.md :: top-level package is the change that leaves AGENTS.md's Project Layout stale,
 docs/SKILLS.md :: AGENTS.md's Detail Docs list is a by-name inventory of `docs/*.md`, so a new
 docs/SKILLS.md :: doc does need an AGENTS.md line the gate will not ask for. A blanket `docs/`
+# @run end
 # Provenance heading from #79 in a doc this curation did not move anything into
 # or out of; same shape as the eleven already judged legitimate above, and
 # renaming it would break inbound anchors for no gain this run can claim.
@@ -92,7 +89,6 @@ docs/TESTING.md :: Testing against a broker at its cap (#79)
 # points at something that did not move in this change: the env boundary is
 # still AGENTS.md's, and the handler variables still sit in DEPLOYMENT.md.
 scripts/notify_failure.sh :: # AGENTS.md treats this env boundary as a security boundary, and argv is the
-docs/DEPLOYMENT.md :: - **`REPLICATOR_NOTIFY_TOKEN`** — sent as `Authorization: Bearer`
 
 # ---- #92 curation ----
 # Three of this run's own headings carried `(#92)` into their anchor slugs and
@@ -104,9 +100,9 @@ docs/DEPLOYMENT.md :: - **`REPLICATOR_NOTIFY_TOKEN`** — sent as `Authorization
 # These three are legitimate. Both back-references point at content that is
 # still in AGENTS.md after this run — checked, not assumed — and the fourth
 # heading predates this curation.
-docs/COMMANDS.md :: AGENTS.md), then set this once per shell; the examples below assume it:
+# @run file=AGENTS.md
 docs/SKILLS.md :: change; the manifest goes to the re-index rule in AGENTS.md rather than to
-docs/DEPLOYMENT.md :: Rehearsing reconnection (#94)
+# @run end
 
 # ---- #92 curation, the docs/ENVIRONMENT.md -> docs/STORAGE.md split ----
 #
@@ -121,12 +117,15 @@ docs/DEPLOYMENT.md :: Rehearsing reconnection (#94)
 # the env-file boundary itself, the Qdrant key, REPLICATOR_REDIS_FLOOR_WAIT, the
 # new section's own link back to the doc that indexes it, and the manifest's
 # path field. Each was read against what it points at.
+# @run file=docs/ENVIRONMENT.md
 docs/DEPLOYMENT.md :: themselves are in [ENVIRONMENT.md](ENVIRONMENT.md), which indexes every one and
-docs/DEPLOYMENT.md :: All three live in `/etc/replicator/.env` and are read by the `OnFailure=` handler **only** — never by the worker, which is why they are here rather than in [ENVIRONMENT.md](ENVIRONMENT.md) with the settings `src/core/config.py` parses.
 docs/DEPLOYMENT.md :: and the boundary between them: [ENVIRONMENT.md](ENVIRONMENT.md).
 docs/STORAGE.md :: configuration — [ENVIRONMENT.md](ENVIRONMENT.md) keeps the boundary between that
+# @run end
 # #146 moved the variable to DEPLOYMENT.md; the line now points there.
+# @run file=docs/DEPLOYMENT.md
 docs/reference/tailscale.md :: `REPLICATOR_REDIS_FLOOR_WAIT` ([DEPLOYMENT.md](../DEPLOYMENT.md#environment-variables)). It is
+# @run end
 .socraticodecontextartifacts.json :: "description": "The blob tree: file://<blob_dir>/<ab>/<cd>/<sha256>.bin with a constant .bin extension, temp-file + os.replace so presence means complete, and creation-only 0644/0755 modes with the startup reachability warning. Retention: the TTL runs from last reference (os.utime on the store short-circuit), the three populations under REPLICATOR_BLOB_DIR and why in-flight .tmp files are not garbage, the byte ceiling as backpressure rather than a faster clock, the single BlobUsage with two writers, orphan recording, and why the sweep runs in the worker rather than a systemd timer. Carries the REPLICATOR_BLOB_* variables and REPLICATOR_MAX_BLOB_BYTES themselves since #92, under ## Variables; docs/ENVIRONMENT.md indexes them by name."
 .socraticodecontextartifacts.json :: "description": "VM topology and ports, the systemd unit's lifecycle and its ExecStartPre guards, the checkout guard, and the co-core pin. The environment variables themselves are in docs/ENVIRONMENT.md. Also OOMScoreAdjust=-900 on both units (#92): on exe.dev everything descended from a session inherits oom_score_adj=-1000 and is exempt from the OOM killer, so an unprotected worker at ~670 was what the kernel would pick under pressure the dev tooling created."
 .socraticodecontextartifacts.json :: "path": "./docs/ENVIRONMENT.md",
@@ -137,59 +136,50 @@ docs/reference/tailscale.md :: `REPLICATOR_REDIS_FLOOR_WAIT` ([DEPLOYMENT.md](..
 # hit below points at content that is still exactly where it was — checked, not
 # assumed. The docs/SKILLS.md one is the CR-round sentence about the plugin,
 # pointing at AGENTS.md's Code Exploration Policy, which still exists.
-docs/ARCHITECTURE.md :: the tree sits. `AGENTS.md` keeps the rules needed on nearly every task; what each
-docs/ARCHITECTURE.md :: docs/           — Reference docs; the Detail Docs index in AGENTS.md is the roster
+# @run file=AGENTS.md
 docs/ARCHITECTURE.md :: What each stream carries, and the reasoning behind each rule `AGENTS.md` states
+# @run end
+# @run file=docs/CONVENTIONS.md
 docs/ARCHITECTURE.md :: them in [CONVENTIONS.md](CONVENTIONS.md), and blob-tree and retention rules in
-docs/COMMANDS.md :: AGENTS.md), then set this once per shell; the examples below assume it:
 docs/COMMANDS.md :: # What they guard and what a cold start does without them: CONVENTIONS.md,
+# @run end
+# @run file=AGENTS.md
 docs/CONVENTIONS.md :: touches, with the reasoning that makes each one non-negotiable. `AGENTS.md`
-docs/DEPLOYMENT.md :: "Code committed to main is the deployed code" was an invariant AGENTS.md asserted and nothing enforced. On 2026-08-14, during #29, a restart to verify a credential change deployed branch `29-replicate-refusals` as build `7d6f195` while `main` was at `b69771a`. The blast radius was small — the replicate loop had nothing provisioned and refused everything — but the service ran unmerged code, and it was noticed only because someone read the build stamp carefully. That is the point: a branch deploy stamps `BUILD_ID` with the branch commit, so the journal *looks* correct while describing code that is on no shared branch.
-docs/DEPLOYMENT.md :: it fails, and the co-core pin. `AGENTS.md` keeps the two-env-file boundary and
-docs/DEPLOYMENT.md :: - **`REPLICATOR_NOTIFY_TOKEN`** — sent as `Authorization: Bearer`. Unset means **no header at all**, not an empty bearer, which would read as a configured credential that is merely wrong. Passed to `curl` through a `--config` on **stdin, never argv**, so it does not appear in `ps` or `/proc/<pid>/cmdline` for the life of the dispatch — AGENTS.md treats this env boundary as a security boundary, and argv is the usual way a secret crosses one.
+# @run end
+# @run file=docs/CONVENTIONS.md
 docs/ENVIRONMENT.md :: - `REPLICATOR_DEDUPE_TTL_SECONDS` — lifetime of the `replicator:cmd:<stream>:<command_id>` dedupe key; default `86400`. The key is written *after* a completing close, so the TTL bounds a re-fetch window and never a correctness window — what the keys guard, and what an empty namespace costs, is [CONVENTIONS.md](CONVENTIONS.md#the-replicatorcmd-keys) (#80)
+# @run end
+# @run file=AGENTS.md
 docs/SKILLS.md :: top-level package is the change that leaves AGENTS.md's Project Layout stale,
 docs/SKILLS.md :: AGENTS.md's Detail Docs list is a by-name inventory of `docs/*.md`, so a new
 docs/SKILLS.md :: doc does need an AGENTS.md line the gate will not ask for. A blanket `docs/`
 docs/SKILLS.md :: change; the manifest goes to the re-index rule in AGENTS.md rather than to
-docs/SKILLS.md :: case, which is why the rule in `AGENTS.md` → `## Code Exploration Notes (repo-specific)` is to
-docs/SKILLS.md :: | `context-budget-guard.sh` | PostToolUse | `curating-context`'s write guard: warns when an edit pushes `AGENTS.md` over the token budget. Non-blocking. |
-docs/SKILLS.md :: `AGENTS.md` sends you to it, but `socraticode@socraticode` is not registered on this VM —
-docs/SKILLS.md :: | `codebase_context_index` | — | `AGENTS.md` and every doc here are registered artifacts; nothing re-embeds them |
-docs/SKILLS.md :: Repo-specific *prose* needs no re-applying — it lives in `AGENTS.md` under
-docs/SKILLS.md :: | `curating-context` | Curates `AGENTS.md` and its live reference docs against a token budget |
-docs/SOCRATICODE.md :: Two ways this check lies on this repo — both in `AGENTS.md` under
-docs/SOCRATICODE.md :: Detail doc for the `## Code Exploration Policy` block in `AGENTS.md`. That block
 docs/SOCRATICODE.md :: `AGENTS.md` → `## Code Exploration Notes (repo-specific)`.
-docs/SOCRATICODE.md :: file wholesale. Repo-specific exploration notes belong in `AGENTS.md` under
-docs/STREAMS.md :: - **Politeness is enforced here and decided elsewhere, and since #19 the numbers actually arrive.** `src/worker/pacing.py` holds a host → last-request map in memory (derived, bounded, rebuildable — one of the three state shapes the boundaries charter permits) and reports a wait; `handler.py::_pace` spends it. **Two ways to spend it, split by duration, because neither works alone on a serial consume path**: a wait ≤ `REPLICATOR_READ_BLOCK_MS` is slept through, a longer one raises `TransientFetchError` and parks the command for `claim_stale`. Park-only was the obvious design and is wrong by 60× — a parked wait cannot be shorter than `REPLICATOR_CLAIM_MIN_IDLE_MS` (60 s) while the normal interval is 1 s, so every host would have been paced at 1/60th of today's rate, silently and in the safe direction. Sleep-only holds every *other* host's commands, and a SIGTERM, behind one origin's politeness. Transient in both directions so being polite can never burn the delivery ceiling. The pacer is built from settings when not injected — the seam fails **open**, and a byte path that quietly stopped pacing is indistinguishable from one that is working. Only a request that actually goes out calls `record()`: stamping a parked attempt would space the origin from requests it never received. **Keyed on the host asked for, not the host reached** — httpx follows redirects inside the driver, so URLs funnelling into one portal hit it at N× the intended rate; recorded as a known limitation in the charter rather than fixed here, because the fix breaks "one request, one record" — **#19 did not resolve it**, it only made the fix more defensible. Signal: `paced_seconds` on the byte path's success line (per-fetch, correlate with `duration_ms`), `tracked_hosts` on `_pace`'s own INFO line, which fires only when a wait was actually spent. The pacer resolves each host's interval through the `policy` seam — a bare callable, not the map, so `handler.py` stays ignorant of `content.fetch-policy` the way `loop.py` stays ignorant of `content.blobs` (#12, #19, watcher#245, cannobserv#285). **Adaptive upward since #25**: a 429 or 503 raises that host's interval above the published floor until a quiet window passes ([CONVENTIONS.md](CONVENTIONS.md)).
+# @run end
+# @run file=docs/CONVENTIONS.md
 docs/STREAMS.md :: - **Fetch outcomes carry the loop's vocabulary, not HTTP's — and there are three of them (#17).** 5xx / 408 / 429 ⇒ `TransientFetchError`; **304 ⇒ `CompletedWithoutBlobError`**, a fact plus an ack with **no DLQ entry**; every other non-2xx ⇒ `PermanentFetchError`, 412 included, because a failed precondition on a GET is the issuer's error. Classified on status alone — a 304's body, which RFC 9110 forbids, is ignored and the `is_2xx` guard keeps it out of the store. The fate is the exception **type**, never a branch on `reason`, and the reasoning for that and for `_close_without_dlq`'s inverted ordering, its dedupe key, and the absent DLQ entry is in [CONVENTIONS.md](CONVENTIONS.md). Two costs land here: the DLQ stops being the complement of every terminal fact, and `fetch_failed` volume stops being a failure signal — count `fetch_failed where reason != "not_modified"`, since routine no-change checks dominate wherever conditional GET is in use. httpx's exception hierarchy is **disjoint from the builtin `ConnectionError`/`TimeoutError`** the loop already treats as transient, so `src/worker/handler.py` maps it explicitly — leaving it unmapped would burn the delivery ceiling on an origin outage.
+# @run end
+# @run file=AGENTS.md
 docs/STREAMS.md :: Each rule `AGENTS.md` states in one line, with the reasoning that makes it non-negotiable.
+# @run end
+# @run file=docs/CONVENTIONS.md
 docs/STREAMS.md :: `claim_stale`, and the co-core API notes — are in [CONVENTIONS.md](CONVENTIONS.md);
-docs/STREAMS.md :: - **What Replicator is allowed to become is also written down.** `docs/contracts/replicator-boundaries.md` is the sibling charter: mechanism to Replicator, policy to the issuer, config over the bus, and an inbound admin HTTP API rejected by name. Run its three tests against any proposed capability, field, or setting before writing code — a database, domain vocabulary, or a write route is reached one defensible step at a time, not in one commit. `tests/test_boundaries.py` enforces eight invariants in CI, including the one that catches the regression review misses: an AST scan of `src/` for domain nouns in identifiers *and* string literals. Known violation tracked to closure (2026-08-20) rather than omitted — `blob_uri` *was* host-local `file://`; the deployment now announces `gs://`, and the compiled-in default stays `local` deliberately (#7). Change the charter and the tests together (#12).
+# @run end
+# @run file=AGENTS.md
 docs/STYLE.md :: Code style beyond the conventions `AGENTS.md` keeps inline. Today that is the
+# @run end
+# @run file=docs/CONVENTIONS.md
 docs/TESTING.md :: run it: **Under a capped broker** in [CONVENTIONS.md](CONVENTIONS.md).
 docs/TESTING.md :: **One namespace the sweeper cannot reach.** `process_message` writes `replicator:cmd:<stream>:<command_id>` (`replicator:cmd:fetch:…` for an end-to-end fetch run — segmented since #29, and the only non-stream key this service writes anywhere: [CONVENTIONS.md](CONVENTIONS.md#the-replicatorcmd-keys)), a constant prefix outside `replicator.itest.*`, so an end-to-end test deletes its own keys via the `dedupe_keys` fixture and shortens their TTL. `test_an_end_to_end_run_only_creates_predictable_keys` asserts the whole promise: every key a run creates is either an itest stream or a dedupe key.
+# @run end
+# @run file=docs/contracts/replicator-boundaries.md
 docs/contracts/content-fetch-issuer-contract.md :: **Sibling document.** This settles the *wire*. [`replicator-boundaries.md`](replicator-boundaries.md)
 docs/contracts/content-fetch-issuer-contract.md :: private map. [`replicator-boundaries.md`](replicator-boundaries.md) keeps it at that — its
 docs/contracts/content-fetch-issuer-contract.md :: - [`replicator-boundaries.md`](replicator-boundaries.md) — which payload fields this contract will
 docs/contracts/content-replicate-issuer-contract.md :: [config taxonomy](replicator-boundaries.md#config-taxonomy)'s first row. An unprovisioned alias is a
 docs/contracts/content-replicate-issuer-contract.md :: **Sibling.** [`replicator-boundaries.md`](replicator-boundaries.md) settles what Replicator may
-docs/contracts/content-replicate-issuer-contract.md :: [**replicator-boundaries.md**](replicator-boundaries.md#reviewing-a-proposed-payload-field). Note
 docs/contracts/content-replicate-issuer-contract.md :: - [`replicator-boundaries.md`](replicator-boundaries.md) — the three tests, the config taxonomy, and
-docs/COMMANDS.md :: ### Politeness — `content.fetch-policy` (#19)
-docs/DEPLOYMENT.md :: ### The checkout guard — the service refuses to start off `main` (#37), or off unpushed commits (#48)
-docs/DEPLOYMENT.md :: ### The co-core 0.8.0 cutover is a two-repo deploy, streams flushed between (#28)
-docs/DEPLOYMENT.md :: ### The dedupe keys gain a stream segment (#29) — no action, but know why
-docs/DEPLOYMENT.md :: ### Rehearsing reconnection (#94)
-docs/INFRASTRUCTURE.md :: ## The GCS test bucket — the opposite grant, on purpose (#38, #50)
-docs/TESTING.md :: ## Testing against a broker at its cap (#79)
-docs/contracts/content-fetch-issuer-contract.md :: ### Request options: what Replicator will send, and what it refuses (#11)
-docs/contracts/content-fetch-issuer-reference.md :: ## Request options: what Replicator will send, and what it refuses (#11)
-docs/contracts/content-replicate-issuer-contract.md :: ### T3a — the *source* is a path too, and it is the sharper half (#29)
-docs/contracts/replicator-boundaries.md :: ### The policy stream (shipped, #19)
-docs/contracts/replicator-boundaries.md :: ### The fallback default (was the interim, #12 → #19)
-docs/contracts/replicator-boundaries.md :: ## Asked and answered — the derived-sidecar question (#69, 2026-08-20)
+# @run end
 
 # --- #92 split: content-fetch-issuer-reference.md -> + content-fetch-outcome-reference.md ---
 # Judged 2026-09-19. The doc split on the direction of the traffic: the request
@@ -209,20 +199,38 @@ docs/contracts/replicator-boundaries.md :: ## Asked and answered — the derived
 #     same change to name both references.
 #   * The outcome half's own preamble and its cross-file link point back here by
 #     construction; its manifest description names the titles it now owns.
+# @run file=docs/contracts/content-fetch-issuer-reference.md
 docs/COMMANDS.md :: [`docs/contracts/content-fetch-issuer-reference.md`](contracts/content-fetch-issuer-reference.md).
+# @run end
+# @run file=docs/contracts/content-fetch-issuer-contract.md
 docs/STREAMS.md :: Its companions `docs/contracts/content-fetch-issuer-reference.md` (#24, the request side)
+# @run end
+# @run file=docs/contracts/content-fetch-issuer-reference.md
+docs/STREAMS.md :: Its companions `docs/contracts/content-fetch-issuer-reference.md` (#24, the request side)
+# @run end
+# @run file=docs/contracts/content-fetch-outcome-reference.md
+docs/STREAMS.md :: Its companions `docs/contracts/content-fetch-issuer-reference.md` (#24, the request side)
+# @run end
+# @run file=docs/contracts/content-fetch-issuer-reference.md
 docs/contracts/content-fetch-issuer-contract.md :: **Companions.** [`content-fetch-issuer-reference.md`](content-fetch-issuer-reference.md) and
+# @run end
+# @run file=docs/contracts/content-fetch-issuer-reference.md
 docs/contracts/content-fetch-issuer-contract.md :: [the reference](content-fetch-issuer-reference.md#version-history).
+# @run end
+# @run file=docs/contracts/content-fetch-issuer-reference.md
 docs/contracts/content-fetch-issuer-contract.md :: [the reference](content-fetch-issuer-reference.md#what-the-envelope-key-is-for).
+# @run end
+# @run file=docs/contracts/content-fetch-issuer-reference.md
 docs/contracts/content-fetch-issuer-contract.md :: [the reference](content-fetch-issuer-reference.md#request-options-what-replicator-will-send-and-what-it-refuses-11).
+# @run end
+# @run file=docs/contracts/content-fetch-issuer-reference.md
 docs/contracts/content-fetch-issuer-contract.md :: [`invalid_request_options` and stored values](content-fetch-issuer-reference.md#invalid_request_options-and-stored-values)
 docs/contracts/content-fetch-issuer-contract.md :: - [`content-fetch-issuer-reference.md`](content-fetch-issuer-reference.md) — **equally normative**,
 docs/contracts/content-fetch-outcome-reference.md :: half of the reference — [`content-fetch-issuer-reference.md`](content-fetch-issuer-reference.md) —
-docs/contracts/content-fetch-outcome-reference.md :: The enriched `blob_available` fields and why they are
 docs/contracts/content-fetch-outcome-reference.md :: [the request-options set](content-fetch-issuer-reference.md#request-options-what-replicator-will-send-and-what-it-refuses-11):
 docs/contracts/content-replicate-issuer-contract.md :: [request](content-fetch-issuer-reference.md) and
-docs/contracts/content-replicate-issuer-contract.md :: [Provenance and trust](content-fetch-issuer-reference.md#provenance-and-trust) settles `content.fetch`
 docs/contracts/replicator-boundaries.md :: - [`content-fetch-issuer-reference.md`](content-fetch-issuer-reference.md) — its lookup half, request side
+# @run end
 .socraticodecontextartifacts.json :: "path": "./docs/contracts/content-fetch-issuer-reference.md",
 .socraticodecontextartifacts.json :: "description": "Outcome half of the content.fetch issuer reference
 
@@ -232,8 +240,9 @@ docs/contracts/replicator-boundaries.md :: - [`content-fetch-issuer-reference.md
 #   (AGENTS.md:101); this run tightened that paragraph's prose, not its claim.
 # SOCRATICODE.md: a historical note about what AGENTS.md said before #99 CR 5,
 #   true by construction and the reason the sentence exists.
+# @run file=AGENTS.md
 docs/FAILURE-NOTIFICATION.md :: sent as `Authorization: Bearer` in webhook mode and as `X-API-Key` in notifier mode
-docs/SOCRATICODE.md :: daily health hook names the right call in its own output; AGENTS.md said the
+# @run end
 
 # --- #99 curation: per-doc sweep of the DEPLOYMENT.md split -------------
 # Judged one by one. Each points at content that STAYED in DEPLOYMENT.md —
@@ -242,10 +251,11 @@ docs/SOCRATICODE.md :: daily health hook names the right call in its own output;
 # fixed, not acked: docs/INFRASTRUCTURE.md:6, AGENTS.md's index line, and
 # the new manifest artifact. The manifest hits name DEPLOYMENT.md as
 # provenance ("split out of"), which is true by construction.
-docs/COMMANDS.md :: place ([DEPLOYMENT.md](DEPLOYMENT.md)) — it does not remove the need for the cap,
+# @run file=docs/DEPLOYMENT.md
 docs/CONVENTIONS.md :: - **A consumer *group's* name is co-core's to define, and both defaults derive it (#77, cannobserv#384).** `<service>.<s
 docs/ENVIRONMENT.md :: and the unit itself are in [DEPLOYMENT.md](DEPLOYMENT.md).
 docs/INFRASTRUCTURE.md :: [DEPLOYMENT.md](DEPLOYMENT.md); what it reports when it fails is in
+# @run end
 .github/workflows/ci.yml :: echo "::error::WIF auth produced no credentials file for co-gcs-test-replicator-writer. The gcs tests would skip, not fail. Che
 .socraticodecontextartifacts.json :: "description": "Top-level README. What Replicator is within the Cannabis Observer cluster: the command -> fetch -> finge
 .socraticodecontextartifacts.json :: "description": "Where this service runs and what it talks to, as opposed to how its unit starts (docs/DEPLOYMENT.md): th
@@ -268,40 +278,62 @@ tests/test_destinations.py :: # `co-gcs-replication` — the bucket. Named in `d
 # src/worker/main.py, tests/conftest.py, and both in tests/test_destinations.py.
 # #99 CR 15: provenance in the new doc's preamble — naming the doc it was
 #   split from is true by construction, and is what orients a cold reader.
+# @run file=docs/DEPLOYMENT.md
 docs/FAILURE-NOTIFICATION.md :: delivery is scored. Split out of [DEPLOYMENT.md](DEPLOYMENT.md) (#99), which
+# @run end
 
 # --- #111: links inside and between the docs/contracts/ files after the three
 #   splits. Each was checked against where its target lives now: every one lands
 #   on content still at that anchor (the facts' tables at outcome-reference, the
 #   envelope/pacing/map-loss sections at issuer-reference, the MUSTs, the frame
 #   and guarantees in the contract, T-clauses in the replicate contract).
+# @run file=docs/contracts/content-fetch-outcome-reference.md
 docs/contracts/content-fetch-issuer-contract.md :: - [`content-fetch-outcome-reference.md`](content-fetch-outcome-referen
 docs/contracts/content-fetch-issuer-contract.md :: [Mechanism](content-fetch-outcome-reference.md#how-the-blob-ttl-clock-
 docs/contracts/content-fetch-issuer-contract.md :: [`content-fetch-outcome-reference.md`](content-fetch-outcome-reference
 docs/contracts/content-fetch-issuer-contract.md :: [failure taxonomy](content-fetch-outcome-reference.md#failure-taxonomy
 docs/contracts/content-fetch-issuer-contract.md :: [the failure fact](content-fetch-outcome-reference.md#the-failure-fact
 docs/contracts/content-fetch-issuer-contract.md :: [the failure-fact notes](content-fetch-outcome-reference.md#reading-th
+# @run end
+# @run file=docs/contracts/content-fetch-issuer-reference.md
 docs/contracts/content-fetch-issuer-contract.md :: [the reference](content-fetch-issuer-reference.md#pacing-at-the-deploy
+# @run end
+# @run file=docs/contracts/content-fetch-outcome-reference.md
 docs/contracts/content-fetch-issuer-contract.md :: [the reference](content-fetch-outcome-reference.md#the-five-silent-con
+# @run end
+# @run file=docs/contracts/content-fetch-outcome-reference.md
 docs/contracts/content-fetch-issuer-contract.md :: [the success fact](content-fetch-outcome-reference.md#the-success-fact
 docs/contracts/content-fetch-issuer-contract.md :: away](content-fetch-outcome-reference.md#why-a-duplicate-failure-fact-
 docs/contracts/content-fetch-issuer-contract.md :: facts' in [the outcome reference](content-fetch-outcome-reference.md#t
 docs/contracts/content-fetch-issuer-contract.md :: reference's [DLQ](content-fetch-outcome-reference.md#reading-the-dlq)
+# @run end
+# @run file=docs/contracts/content-fetch-issuer-reference.md
 docs/contracts/content-fetch-issuer-contract.md :: were re-keyed: [the reference](content-fetch-issuer-reference.md#the-e
-docs/contracts/content-fetch-issuer-contract.md :: | `schema_version` | `int` = 1 | Replicator supports **1 only**; anyth
-docs/contracts/content-fetch-issuer-reference.md :: ([MUST-2](content-fetch-issuer-contract.md#2-persist-command_id--domai
-docs/contracts/content-fetch-issuer-reference.md :: Contracts settled in cannobserv#266 (co-core v0.7.0); the failure fact
+# @run end
+# @run file=docs/contracts/content-fetch-issuer-contract.md
 docs/contracts/content-fetch-issuer-reference.md :: Set on the command, in [`ContentFetchCommand`](content-fetch-issuer-co
 docs/contracts/content-fetch-issuer-reference.md :: [MUST-6](content-fetch-issuer-contract.md#6-handle-fetch_failed-and-ke
 docs/contracts/content-fetch-issuer-reference.md :: [MUST-8](content-fetch-issuer-contract.md#8-do-not-send-a-validator-un
 docs/contracts/content-fetch-issuer-reference.md :: [The frame](content-fetch-issuer-contract.md#the-frame-envelope).
 docs/contracts/content-fetch-issuer-reference.md :: [`content-fetch-issuer-contract.md`](content-fetch-issuer-contract.md)
+# @run end
+# @run file=docs/contracts/content-fetch-outcome-reference.md
 docs/contracts/content-fetch-issuer-reference.md :: [`content-fetch-outcome-reference.md`](content-fetch-outcome-reference
+# @run end
+# @run file=docs/contracts/content-replicate-issuer-contract.md
 docs/contracts/content-fetch-issuer-reference.md :: [`content-replicate-issuer-contract.md`](content-replicate-issuer-cont
+# @run end
+# @run file=docs/contracts/content-fetch-outcome-reference.md
 docs/contracts/content-fetch-issuer-reference.md :: [the failure taxonomy](content-fetch-outcome-reference.md#failure-taxo
+# @run end
+# @run file=docs/contracts/content-fetch-issuer-contract.md
 docs/contracts/content-fetch-issuer-reference.md :: [what Replicator does not guarantee](content-fetch-issuer-contract.md#
 docs/contracts/content-fetch-issuer-reference.md :: edits this file — see [the contract](content-fetch-issuer-contract.md)
+# @run end
+# @run file=docs/contracts/content-fetch-outcome-reference.md
 docs/contracts/content-fetch-issuer-reference.md :: one [the `blob_available` passthroughs](content-fetch-outcome-referenc
+# @run end
+# @run file=docs/contracts/content-fetch-issuer-contract.md
 docs/contracts/content-fetch-issuer-reference.md :: | `occurred_at` | ISO 8601 UTC, **tz-aware** — see [the command](conte
 docs/contracts/content-fetch-outcome-reference.md :: ([MUST-5](content-fetch-issuer-contract.md#5-do-not-dedupe-facts-on-co
 docs/contracts/content-fetch-outcome-reference.md :: > [MUST-8](content-fetch-issuer-contract.md#8-do-not-send-a-validator-
@@ -313,36 +345,55 @@ docs/contracts/content-fetch-outcome-reference.md :: [MUST-7](content-fetch-issu
 docs/contracts/content-fetch-outcome-reference.md :: [The frame](content-fetch-issuer-contract.md#the-frame-envelope) — and
 docs/contracts/content-fetch-outcome-reference.md :: [`content-fetch-issuer-contract.md`](content-fetch-issuer-contract.md)
 docs/contracts/content-fetch-outcome-reference.md :: [the contract](content-fetch-issuer-contract.md) for how to pick the i
-docs/contracts/content-fetch-outcome-reference.md :: [the failure fact](#the-failure-fact), above. Three behaviours are not
-docs/contracts/content-fetch-outcome-reference.md :: [the success fact](#the-success-fact), above. This is why they are
 docs/contracts/content-fetch-outcome-reference.md :: [what Replicator guarantees](content-fetch-issuer-contract.md#what-rep
-docs/contracts/content-fetch-outcome-reference.md :: collapse it. That is by design (see [The frame](content-fetch-issuer-c
 docs/contracts/content-replicate-issuer-contract.md :: - [`content-fetch-issuer-contract.md`](content-fetch-issuer-contract.m
 docs/contracts/content-replicate-issuer-contract.md :: [`content-fetch-issuer-contract.md`](content-fetch-issuer-contract.md)
+# @run end
+# @run file=docs/contracts/content-fetch-outcome-reference.md
 docs/contracts/content-replicate-issuer-contract.md :: [outcome](content-fetch-outcome-reference.md) references — **all norma
 docs/contracts/content-replicate-issuer-contract.md :: [outcome](content-fetch-outcome-reference.md) references. All remain n
+# @run end
+# @run file=docs/contracts/content-fetch-issuer-contract.md
 docs/contracts/content-replicate-issuer-contract.md :: [the fetch issuer contract's MUST-7](content-fetch-issuer-contract.md#
-docs/contracts/content-replicate-issuer-contract.md :: this costs: [**Why the issuer renders**](../plans/2026-08-14-why-the-i
+# @run end
+# @run file=docs/contracts/content-replicate-issuer-contract.md
 docs/contracts/content-replicate-issuer-reference.md :: Expands T3a in [the contract](content-replicate-issuer-contract.md).
 docs/contracts/content-replicate-issuer-reference.md :: Expands T4 in [the contract](content-replicate-issuer-contract.md).
 docs/contracts/content-replicate-issuer-reference.md :: Expands T6 in [the contract](content-replicate-issuer-contract.md).
 docs/contracts/content-replicate-issuer-reference.md :: Expands the contract's [Charter check](content-replicate-issuer-contra
 docs/contracts/content-replicate-issuer-reference.md :: Expands the contract's [section of the same name](content-replicate-is
+# @run end
+# @run file=docs/contracts/content-fetch-issuer-reference.md
 docs/contracts/content-replicate-issuer-reference.md :: [Provenance and trust](content-fetch-issuer-reference.md#provenance-an
+# @run end
+# @run file=docs/contracts/content-replicate-issuer-contract.md
 docs/contracts/content-replicate-issuer-reference.md :: [`content-replicate-issuer-contract.md`](content-replicate-issuer-cont
+# @run end
+# @run file=docs/contracts/content-fetch-issuer-contract.md
 docs/contracts/replicator-boundaries.md :: - [`content-fetch-issuer-contract.md`](content-fetch-issuer-contract.m
+# @run end
+# @run file=docs/contracts/content-fetch-outcome-reference.md
 docs/contracts/replicator-boundaries.md :: - [`content-fetch-outcome-reference.md`](content-fetch-outcome-referen
+# @run end
+# @run file=docs/contracts/content-replicate-issuer-contract.md
 docs/contracts/replicator-boundaries.md :: [The replicate contract](content-replicate-issuer-contract.md#charter-
+# @run end
+# @run file=docs/contracts/content-fetch-issuer-contract.md
 docs/contracts/replicator-boundaries.md :: [`content-fetch-issuer-contract.md`](content-fetch-issuer-contract.md)
+# @run end
 # --- #111: reference-doc pointers into a split doc whose referenced content
 #   stayed: what each stream carries (STREAMS.md), the rules common to every
 #   stream and the replicator:cmd:* keys (CONVENTIONS.md), the replicate
 #   mechanism (STREAMS.md), and MUST-7's seven-day commitment (the contract).
+# @run file=docs/STREAMS.md
 docs/ARCHITECTURE.md :: bus stream carries is in [STREAMS.md](STREAMS.md), the rules common to
 docs/ARCHITECTURE.md :: in one line: [STREAMS.md](STREAMS.md).
 docs/CONVENTIONS.md :: [STREAMS.md](STREAMS.md).
 docs/CONVENTIONS.md :: keyed by alias — is [STREAMS.md](STREAMS.md); this bullet is the rule
+# @run end
+# @run file=docs/contracts/content-fetch-issuer-contract.md
 docs/STORAGE.md :: - `REPLICATOR_BLOB_TTL_SECONDS` — how long a blob survives after it wa
+# @run end
 # --- #111: tracked source, tests and CI naming a split doc for content that
 #   stayed in it — the charter's mechanism/policy split, the replicate refusals,
 #   the outcome taxonomy, MUST-1, the capped-broker record, the keyspace section,
@@ -375,14 +426,6 @@ tests/worker/test_oom_integration.py :: ``docs/CONVENTIONS.md``, so it asserts e
 tests/worker/test_reporter.py :: """#28: the failure fact carries the domain key too, for the same reas
 # --- #111: 'the success fact' / 'the failure fact' as ordinary nouns, not a
 #   citation of the headings that moved to the outcome reference.
-docs/ARCHITECTURE.md :: src/worker/reporter.py — The failure fact behind the FailureReporter s
-docs/STREAMS.md :: - **The failure fact is a seam, not a call in the loop.** `FailureRepo
-docs/contracts/content-fetch-issuer-contract.md :: envelope and its keys, pacing at the deployed defaults, and the versio
-docs/contracts/content-fetch-outcome-reference.md :: appears and why every one is `terminal=True`: [Reading the failure fac
-docs/contracts/content-fetch-outcome-reference.md :: | `info_source_id` | `str` | **Required.** Echoed verbatim, exactly as
-docs/contracts/content-fetch-outcome-reference.md :: | `url` | `str` | Echoed. Confirmation and debugging only, exactly as
-docs/contracts/content-replicate-issuer-contract.md :: token on the failure fact. Following the precedent in
-docs/contracts/content-replicate-issuer-contract.md :: | **6** — handle the failure fact, keep a reaper anyway | **verbatim.*
 scripts/seed_fetch.py :: tool timing out on exactly the case the failure fact exists to make vi
 src/core/errors.py :: ``reason`` is required. It is what the failure fact reports, and a def
 src/worker/replicate.py :: ``complete`` publishes the success fact: the handler owns it the way t
@@ -404,10 +447,21 @@ tests/worker/test_reporter.py :: """The failure fact path: what a closed-without
 .socraticodecontextartifacts.json :: "path": "./docs/contracts/replicator-boundaries.md",
 # --- #111 CR round: links the review's fixes retargeted (CR 7, 16, 18, 19),
 #   each checked to land where its content now lives.
+# @run file=docs/contracts/content-fetch-issuer-contract.md
 docs/contracts/content-fetch-issuer-reference.md :: Expands [MUST-2](content-fetch-issuer-contract.md#2-persist-command_id--domain-durably-before-publishing).
+# @run end
+# @run file=docs/contracts/content-fetch-issuer-contract.md
 docs/contracts/content-fetch-issuer-reference.md :: | `payload` | the model, JSON-serialized — where every field actually lives: the [command]
+# @run end
+# @run file=docs/contracts/content-fetch-outcome-reference.md
+docs/contracts/content-fetch-issuer-reference.md :: | `payload` | the model, JSON-serialized — where every field actually lives: the [command]
+# @run end
+# @run file=docs/contracts/content-fetch-outcome-reference.md
 docs/contracts/content-replicate-issuer-contract.md :: [how the blob TTL clock runs](content-fetch-outcome-reference.md#how-the-blob-ttl-clock-runs), which expands
+# @run end
+# @run file=docs/contracts/content-fetch-issuer-reference.md
 docs/contracts/content-fetch-outcome-reference.md :: collapse it. That is by design (see [the envelope, key by key](content-fetch-issuer-reference.md#the-envelope-key-by-key)); it is also
+# @run end
 
 # --- #117: docs/SOCRATICODE.md regenerated from the skills#323-#330 template ----
 # Not a curation: the doc gained socraticode-doc markers, the policy block took
@@ -419,37 +473,43 @@ docs/contracts/content-fetch-outcome-reference.md :: collapse it. That is by des
 # matches — `AGENTS.md` → `## Code Exploration Notes (repo-specific)`., now the
 # Repo-specific notes' manifest pointer — so it has no entry here; the rest match
 # nothing, left in place like every earlier run's.
+# @run file=AGENTS.md
 docs/SOCRATICODE.md :: Detail doc for the `## Code Exploration Policy` block in `AGENTS.md`: that
 docs/SOCRATICODE.md :: after it, not in `AGENTS.md`.
 docs/SOCRATICODE.md :: the `AGENTS.md` block is on its degraded variant |
 docs/SOCRATICODE.md :: **What the manifest registers.** `AGENTS.md`, the README, `docs/plans/`, every
 docs/SKILLS.md :: second case, which is why the rule in `AGENTS.md` → `## Code Exploration Notes (repo-specific)` is
-docs/SKILLS.md :: The skill replaces `docs/SOCRATICODE.md` between its `socraticode-doc` markers and the `AGENTS.md`
-docs/SKILLS.md :: silent-skip modes with its pointer into `docs/INFRASTRUCTURE.md` (#92) — and `AGENTS.md`'s under
+# @run end
 
 # ---- over-budget doc curation (after #119) ----
 # Each points at content that did not move: the replicate contract keeps T3a and MUST-7;
 # ENVIRONMENT.md keeps the notify pointer, the credentials_file rule and the alias variable;
 # COMMANDS.md keeps every command — only two explanatory paragraphs left it, for POLITENESS.md.
+# @run file=docs/contracts/content-replicate-issuer-contract.md
 docs/contracts/content-persist-issuer-contract.md :: blobs this command keeps. [`content-replicate-issuer-contract.md`]
+# @run end
+# @run file=docs/ENVIRONMENT.md
 docs/FAILURE-NOTIFICATION.md :: [ENVIRONMENT.md](ENVIRONMENT.md).
 docs/FAILURE-NOTIFICATION.md :: All of them live in `/etc/replicator/.env` and are read by the `OnFailure=` handler **only**
 docs/INFRASTRUCTURE.md :: by the `credentials_file` of the `gcs-publication` alias
 docs/INFRASTRUCTURE.md :: The alias table, `REPLICATOR_REPLICATION_ALIASES_FILE` ([ENVIRONMENT.md](ENVIRONMENT.md)), on this host:
+# @run end
+# @run file=docs/COMMANDS.md
 docs/CONVENTIONS.md :: - **DLQ is a shipped seam, not a TODO:**
+# @run end
+# @run file=docs/INFRASTRUCTURE.md
+docs/CONVENTIONS.md :: - **DLQ is a shipped seam, not a TODO:**
+# @run end
+# @run file=docs/COMMANDS.md
 docs/CONVENTIONS.md :: back or reaps a key early, and the `SCAN` in [COMMANDS.md](COMMANDS.md) is an
-docs/DEPLOYMENT.md :: SocratiCode server is in [COMMANDS.md](COMMANDS.md).
-docs/POLITENESS.md :: Of the journal greps for this stream in [COMMANDS.md](COMMANDS.md#politeness--contentfetch-policy-19):
 docs/SKILLS.md :: `scripts/` hit at `docs/COMMANDS.md` (#93).
 docs/SKILLS.md :: | `socraticode-health.sh` | SessionStart |
-docs/SKILLS.md :: [COMMANDS.md](COMMANDS.md) is wrapped in a `systemd-run` memory cap, and
-docs/SKILLS.md :: 1 in the hook's resolution order, and the name every invocation in [COMMANDS.md](COMMANDS.md) uses.
 docs/SOCRATICODE.md :: anything that launches a server: [COMMANDS.md](COMMANDS.md).
 docs/SOCRATICODE.md :: uncapped; COMMANDS.md carries it capped, with `--probe src/worker/main.py`.
 docs/SOCRATICODE.md :: `validate-manifest` ([COMMANDS.md](COMMANDS.md)) checks each path resolves.
-docs/TESTING.md :: **The shared broker is not a `real_redis` target, twice over.**
 docs/contracts/content-fetch-outcome-reference.md :: Inspection commands live in [`docs/COMMANDS.md`](../COMMANDS.md).
 docs/reference/tailscale.md :: the capped driver ([COMMANDS.md](../COMMANDS.md#socraticode--the-shared-index-on-co-index)).
+# @run end
 # Pre-existing: the heading carried (#114) before this run, which renamed nothing.
 docs/INFRASTRUCTURE.md :: The permanent store, the publication bucket, and one writer each (#114)
 # Source references to COMMANDS.md for the SocratiCode caps and the doc-sections table; none moved.
@@ -468,10 +528,14 @@ tests/test_socraticode_config.py :: f"docs/COMMANDS.md caps at {sorted(map(sorte
 .socraticodecontextartifacts.json :: "description": "Per-host politeness, the consumer-side mechanism;
 # 2026-10-16 curation: back-references to sections that stayed inline.
 # Common Commands still carries the env-load line COMMANDS.md points at.
+# @run file=AGENTS.md
 docs/COMMANDS.md :: AGENTS.md), then source this once per shell from the repo root; the examples below assume it:
+# @run end
 # Design Preferences stays in AGENTS.md; both SKILLS.md lines point at it by name.
+# @run file=AGENTS.md
 docs/SKILLS.md :: None — `brainstorming` runs upstream's, under AGENTS.md's **Design Preferences**.
 docs/SKILLS.md :: | `brainstorming` | Intent and design before building; this repo's overrides are AGENTS.md's Design Preferences |
+# @run end
 # (#146 renamed the #131 provenance heading, as the entry here asked: its
 # number moved into the section's lead-in line.)
 
@@ -479,33 +543,43 @@ docs/SKILLS.md :: | `brainstorming` | Intent and design before building; this re
 # Judged one by one; each points at content that STAYED in DEPLOYMENT.md or
 # is the new doc's own split note. ENVIRONMENT.md's two name the start budget
 # (#134) and the checkout guard, neither of which moved.
+# @run file=docs/DEPLOYMENT.md
 docs/ENVIRONMENT.md :: `REPLICATOR_MAX_CONSECUTIVE_CYCLE_FAILURES` — consecutive failed cycles
+# @run end
 # (#146 moved the ALLOW_ANY_CHECKOUT bullet into DEPLOYMENT.md itself, where its
 # checkout-guard link is same-doc and no longer a seam; its entry here was dropped.)
+# @run file=docs/DEPLOYMENT.md
 docs/MEMORY-PROTECTION.md :: [DEPLOYMENT.md](DEPLOYMENT.md) (#140), which keeps the unit's lifecycle and the
 docs/MEMORY-PROTECTION.md :: from [DEPLOYMENT.md](DEPLOYMENT.md#server-lifecycle)'s table
+# @run end
 .socraticodecontextartifacts.json :: "description": "Memory protection for co-replicator, split out of docs/DEPLOYMENT.md (#140).
 
 # --- #146 curation: COMMANDS.md, SKILLS.md, ENVIRONMENT.md under budget ------
 # Judged one by one. Each points at content that STAYED where it points, or is
 # this run's own pointer to where a block went.
 # SKILLS.md's pointer to the SocratiCode notes it handed to SOCRATICODE.md.
-docs/SKILLS.md :: check after an `init-socraticode` re-run are in
 # The re-run checklist, moved verbatim into SOCRATICODE.md, names AGENTS.md's
 # policy block and its Code Exploration Notes; neither moved.
+# @run file=AGENTS.md
 docs/SOCRATICODE.md :: The skill replaces `docs/SOCRATICODE.md` between its `socraticode-doc` markers and the `AGENTS.md`
 docs/SOCRATICODE.md :: | `codebase_update` | `AGENTS.md` and every doc here are registered artifacts; nothing re-embeds them |
 docs/SOCRATICODE.md :: silent-skip modes and each sibling's state on this VM (#92) — and `AGENTS.md`'s under
+# @run end
+# @run file=docs/SOCRATICODE.md
+docs/SOCRATICODE.md :: The skill replaces `docs/SOCRATICODE.md` between its `socraticode-doc` markers and the `AGENTS.md`
+# @run end
 # The capped SocratiCode invocations stay in COMMANDS.md; both moved paragraphs
 # and MEMORY-PROTECTION.md point at them there.
+# @run file=docs/COMMANDS.md
 docs/SOCRATICODE.md :: [COMMANDS.md](COMMANDS.md) is wrapped in a `systemd-run` memory cap, and
 docs/SOCRATICODE.md :: 1 in the hook's resolution order, and the name every invocation in [COMMANDS.md](COMMANDS.md) uses.
 docs/MEMORY-PROTECTION.md :: [COMMANDS.md](COMMANDS.md).
-docs/MEMORY-PROTECTION.md :: unit's half; the launch's, the capped invocation, is in [COMMANDS.md](COMMANDS.md).
+# @run end
 # `rcli` and the denied-command table stay under COMMANDS.md's Inspecting the
 # consume path; POLITENESS.md's new section and TESTING.md point there.
+# @run file=docs/COMMANDS.md
 docs/POLITENESS.md :: [COMMANDS.md → Inspecting the consume path](COMMANDS.md#inspecting-the-consume-path).
-docs/TESTING.md :: The operator half of that split is tabulated in [COMMANDS.md](COMMANDS.md#inspecting-the-consume-path)
+# @run end
 # The SOCRATICODE.md manifest description's own provenance for what #146 moved in.
 .socraticodecontextartifacts.json :: "description": "The on-demand half of the Code Exploration Policy
 #
@@ -518,12 +592,22 @@ docs/TESTING.md :: The operator half of that split is tabulated in [COMMANDS.md]
 # grants table, the Qdrant key's install recipe, the --frozen deploy lines and the
 # cap rationale; ENVIRONMENT.md keeps the env-file boundary and indexes the
 # test-only variables. The TESTING.md description names its own source.
-docs/INFRASTRUCTURE.md :: [COMMANDS.md](COMMANDS.md#inspecting-the-consume-path), beside the commands. Some of
+# @run file=docs/COMMANDS.md
 docs/SOCRATICODE.md :: `QDRANT_API_KEY` goes in `.claude/settings.local.json` alone.
+# @run end
+# @run file=docs/ENVIRONMENT.md
 docs/SOCRATICODE.md :: A third carrier beside the two env files [ENVIRONMENT.md](ENVIRONMENT.md) separates
+# @run end
+# @run file=docs/INFRASTRUCTURE.md
+docs/SOCRATICODE.md :: A third carrier beside the two env files [ENVIRONMENT.md](ENVIRONMENT.md) separates
+# @run end
 # CR 1: the moved line names AGENTS.md's Common Commands, which stays there.
+# @run file=AGENTS.md
 docs/TESTING.md :: - `REPLICATOR_TEST_GCS_CREDENTIALS` — path to the test SA key
+# @run end
+# @run file=docs/ENVIRONMENT.md
 docs/TESTING.md :: Read by neither env file, and indexed in [ENVIRONMENT.md](ENVIRONMENT.md): the
+# @run end
 tests/ci/test_workflow_pins.py :: docs/COMMANDS.md stay ``--frozen`` on purpose: production never re-resolves.
 tests/test_socraticode_pin.py :: worker runs beside every session (docs/COMMANDS.md). A spec that differs from the pre-install puts
 .socraticodecontextartifacts.json :: "description": "Test layout — the mirror rule, splitting by concern rather than by helper, and the _integration filename exception — and the test-only REPLICATOR_TEST_*
@@ -545,47 +629,8 @@ docs/DEPLOYMENT.md :: The release check — only a release builds a writer (#52,
 docs/INFRASTRUCTURE.md :: The captures bucket (#189)
 docs/contracts/content-fetch-issuer-reference.md :: `render`: the browser mode (#63)
 # DEPENDENCIES.md's scope line names AGENTS.md for the co-core rule, which stays there.
+# @run file=AGENTS.md
 docs/DEPENDENCIES.md :: `AGENTS.md` keeps the co-core rule
-
-# #269: INFRASTRUCTURE.md's --file sweep after the linkedProjects block left for
-# SOCRATICODE.md. Each back-reference points at content that stayed (the grants, the
-# broker, the buckets, the disk GC, the co-index endpoints and one-host rule); the
-# provenance headings are other docs' and pre-date this run; the source lines name
-# the doc or its buckets as subject matter. None points at linkedProjects.
-# @run base=c797bdabe455 file=docs/INFRASTRUCTURE.md
-docs/COMMANDS.md :: [INFRASTRUCTURE.md](INFRASTRUCTURE.md#grants-the-replicator-user-gaine
-docs/COMMANDS.md :: # (INFRASTRUCTURE.md): a drain cannot become a
-docs/COMMANDS.md :: [INFRASTRUCTURE.md](INFRASTRUCTURE.md); the client contract is pinned 
-docs/DEPLOYMENT.md :: [INFRASTRUCTURE.md](INFRASTRUCTURE.md).
-docs/DEPLOYMENT.md :: [INFRASTRUCTURE.md](INFRASTRUCTURE.md#the-broker-is-co-broker--replica
-docs/ENVIRONMENT.md :: A third carrier, `.claude/settings*.json`, is agent tooling read by th
-docs/ENVIRONMENT.md :: **On this VM**: where the table lives, what it has bound since 2026-09
-docs/SKILLS.md :: `DISK_GC_VERSION` in `_pin.sh` with `/usr/local/lib/cannobserv/disk-gc
-docs/SOCRATICODE.md :: [INFRASTRUCTURE.md](INFRASTRUCTURE.md). The client configuration is si
-docs/STORAGE.md :: the grant is made ([INFRASTRUCTURE.md](INFRASTRUCTURE.md)), not at boo
-docs/STORAGE.md :: - `REPLICATOR_PERMANENT_BUCKET` — the permanent content-addressed stor
-docs/STORAGE.md :: - `REPLICATOR_CAPTURE_BUCKET` — the captures bucket (#189, archiver#38
-docs/STREAMS.md :: - **`content.replicate` is the second command loop, and it writes for 
-docs/TESTING.md :: All four GCS ones belong in the repo `.env` or the invoking shell, **n
-docs/TESTING.md :: The bucket and the SA are provisioned (#50) — `gs://co-gcs-test-replic
-docs/contracts/content-capture-issuer-contract.md :: [INFRASTRUCTURE.md](../INFRASTRUCTURE.md#the-captures-bucket-189).
-docs/contracts/content-fetch-outcome-reference.md :: `docs/INFRASTRUCTURE.md` records the rule.
-docs/contracts/content-persist-issuer-contract.md :: ([INFRASTRUCTURE.md](../INFRASTRUCTURE.md#the-captures-bucket-189)).
-docs/reference/tailscale.md :: | `tag:replicator → tag:index:6333,11434` | SocratiCode's store — Qdra
-docs/reference/tailscale.md :: | `tag:replicator → tag:status:9000` | The host's disk-headroom sensor
-.github/workflows/ci.yml :: # (docs/INFRASTRUCTURE.md, "The GCS test bucket").
-.socraticodecontextartifacts.json :: "path": "./docs/INFRASTRUCTURE.md",
-.socraticodecontextartifacts.json :: "description": "How code reaches the systemd unit and the guards it st
-src/worker/main.py :: The grant is verified where it is made (docs/INFRASTRUCTURE.md), not a
-tests/conftest.py :: production one (docs/INFRASTRUCTURE.md names both). That is deliberate
-tests/test_destinations.py :: production bucket legitimately, here and in `docs/INFRASTRUCTURE.md`, 
-tests/test_destinations.py :: # `co-gcs-replication` — the bucket. Named in `docs/INFRASTRUCTURE.md`
-# @run end
-# #269: the two lines this run wrote. SOCRATICODE.md's re-run note names AGENTS.md's
-# Code Exploration Notes, which did not move; INFRASTRUCTURE.md's pointer aims at the
-# section the linkedProjects block moved into.
-# @run base=c797bdabe455
-docs/INFRASTRUCTURE.md :: than stubs: [SOCRATICODE.md](SOCRATICODE.md#cross-repo-search).
 # @run end
 
 # --- #285: the wait section mirrors render's "(#63)" heading; the contract links the anchor.
@@ -598,12 +643,14 @@ docs/contracts/content-fetch-issuer-reference.md :: `wait`: the condition after 
 # pointers at what did move (#version-history in the contract, ENVIRONMENT.md's
 # "Provenance and trust") still resolve: a stub heading and the section's summary
 # carry the link one hop on. Verified with a git grep, not only this sweep.
+# @run file=docs/contracts/content-fetch-issuer-reference.md
 docs/contracts/content-fetch-issuer-contract.md :: | `render` | `str \| None` | **Honoured since #63**
 docs/contracts/content-fetch-issuer-contract.md :: | `wait` | `CaptureWait \| None` | **Honoured since #285**
 docs/contracts/content-fetch-issuer-contract.md :: provisioned them: [the reference](content-fetch-issuer-reference.md#credential_headers-fetch-credential-references).
 docs/contracts/content-fetch-outcome-reference.md :: ([why](content-fetch-issuer-reference.md#render-the-browser-mode-63)).
 docs/contracts/content-fetch-issuer-history.md :: [`content-fetch-issuer-reference.md`](content-fetch-issuer-reference.md), moved out of it in #294 to
 docs/contracts/content-fetch-issuer-history.md :: The reasoning behind [Provenance and trust](content-fetch-issuer-reference.md#provenance-and-trust),
+# @run end
 
 # --- #319: six standing seams, acknowledged unstamped. Provenance headings and
 # back-references recur on every sweep that opens their class, so a stamped ack
@@ -627,9 +674,8 @@ docs/FAILURE-NOTIFICATION.md :: Why the unit gives up after eight starts (#94, #
 # Linked from SKILLS.md's patching-hosts row.
 docs/reference/tailscale.md :: The daily inventory report (#267)
 
-# @run base=2e199ab
-# --- judged during the 2026-12-20 curation (charter split, five over-budget docs) ---
-# Provenance headings, the established convention judged above; none is this run's.
+# Provenance headings (2026-12-20): the convention judged above, unstamped because the
+# class is standing — it recurs on every sweep, so a run stamp would retire the ack at merge.
 docs/DEPLOYMENT.md :: Media's tools and stop (#362)
 docs/POLITENESS.md :: Media holds (#362)
 docs/STORAGE.md :: Media's bytes (#362)
@@ -637,43 +683,5 @@ docs/TESTING.md :: Testing media (#362)
 docs/contracts/replicator-boundaries.md :: Test 2 assumes one worker (#390, 2026-12-20)
 docs/contracts/replicator-boundaries.md :: Asked and answered — the analysis rendition (#362, 2026-12-17)
 docs/reference/tailscale.md :: The hourly patch-due check (#339)
-# The charter split moved only "Known violation" into replicator-boundaries-history.md.
-# Each back-reference below targets a section that stayed (the three tests, the
-# payload-field review, the analysis rendition), or is the annex naming its parent.
-docs/STREAMS.md :: - **What Replicator is allowed to become is also written down.**
-docs/contracts/content-capture-issuer-contract.md :: Against the three tests in [replicator-boundaries.md](replicator-boundaries.md#the-three-tests):
-docs/contracts/content-media-issuer-contract.md :: [the charter](replicator-boundaries.md#asked-and-answered--the-analysis-rendition-362-2026-12-17).
-docs/contracts/content-media-issuer-contract.md :: charter](replicator-boundaries.md#asked-and-answered--the-analysis-rendition-362-2026-12-17)),
-docs/contracts/content-persist-issuer-contract.md :: Against the three tests in [replicator-boundaries.md](replicator-boundaries.md#the-three-tests):
-docs/contracts/content-replicate-issuer-reference.md :: [**replicator-boundaries.md**](replicator-boundaries.md#reviewing-a-proposed-payload-field). Note
-docs/contracts/replicator-boundaries-history.md :: **Status:** normative, and an annex to [`replicator-boundaries.md`](replicator-boundaries.md),
-# @run end
 
-# @run base=2e199ab
-# Per-file sweeps of the four tightened docs (2026-12-20). No section left COMMANDS,
-# STREAMS or DEPLOYMENT, and every anchor these target still exists; ENVIRONMENT lost only
-# the two capture cgroup bullets, and its pointer line still indexes both variables.
-.socraticodecontextartifacts.json :: "description": "How code reaches the systemd unit and the guards it starts behind; where i
-docs/COMMANDS.md :: # Without them both MemoryLow= are inert. The others: DEPLOYMENT.md's lifecycle table.
-docs/COMMANDS.md :: [DEPLOYMENT.md](DEPLOYMENT.md#releases-151).
-docs/COMMANDS.md :: is refused, exit 2** — why is in [STREAMS.md](STREAMS.md) (#129); read the outcome as re
-docs/DEPENDENCIES.md :: - **`uv`** (#169). It proposes one PR per runtime package and one `dev-tools` group PR. `g
-docs/DEPENDENCIES.md :: Guarded by `tests/ci/`. Merge a bot PR [like any PR](DEPLOYMENT.md#main-takes-pull-request
-docs/DEPENDENCIES.md :: [ENVIRONMENT.md](ENVIRONMENT.md).
-docs/DEPENDENCIES.md :: deploy recipe are in [DEPLOYMENT.md](DEPLOYMENT.md); every variable is in
-docs/DEPLOYMENT.md :: the channel with `--test-alert` ([COMMANDS.md](COMMANDS.md#deploy)). GitHub is read
-docs/ENVIRONMENT.md :: ([DEPLOYMENT.md](DEPLOYMENT.md#the-service-user-202)). Lifecycle
-docs/ENVIRONMENT.md :: - The **start-guard variables** — `REPLICATOR_REDIS_FLOOR_TIMEOUT` and `REPLICATOR_REDIS
-docs/ENVIRONMENT.md :: - `REPLICATOR_CAPTURE_ENABLED` — whether this worker consumes `content.capture` (#138); 
-docs/ENVIRONMENT.md :: Why it exists and why it is not an allowlist: #89, and the *Provenance and trust* section 
-docs/ENVIRONMENT.md :: [DEPLOYMENT.md](DEPLOYMENT.md#environment-variables), and the test-only ones in
-docs/INFRASTRUCTURE.md :: [COMMANDS.md](COMMANDS.md#inspecting-the-consume-path), beside the commands. Rows that
-docs/MEMORY-PROTECTION.md :: Its two variables, indexed in [ENVIRONMENT.md](ENVIRONMENT.md):
-docs/SKILLS.md :: `main`'s pointers. Merge it like any PR ([DEPLOYMENT.md](DEPLOYMENT.md#main-takes-pull-req
-docs/STORAGE.md :: of free space ([ENVIRONMENT.md](ENVIRONMENT.md)).
-docs/TESTING.md :: **The shared broker is not a `real_redis` target, three times over.** First, the fixture n
-docs/TESTING.md :: [DEPLOYMENT.md](DEPLOYMENT.md#the-headless-shell-228));
-docs/contracts/content-capture-issuer-contract.md :: in place first (the deploy installs it, [DEPLOYMENT.md](../DEPLOYMENT.md#the-headless-shel
-docs/contracts/content-capture-issuer-contract.md :: the deploy installs ([DEPLOYMENT.md](../DEPLOYMENT.md#the-headless-shell-228)), and the un
-docs/reference/tailscale.md :: | `tag:replicator → tag:status:9000` | Three host units check in with co-status, never t
-# @run end
+
