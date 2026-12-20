@@ -73,6 +73,27 @@ travels over the bus (see **The policy stream**).
 
 A reader who only skims the easy case below learns the pattern and misses the rule.
 
+### Test 2 assumes one worker (#390, 2026-12-20)
+
+Test 2 holds only while the fetcher is **one worker process.** The state it coordinates on is
+local to that process or this host:
+- a host's interval and its 429/503 escalation are in `HostPacer`'s memory;
+- media holds are files under `REPLICATOR_MEDIA_HOLDS_DIR`;
+- the Invintus download slot is a semaphore in `MediaFetcher`.
+
+A second worker, on this host or another, would join the same groups and compete for the same
+commands. It would pace by its own clock, so an origin would see twice the published rate, and
+a 429 seen by one worker would slow nothing in the other. A worker on another host would also
+miss the holds. `REPLICATOR_MEDIA_CONCURRENCY` is safe, because its loops share one process.
+
+**So a second worker is a design change, not a deployment setting.** First move this state to a
+store every worker reads, likely the broker under new `replicator:*` keys. That passes test 1,
+but it needs a broker ACL grant (CannObserv/broker) and an amendment to #80's rule that the
+`replicator:cmd:*` keys are the only non-stream keys. Nothing plans a second worker today.
+#390's politeness seam puts this state behind one interface, so a later move changes the store,
+not the callers. The [cluster-side corollary](#cluster-side-corollary) is the same invariant one
+level up.
+
 ### Worked example — conditional GET
 
 ETag/Last-Modified *look* like fetcher state. Test 1 sends them to the issuer: they are
@@ -416,6 +437,7 @@ files passes forever while enforcing nothing — worse than no test, because thi
 - [CannObserv/cannobserv `docs/BOUNDARIES.md`](https://github.com/CannObserv/cannobserv/blob/main/docs/BOUNDARIES.md) — the cohort charter this applies
 - #19 — the policy stream's consumer half
 - #136 — `generation` ordering on the policy stream (cannobserv#566)
+- #390 — the politeness seam; test 2's one-worker precondition
 - [CannObserv/cannobserv#285](https://github.com/CannObserv/cannobserv/issues/285) — the policy stream contract (co-core v0.7.7)
 - [CannObserv/watcher#241](https://github.com/CannObserv/watcher/issues/241) — Phase 4 issuer
 - [CannObserv/watcher#245](https://github.com/CannObserv/watcher/issues/245) — the politeness gap at cutover
