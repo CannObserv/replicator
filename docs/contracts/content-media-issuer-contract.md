@@ -92,7 +92,7 @@ and re-trimmed archived events under the same eventID (cli#1576).
 | Setting | Default | What it bounds |
 |---|---|---|
 | `REPLICATOR_MEDIA_MAX_SECONDS` | **14,400 (4 h)** | The per-command deadline: fetch, encode and every write. An output not stored by then fails `deadline_exceeded`, and the fact is published. |
-| `REPLICATOR_MEDIA_MAX_BYTES` | **6 GiB** | Any one file an output needs. The announced size is checked first, then the size counted while the file streams. An 8-hour TVW recording needs more. The 60 GiB root has room for 12 GiB, but the raise waits on a measured TVW rate (#372). |
+| `REPLICATOR_MEDIA_MAX_BYTES` | **12 GiB** | Any one file an output needs. The announced size is checked first, then the size counted while the file streams. It covers ~10.3 h of TVW video at the measured 1.256 GB/h (#372). A longer recording fails `full` and `audio_track` with `media_too_large`, and still keeps `audio_rendition` and the analysis copy. |
 | `REPLICATOR_MEDIA_CLAIM_MIN_IDLE_MS` | **15,000,000 (4 h 10 m)** | The reclaim idle on `replicator.media`. Settings construction refuses one that does not exceed the deadline. Every other loop keeps `REPLICATOR_CLAIM_MIN_IDLE_MS`. |
 | `REPLICATOR_MEDIA_DISK_RESERVE_BYTES` | 10 GiB | Free space a download or an encode must leave on the scratch filesystem, after what every other command in flight has claimed and not yet written. Short of it the command retries later (transient). It is what holds root under the 84% alarm, so it stays at least 16% of df's total (#372). |
 | `REPLICATOR_MEDIA_CONCURRENCY` | 1 | Commands in flight per worker, 1 to 8: consumers `replicator-media-1`…`-N` (#370). Boot clamps it, never below 1, to what scratch holds: N × 1.07 × `REPLICATOR_MEDIA_MAX_BYTES` plus the reserve, against free space after the reap. Refused beside `REPLICATOR_MEDIA_CONSUMER_NAME`. |
@@ -107,11 +107,16 @@ plus `REPLICATOR_MEDIA_CLAIM_MIN_IDLE_MS` ago, 8 h 10 m by default), `REPLICATOR
 is logged and treated as empty). Enabling needs `REPLICATOR_PERMANENT_BUCKET`, where the analysis
 copy lands.
 
-The deadline is sized for a 6 GiB file at a slow origin, plus the encode and the writes. The
-ceiling is sized against the disk: co-replicator's root is 60 GiB (#372), with df's total at
-60.46 GB and 33.1 GB under the 84% alarm, measured 2026-12-20. A remux holds the parts and the
-result at once. Boot's clamp fits N=2 at 12 GiB, with 4.4 GB of slack, but the ceiling stays at
-6 GiB until a TVW rate is measured: 12 GiB in the 4 h deadline needs ~14.3 Mbit/s sustained.
+The deadline and the ceiling rest on one TVW command (117794, #362, 2026-12-20): 1.256 GB/h of
+video, a download of ~11 Mbit/s measured from scratch growth, and uploads of at least ~45 Mbit/s,
+derived from its 637.3 s from claim to fact. On those rates an 8 h hearing (~10 GB) projects to
+~2.6–2.8 h inside the 4 h deadline. One sample at one hour: a download below ~6.4 Mbit/s fails
+that hearing `deadline_exceeded` after 4 h, where the 6 GiB ceiling refused it `media_too_large`
+at once, and a full 12 GiB file needs ~7.2 Mbit/s before its upload. #372 records the first long
+command's time. The ceiling is sized against the disk too:
+co-replicator's root is 60 GiB (#372), with df's total at 60.46 GB and 33.1 GB under the 84%
+alarm, measured 2026-12-20. A remux holds the parts and the result at once. Boot's clamp fits
+N=2 at 12 GiB, with 4.4 GB of slack.
 
 **Archiver's reaper horizon must exceed the deadline plus the reclaim idle, with room for a
 retry:** a command can run 4 h, fail transiently at the end, and wait 4 h 10 m before it is
@@ -232,7 +237,7 @@ All operator acts, in order:
 3. **`/etc/replicator/.env`:** `REPLICATOR_MEDIA_ENABLED=true`. Optionally
    `REPLICATOR_MEDIA_SEED_INDEX_FILE`. [The limits](#limits-and-the-numbers-to-size-against) list the rest.
 4. **Deploy and restart.** Then check that `worker ready` reports `media: enabled`, `media_group`,
-   `media_max_seconds`, `media_max_bytes` and `media_seed_entries`.
+   `media_max_seconds`, `media_max_bytes`, `media_disk_reserve_bytes` and `media_seed_entries`.
 5. **Tell Archiver** the group exists (archiver#662).
 
 ffmpeg (with libopus) and ffprobe come from apt (6.1.1 on co-replicator, 2026-12-18), patched with

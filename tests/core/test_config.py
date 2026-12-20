@@ -814,13 +814,13 @@ def test_media_is_off_unless_an_operator_turns_it_on(monkeypatch):
 
 def test_the_media_defaults_are_the_ones_named_on_the_issue():
     """The numbers #362's pre-flight posted for broker#185 and archiver#662: a 4 h
-    deadline, a reclaim idle 10 minutes past it, and a 6 GiB ceiling. The ceiling waits
-    on a measured TVW rate before it rises (#372)."""
+    deadline and a reclaim idle 10 minutes past it. The ceiling is 12 GiB, ~10.3 h of
+    TVW, raised on one measured TVW command with the deadline unchanged (#372)."""
     settings = get_settings()
 
     assert settings.media_max_seconds == 14_400
     assert settings.media_claim_min_idle_ms == 15_000_000
-    assert settings.media_max_bytes == 6 * GIB
+    assert settings.media_max_bytes == 12 * GIB
     # 60 GiB root (#372): df's total is 60,462,211,072 B, and 16% of it (9.67 GB) keeps
     # a full scratch under the disk sensor's 84% line. 10 GiB puts the worst case at 82.2%.
     assert settings.media_disk_reserve_bytes == 10 * GIB

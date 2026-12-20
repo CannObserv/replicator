@@ -411,12 +411,14 @@ class Settings(BaseSettings):
     media_claim_min_idle_ms: int = Field(
         default=15_000_000, gt=0, validation_alias="REPLICATOR_MEDIA_CLAIM_MIN_IDLE_MS"
     )
-    # The media ceiling, per fetched file (archiver#410 §5). 6 GiB is ~5.1 h of TVW video
-    # at 1.25 GB/h, and a command holds ~1.07x its video on scratch (#362 pre-flight,
-    # correction 1). The 60 GiB root has room for 12 GiB (8 h) at N=2, but the raise
-    # waits on a measured TVW rate: 12 GiB in the 4 h deadline needs ~14.3 Mbit/s (#372).
+    # The media ceiling, per fetched file (archiver#410 §5). 12 GiB is ~10.3 h of TVW video
+    # at the 1.256 GB/h measured on the first TVW command, and a command holds ~1.07x its
+    # video on scratch (#362 pre-flight, correction 1); the 60 GiB root fits it at N=2.
+    # That command fetched at ~11 Mbit/s and uploaded at >= ~45, so an 8 h hearing projects
+    # to ~2.6-2.8 h inside the unchanged 4 h deadline. One sample: #372 tracks the first
+    # long one, and a slower origin fails deadline_exceeded, not media_too_large.
     media_max_bytes: int = Field(
-        default=6 * 1024**3, ge=1024**2, validation_alias="REPLICATOR_MEDIA_MAX_BYTES"
+        default=12 * 1024**3, ge=1024**2, validation_alias="REPLICATOR_MEDIA_MAX_BYTES"
     )
     # Kept free on the scratch filesystem beyond a download's announced size. A
     # shortfall is transient: the command waits for room, nothing closes. This is what

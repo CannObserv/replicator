@@ -749,7 +749,7 @@ def build_media_writers(
     """One chunked writer per writable ``gcs`` binding, keyed by alias (#362).
 
     Not replicate's ``AsyncGcsDriver``: that uploads a whole object in one call, and a
-    6 GiB ``full`` would hold a SIGTERM for the whole upload. ``ChunkedWriter`` checks
+    12 GiB ``full`` would hold a SIGTERM for the whole upload. ``ChunkedWriter`` checks
     ``stop`` between chunks. Skipped and logged per binding on the same terms as
     :func:`build_writers` — release check included — so an alias with no writer is
     refused ``provider_disabled``. Blocking (``storage.Client()`` resolves ADC), at
@@ -1547,8 +1547,9 @@ async def run(
                         if capture_consumer is not None
                         else {}
                     ),
-                    # Whether this worker fetches media (#362), and the two numbers
-                    # Archiver and the broker size against (archiver#662, broker#185).
+                    # Whether this worker fetches media (#362); the deadline and the
+                    # idle Archiver and the broker size against (archiver#662,
+                    # broker#185); the ceiling and the reserve the disk is checked by (#372).
                     "media": "enabled" if media_handler is not None else "disabled",
                     **(
                         {
@@ -1558,6 +1559,7 @@ async def run(
                             "media_concurrency": settings.media_concurrency,
                             "media_max_seconds": settings.media_max_seconds,
                             "media_max_bytes": settings.media_max_bytes,
+                            "media_disk_reserve_bytes": settings.media_disk_reserve_bytes,
                             "media_claim_min_idle_ms": settings.media_claim_min_idle_ms,
                             "media_seed_entries": media_seed_entries,
                         }

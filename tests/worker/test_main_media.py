@@ -111,7 +111,9 @@ async def test_on_it_creates_its_group_at_zero_and_consumes_with_its_own_idle(
     assert ready["media"] == "enabled"
     assert ready["media_group"] == "replicator.media"
     assert ready["media_max_seconds"] == 14_400
-    assert ready["media_max_bytes"] == 6 * 1024**3
+    assert ready["media_max_bytes"] == 12 * 1024**3
+    # The reserve is read off the line, not inferred from the code and the env (#372).
+    assert ready["media_disk_reserve_bytes"] == 10 * 1024**3
 
 
 async def test_fetch_and_media_share_one_pacer(monkeypatch, fake_redis):
@@ -402,13 +404,13 @@ def test_an_override_names_the_one_loop(monkeypatch):
     ("concurrency", "free", "loops"),
     [
         # The 60 GiB root, measured 2026-12-20 (#372): 42,758,918,144 B available.
-        # Four fit, so N=2 runs as asked.
+        # Two fit at the 12 GiB ceiling, so N=2 runs as asked.
         (2, 42_758_918_144, 2),
-        (8, 42_758_918_144, 4),
+        (8, 42_758_918_144, 2),
         (1, 42_758_918_144, 1),
-        # Each loop is 6 GiB x 1.07 = 6.42 GiB, plus the 10 GiB reserve once.
-        (3, 10 * GIB + 2 * int(6 * GIB * 1.07), 2),
-        (3, 10 * GIB + 3 * int(6 * GIB * 1.07) + 3, 3),
+        # Each loop is 12 GiB x 1.07 = 12.84 GiB, plus the 10 GiB reserve once.
+        (3, 10 * GIB + 2 * int(12 * GIB * 1.07), 2),
+        (3, 10 * GIB + 3 * int(12 * GIB * 1.07) + 3, 3),
         # The 30 GiB root, measured 2026-12-19: 13,087,350,784 B. Under a 10 GiB reserve
         # it would hold no loop, which is why the reserve waited for the grow (#372).
         (2, 13_087_350_784, 1),
@@ -440,7 +442,7 @@ async def test_a_clamped_boot_says_so_with_its_numbers(monkeypatch, fake_redis, 
     assert clamp["media_concurrency"] == 3
     assert clamp["media_loops"] == 1
     assert clamp["scratch_free_bytes"] == 13_087_350_784
-    assert clamp["bytes_per_loop"] == int(6 * GIB * 1.07)
+    assert clamp["bytes_per_loop"] == int(12 * GIB * 1.07)
     assert clamp["stranded_until_reclaim"] == ["replicator-media-2", "replicator-media-3"]
     (ready,) = [line for line in lines if line.get("message") == "worker ready"]
     assert ready["media_concurrency"] == 3
