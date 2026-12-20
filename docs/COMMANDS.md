@@ -39,8 +39,8 @@ REPLICATOR_REPLICATE_CONSUMER_NAME="replicator-replicate-$(whoami)-dev" \
 ### Seeding commands
 
 `scripts/seed_fetch.py` publishes `content.fetch` frames to a **scratch** stream. The live
-stream is Watcher's — its issuer since watcher#241, whose traffic is what shows the deployed loop
-working (the journal line closing this section). The target is never defaulted: `--redis-url`
+stream is Watcher's (watcher#241), and its traffic shows the deployed loop working (the journal
+line closing this section). The target is never defaulted: `--redis-url`
 and `--topic` are both required.
 
 ```bash
@@ -144,7 +144,7 @@ AGENTS.md), then source this once per shell from the repo root; the examples bel
 ```
 
 **Never hand `$REPLICATOR_REDIS_URL` to `valkey-cli -u` (#127).** It puts the password in argv, readable
-from `/proc` by every local user while the call runs; this file's old `rcli` alias did. `rcli` strips the URL's userinfo and query, passes `--user`, and hands the
+from `/proc` by every local user while the call runs. `rcli` strips the URL's userinfo and query, passes `--user`, and hands the
 password over in `REDISCLI_AUTH` (broker#47's rule), wherever in the URL redis-py would have
 found it — the floor check uses the same helper.
 `tests/test_rcli.py` fails on any `valkey-cli` or `redis-cli` in a script or runbook here that is given `-a`
@@ -156,7 +156,7 @@ scoped to its own topics, permanently and by design, so the operator surface spl
 
 | Runnable here | Denied — ask the broker operator |
 |---|---|
-| `XPENDING`, `XRANGE`, `XINFO STREAM` on the four command streams; `XLEN`, `XRANGE` on both fact streams, the four `.dlq` streams and `content.fetch-policy`; `XDEL` on the four `.dlq` streams; `INFO` | `SCAN`, `XINFO GROUPS`, `XINFO CONSUMERS`, `CLIENT LIST`, `ACL LOG`, `SELECT`, `XREVRANGE`, `MEMORY USAGE`; any command on a key its row doesn't name, e.g. `XLEN content.fetch` |
+| `XPENDING`, `XRANGE`, `XINFO STREAM` on the command streams; `XLEN`, `XRANGE` on both fact streams, the `.dlq` streams and `content.fetch-policy`; `XDEL` on the `.dlq` streams; `INFO` | `SCAN`, `XINFO GROUPS`, `XINFO CONSUMERS`, `CLIENT LIST`, `ACL LOG`, `SELECT`, `XREVRANGE`, `MEMORY USAGE`; any command on a key its row doesn't name, e.g. `XLEN content.fetch` |
 
 **Every read is per key since broker#43 (2026-10-06, #129)**: command and key must both match.
 Anything not shown in this file, check against broker's `deploy/redis-acl.conf` first.
@@ -277,15 +277,14 @@ rcli XINFO CONSUMERS content.fetch replicator.fetch     # NOPERM as replicator
 rcli XLEN content.fetch.dlq                             # dead-lettered frames
 ```
 
-Group and connection state are **not observable from this host at all** — the four commands that
+Group and connection state are **not observable from this host at all** — the commands that
 carry it are in the denied column above — so they have to be asked of the broker operator. Two
 things to know before asking (#85):
 
-- **`consumers` on `XINFO GROUPS` changed meaning with the engine.** On Redis 7.0.15 a consumer
-  registered only when a read *returned* an entry, so `consumers: 0` on a stream that had never
-  carried a message was a healthy worker blocked on it (broker#7). The broker's Valkey 7.2.14
-  (broker#85) registers a consumer at its first read, empty or not, so `0` now means nobody has
-  read the group (#251, measured on a scratch server). A non-zero count is no liveness signal
+- **`consumers` on `XINFO GROUPS` changed meaning with the engine.** The broker's Valkey 7.2.14
+  (broker#85) registers a consumer at its first read, empty or not, so `0` means nobody has
+  read the group (#251, measured on a scratch server); on Redis 7.0.15 `consumers: 0` meant no read
+  had yet *returned* an entry (broker#7). A non-zero count is no liveness signal
   either: a registration persists until an `XGROUP DELCONSUMER` that nothing calls.
 - **The liveness signal for a low-traffic group is `flags=b` on the connection**, from
   `CLIENT LIST`: `b` means genuinely blocked in Redis, as against `N` for a connection that
@@ -300,7 +299,7 @@ worker's journal view of the replay and of each apply — are in
 
 ### How long a handler holds its group
 
-How long a handler holds its group — the number CannObserv/broker#20 sizes its
+The number CannObserv/broker#20 sizes its
 undelivered-age warning from, because this consume path reads nothing while a handler runs:
 
 ```bash
@@ -355,9 +354,8 @@ bash skills-vendor/gregoryfoster-skills/skills/init-socraticode/scripts/prefligh
 systemd-run --user --scope -p MemoryHigh=1200M -p MemoryMax=1536M -p MemorySwapMax=0 -p CPUQuota=100% \
   choom -n 500 -- node "$SOCRATICODE_DRIVER" health-check . --probe src/worker/main.py
 
-# The index itself, same cap. Measured 2026-09-18: 21 min wall, full tree (1708
-# code / 335 context points, 25/25 artifacts), available memory never below
-# 2.33 GB, worker NRestarts=0. Embedding runs on co-index: little local CPU.
+# The index itself, same cap. Measured 2026-09-18: 21 min wall, full tree,
+# available memory never below 2.33 GB, worker NRestarts=0. Embedding runs on co-index: little local CPU.
 systemd-run --user --scope -p MemoryHigh=1200M -p MemoryMax=1536M -p MemorySwapMax=0 -p CPUQuota=100% \
   choom -n 500 -- node "$SOCRATICODE_DRIVER" index .
 # After a manifest edit. Exit 1, often a session's lock: see its `codebase_status`.

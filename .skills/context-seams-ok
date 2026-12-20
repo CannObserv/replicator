@@ -626,3 +626,54 @@ docs/DEPLOYMENT.md :: The drift check (#288)
 docs/FAILURE-NOTIFICATION.md :: Why the unit gives up after eight starts (#94, #134)
 # Linked from SKILLS.md's patching-hosts row.
 docs/reference/tailscale.md :: The daily inventory report (#267)
+
+# @run base=2e199ab
+# --- judged during the 2026-12-20 curation (charter split, five over-budget docs) ---
+# Provenance headings, the established convention judged above; none is this run's.
+docs/DEPLOYMENT.md :: Media's tools and stop (#362)
+docs/POLITENESS.md :: Media holds (#362)
+docs/STORAGE.md :: Media's bytes (#362)
+docs/TESTING.md :: Testing media (#362)
+docs/contracts/replicator-boundaries.md :: Test 2 assumes one worker (#390, 2026-12-20)
+docs/contracts/replicator-boundaries.md :: Asked and answered — the analysis rendition (#362, 2026-12-17)
+docs/reference/tailscale.md :: The hourly patch-due check (#339)
+# The charter split moved only "Known violation" into replicator-boundaries-history.md.
+# Each back-reference below targets a section that stayed (the three tests, the
+# payload-field review, the analysis rendition), or is the annex naming its parent.
+docs/STREAMS.md :: - **What Replicator is allowed to become is also written down.**
+docs/contracts/content-capture-issuer-contract.md :: Against the three tests in [replicator-boundaries.md](replicator-boundaries.md#the-three-tests):
+docs/contracts/content-media-issuer-contract.md :: [the charter](replicator-boundaries.md#asked-and-answered--the-analysis-rendition-362-2026-12-17).
+docs/contracts/content-media-issuer-contract.md :: charter](replicator-boundaries.md#asked-and-answered--the-analysis-rendition-362-2026-12-17)),
+docs/contracts/content-persist-issuer-contract.md :: Against the three tests in [replicator-boundaries.md](replicator-boundaries.md#the-three-tests):
+docs/contracts/content-replicate-issuer-reference.md :: [**replicator-boundaries.md**](replicator-boundaries.md#reviewing-a-proposed-payload-field). Note
+docs/contracts/replicator-boundaries-history.md :: **Status:** normative, and an annex to [`replicator-boundaries.md`](replicator-boundaries.md),
+# @run end
+
+# @run base=2e199ab
+# Per-file sweeps of the four tightened docs (2026-12-20). No section left COMMANDS,
+# STREAMS or DEPLOYMENT, and every anchor these target still exists; ENVIRONMENT lost only
+# the two capture cgroup bullets, and its pointer line still indexes both variables.
+.socraticodecontextartifacts.json :: "description": "How code reaches the systemd unit and the guards it starts behind; where i
+docs/COMMANDS.md :: # Without them both MemoryLow= are inert. The others: DEPLOYMENT.md's lifecycle table.
+docs/COMMANDS.md :: [DEPLOYMENT.md](DEPLOYMENT.md#releases-151).
+docs/COMMANDS.md :: is refused, exit 2** — why is in [STREAMS.md](STREAMS.md) (#129); read the outcome as re
+docs/DEPENDENCIES.md :: - **`uv`** (#169). It proposes one PR per runtime package and one `dev-tools` group PR. `g
+docs/DEPENDENCIES.md :: Guarded by `tests/ci/`. Merge a bot PR [like any PR](DEPLOYMENT.md#main-takes-pull-request
+docs/DEPENDENCIES.md :: [ENVIRONMENT.md](ENVIRONMENT.md).
+docs/DEPENDENCIES.md :: deploy recipe are in [DEPLOYMENT.md](DEPLOYMENT.md); every variable is in
+docs/DEPLOYMENT.md :: the channel with `--test-alert` ([COMMANDS.md](COMMANDS.md#deploy)). GitHub is read
+docs/ENVIRONMENT.md :: ([DEPLOYMENT.md](DEPLOYMENT.md#the-service-user-202)). Lifecycle
+docs/ENVIRONMENT.md :: - The **start-guard variables** — `REPLICATOR_REDIS_FLOOR_TIMEOUT` and `REPLICATOR_REDIS
+docs/ENVIRONMENT.md :: - `REPLICATOR_CAPTURE_ENABLED` — whether this worker consumes `content.capture` (#138); 
+docs/ENVIRONMENT.md :: Why it exists and why it is not an allowlist: #89, and the *Provenance and trust* section 
+docs/ENVIRONMENT.md :: [DEPLOYMENT.md](DEPLOYMENT.md#environment-variables), and the test-only ones in
+docs/INFRASTRUCTURE.md :: [COMMANDS.md](COMMANDS.md#inspecting-the-consume-path), beside the commands. Rows that
+docs/MEMORY-PROTECTION.md :: Its two variables, indexed in [ENVIRONMENT.md](ENVIRONMENT.md):
+docs/SKILLS.md :: `main`'s pointers. Merge it like any PR ([DEPLOYMENT.md](DEPLOYMENT.md#main-takes-pull-req
+docs/STORAGE.md :: of free space ([ENVIRONMENT.md](ENVIRONMENT.md)).
+docs/TESTING.md :: **The shared broker is not a `real_redis` target, three times over.** First, the fixture n
+docs/TESTING.md :: [DEPLOYMENT.md](DEPLOYMENT.md#the-headless-shell-228));
+docs/contracts/content-capture-issuer-contract.md :: in place first (the deploy installs it, [DEPLOYMENT.md](../DEPLOYMENT.md#the-headless-shel
+docs/contracts/content-capture-issuer-contract.md :: the deploy installs ([DEPLOYMENT.md](../DEPLOYMENT.md#the-headless-shell-228)), and the un
+docs/reference/tailscale.md :: | `tag:replicator → tag:status:9000` | Three host units check in with co-status, never t
+# @run end

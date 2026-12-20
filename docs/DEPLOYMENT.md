@@ -55,10 +55,9 @@ is the release, then its own `"worker ready"` line naming the build. A failed
 verify switches back and restarts the old build. The restart counts toward
 `StartLimitBurst=8`, as a manual one always did.
 
-**Not a measurement commit the bot pushed.** Until #208 the weekly cadence pushed its
-row straight to `main` as `github-actions[bot]`, and a `GITHUB_TOKEN` push gets no CI
-run, so the core refuses those commits: deploy the commit under it. Since #208 the row
-reaches `main` through a PR, and the merge commit gets the push's CI run.
+**Not a measurement commit the bot pushed** to `main` before #208, as `github-actions[bot]`:
+a `GITHUB_TOKEN` push gets no CI run, so the core refuses it; deploy the commit under it.
+Since #208 the row arrives by PR, and the merge commit gets the push's CI run.
 
 **Only commits from #151's merge on are deployable.** An older commit's units name
 no `/srv/replicator/live`, and the core refuses it before switching anything.
@@ -66,8 +65,7 @@ no `/srv/replicator/live`, and the core refuses it before switching anything.
 **Two releases on disk, three for the minute a build takes.** `KEEP=0`: the core
 always keeps the live release and the one it replaced, so a one-step rollback needs
 no spare. Each is ~304 MB, about 0.5% of the 60 GiB root (#372): root sits near 29% with
-two, against the patching run's 84.0% ceiling. `KEEP=0` was chosen at 20 GiB, by
-the design doc's *Disk* table.
+two, against the patching run's 84.0% ceiling.
 
 ### `main` takes pull requests (#208)
 
@@ -181,7 +179,7 @@ contract](contracts/content-media-issuer-contract.md#enabling-it-on-a-host).
 before the switch. It installs as `replicator`, into the state directory, from the release's
 own venv, so a Playwright bump (a Dependabot PR included) needs no hand step, and a rollback
 installs its own revision. When the revision is already there, the install does nothing.
-Each revision is ~282 MB (1255, Playwright 1.65.2). The GC runs while the release this deploy
+Each revision is ~282 MB (measured on Playwright 1.65.2). The GC runs while the release this deploy
 prunes is still on disk, so up to three revisions can be kept (~0.85 GB), and only after
 consecutive bumps.
 
@@ -278,7 +276,7 @@ compares each with the **live release's** copy, as `tests/deploy/test_deploy_uni
 on the host: never the working tree's, so a merge not yet deployed is not drift. A hand edit
 under `/etc/systemd/system` is.
 
-**Eight starts in two hours, and an iterative session will spend them.** `StartLimitIntervalSec=7200` with `StartLimitBurst=8` is sized against `worst_case_outage_seconds` so a permanently unreachable Redis surfaces as a *stopped unit* rather than a hot restart loop. The cost is that a ninth `systemctl restart` inside two hours — ordinary when shipping several commits in one sitting — fails with `Start request repeated too quickly` and `Result: start-limit-hit`, which reads as a broken deploy and is not one: the previous instance stops cleanly and logs `worker stopped` on its way out. Check `systemctl status` for `start-limit-hit` before debugging the build — #77 hit this twice in one session.
+**Eight starts in two hours, and an iterative session will spend them.** `StartLimitIntervalSec=7200` with `StartLimitBurst=8` is sized against `worst_case_outage_seconds` so a permanently unreachable Redis surfaces as a *stopped unit* rather than a hot restart loop. The cost is that a ninth `systemctl restart` inside two hours — ordinary when shipping several commits in one sitting — fails with `Start request repeated too quickly` and `Result: start-limit-hit`, which reads as a broken deploy and is not one: the previous instance stops cleanly and logs `worker stopped` on its way out. Check `systemctl status` for `start-limit-hit` before debugging the build.
 
 **Why eight and not three** (#94, #134), and the outage `tests/test_deploy.py` holds it to: [FAILURE-NOTIFICATION.md](FAILURE-NOTIFICATION.md#why-the-unit-gives-up-after-eight-starts-94-134).
 
@@ -321,18 +319,15 @@ anyway, which is how a branch is tested against the **test** bucket (#50).
 The deploy asks the same function from each release before switching to it
 (`post_build_check`), so a release that would refuse its own writers never goes live.
 
-**What it replaced.** Until #151 the service ran the checkout, and
-`scripts/check_main_checkout.sh` (#37, #48) refused to start it off `main` or off
-unpushed commits, after a 2026-08-14 restart deployed a feature branch. That guard
-turned a mis-deploy into a failed start, which is still an outage (#94). It was
-deleted, not ported: the release is the evidence now, and the git verdicts it drew
-could not be asked of a tree with no `.git`.
+**What it replaced:** `scripts/check_main_checkout.sh` (#37, #48), which refused to start the
+checkout off `main`, turning a mis-deploy into a failed start, still an outage (#94). #151
+deleted it, not ported: the release is the evidence now, and a tree with no `.git` has no git
+verdicts.
 
 ### Dedupe keys carry a stream segment
 
-`replicator:cmd:fetch:<id>` since #29, where they were `replicator:cmd:<id>`, so a
-second command stream can never dedupe a command against the other's. The old
-keys expired on `REPLICATOR_DEDUPE_TTL_SECONDS` and nothing reads them. Why
+`replicator:cmd:fetch:<id>` since #29, so a second command stream can never dedupe a
+command against the other's. Why
 losing any `replicator:cmd:*` key costs a re-fetch rather than correctness,
 including an empty namespace after a flush:
 [CONVENTIONS.md](CONVENTIONS.md#the-replicatorcmd-keys).
