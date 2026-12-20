@@ -92,9 +92,9 @@ and re-trimmed archived events under the same eventID (cli#1576).
 | Setting | Default | What it bounds |
 |---|---|---|
 | `REPLICATOR_MEDIA_MAX_SECONDS` | **14,400 (4 h)** | The per-command deadline: fetch, encode and every write. An output not stored by then fails `deadline_exceeded`, and the fact is published. |
-| `REPLICATOR_MEDIA_MAX_BYTES` | **6 GiB** | Any one file an output needs. The announced size is checked first, then the size counted while the file streams. An 8-hour TVW recording needs more: #372 grows the disk first. |
+| `REPLICATOR_MEDIA_MAX_BYTES` | **6 GiB** | Any one file an output needs. The announced size is checked first, then the size counted while the file streams. An 8-hour TVW recording needs more. The 60 GiB root has room for 12 GiB, but the raise waits on a measured TVW rate (#372). |
 | `REPLICATOR_MEDIA_CLAIM_MIN_IDLE_MS` | **15,000,000 (4 h 10 m)** | The reclaim idle on `replicator.media`. Settings construction refuses one that does not exceed the deadline. Every other loop keeps `REPLICATOR_CLAIM_MIN_IDLE_MS`. |
-| `REPLICATOR_MEDIA_DISK_RESERVE_BYTES` | 2 GiB | Free space a download or an encode must leave on the scratch filesystem, after what every other command in flight has claimed and not yet written. Short of it the command retries later (transient). |
+| `REPLICATOR_MEDIA_DISK_RESERVE_BYTES` | 10 GiB | Free space a download or an encode must leave on the scratch filesystem, after what every other command in flight has claimed and not yet written. Short of it the command retries later (transient). It is what holds root under the 84% alarm, so it stays at least 16% of df's total (#372). |
 | `REPLICATOR_MEDIA_CONCURRENCY` | 1 | Commands in flight per worker, 1 to 8: consumers `replicator-media-1`…`-N` (#370). Boot clamps it, never below 1, to what scratch holds: N × 1.07 × `REPLICATOR_MEDIA_MAX_BYTES` plus the reserve, against free space after the reap. Refused beside `REPLICATOR_MEDIA_CONSUMER_NAME`. |
 | `REPLICATOR_MEDIA_UPLOAD_CHUNK_BYTES` | 16 MiB | One resumable-upload request, a multiple of 256 KiB, bounded by `REPLICATOR_BLOB_TIMEOUT_SECONDS`. A stop is honoured between chunks. |
 
@@ -108,8 +108,10 @@ is logged and treated as empty). Enabling needs `REPLICATOR_PERMANENT_BUCKET`, w
 copy lands.
 
 The deadline is sized for a 6 GiB file at a slow origin, plus the encode and the writes. The
-ceiling is sized against the disk: co-replicator's root is 30 GiB with about 9.5 GiB under the 84%
-alarm, and a remux holds the parts and the result at once.
+ceiling is sized against the disk: co-replicator's root is 60 GiB (#372), with df's total at
+60.46 GB and 33.1 GB under the 84% alarm, measured 2026-12-20. A remux holds the parts and the
+result at once. Boot's clamp fits N=2 at 12 GiB, with 4.4 GB of slack, but the ceiling stays at
+6 GiB until a TVW rate is measured: 12 GiB in the 4 h deadline needs ~14.3 Mbit/s sustained.
 
 **Archiver's reaper horizon must exceed the deadline plus the reclaim idle, with room for a
 retry:** a command can run 4 h, fail transiently at the end, and wait 4 h 10 m before it is
