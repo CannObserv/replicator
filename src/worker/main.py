@@ -5,10 +5,11 @@ Consumes ``content.fetch`` commands from the Redis change bus. See
 
 This module is the composition root: boot order, client lifetime, signal handling
 and supervision. A command kind's own wiring is moving into a module per kind
-(#399: ``src.worker.media_wiring``, ``src.worker.capture_wiring``), which hands
-``run()`` a ``src.worker.wiring.LoopSpec``. The consume path itself lives in
-``src.worker.loop``, and the fetch → fingerprint → temp-store → ``blob_available``
-work behind that module's handler seam lives in ``src.worker.handler``.
+(#399: ``src.worker.media_wiring``, ``src.worker.capture_wiring``,
+``src.worker.persist_wiring``), which hands ``run()`` a ``src.worker.wiring.LoopSpec``.
+The consume path itself lives in ``src.worker.loop``, and the fetch → fingerprint →
+temp-store → ``blob_available`` work behind that module's handler seam lives in
+``src.worker.handler``.
 
 Bus clients are **injection-only** — the co-core driver never opens or closes the
 ``redis.asyncio.Redis`` client, so this module owns one for the worker lifetime
@@ -60,7 +61,6 @@ from src.worker.egress import (
 from src.worker.handler import build_handler
 from src.worker.loop import (
     FETCH_SPEC,
-    PERSIST_SPEC,
     REPLICATE_SPEC,
     retry_at_boot,
     run_loop,
@@ -68,8 +68,8 @@ from src.worker.loop import (
 from src.worker.media_store import ChunkedWriter
 from src.worker.media_wiring import MEDIA_DISABLED, build_media, media_consumers, prepare_media
 from src.worker.pacing import HostPacer
-from src.worker.persist import StoreFamily, build_persist_handler
-from src.worker.persist_reporter import build_persist_reporter, build_persisted_publisher
+from src.worker.persist import StoreFamily
+from src.worker.persist_wiring import PERSIST_DISABLED, build_persist, persist_consumer
 from src.worker.policy import (
     FetchPolicyMap,
     build_policy_reader,
@@ -859,14 +859,7 @@ async def run(
         # on**. No consumer means no group, so no `XGROUP CREATE … MKSTREAM` on a
         # broker that may not grant `content.persist` yet (broker#64): that refusal
         # does not retry, and would stop the worker, fetch included.
-        persist_consumer = (
-            build_consumer(
-                client, settings, topic=persist_topic, group=settings.persist_consumer_group
-            )
-            if settings.persist_enabled
-            else None
-        )
-        persist_consumer_name = consumer_name_for(settings, settings.persist_consumer_group)
+        persist = persist_consumer(client, settings, topic=persist_topic)
         # The fourth (#138), on the same terms.
         capture = capture_consumer(client, settings, topic=capture_topic)
         # The fifth (#362), on the same terms: one consumer per media loop (#370).
@@ -944,7 +937,7 @@ async def run(
         for boot_consumer, boot_group, start_id in (
             (consumer, settings.consumer_group, settings.consumer_start_id),
             (replicate_consumer, settings.replicate_consumer_group, settings.consumer_start_id),
-            (persist_consumer, settings.persist_consumer_group, settings.consumer_start_id),
+            (persist, settings.persist_consumer_group, settings.consumer_start_id),
             (capture, settings.capture_consumer_group, "0"),
             # Media's at `0` too (#362), and for capture's reason.
             (media_consumer, settings.media_consumer_group, "0"),
@@ -993,6 +986,7 @@ async def run(
             stop=stop,
             pacer=pacer,
             aliases=aliases,
+            store=store,
             permanent_stores=permanent_stores,
             usage=usage,
             # None where nothing measures the store (#7). The ceiling bounds a shared
@@ -1002,6 +996,8 @@ async def run(
             # waiting on a sweep that does not exist.
             ceiling_bytes=None if blob_dir is None else settings.blob_max_total_bytes,
         )
+        # A capture is kept with captures, never in the raw permanent store (#189).
+        persist_spec = build_persist(persist, shared, captures=captures.family)
         # After the group, so a browser that cannot start skips nothing. One renderer for
         # capture and a browser fetch (#63): its lock is one browser at a time.
         browser = await prepare_browser(settings, capture=capture is not None)
@@ -1067,15 +1063,7 @@ async def run(
                     # leaving an operator to infer it from a stream of refusals.
                     "replication_aliases": list(aliases.provisioned),
                     # Whether this worker keeps blobs (#114 step 6), and as whom.
-                    "persist": "enabled" if persist_consumer is not None else "disabled",
-                    **(
-                        {
-                            "persist_group": settings.persist_consumer_group,
-                            "persist_consumer": persist_consumer_name,
-                        }
-                        if persist_consumer is not None
-                        else {}
-                    ),
+                    **(PERSIST_DISABLED if persist_spec is None else persist_spec.ready),
                     # Whether capture and a browser fetch have a browser (#138, #63),
                     # and the capture group's names when it is on.
                     **browser.ready,
@@ -1152,30 +1140,10 @@ async def run(
                 spec=REPLICATE_SPEC,
                 stop=stop,
             ),
-            # The third command loop (#114 step 6), when enabled. The settings
-            # refuse persist without a permanent bucket, so the store is there.
+            # The third command loop (#114 step 6), when enabled.
             *(
-                []
-                if persist_consumer is None
-                else [
-                    run_loop(
-                        client=client,
-                        consumer=persist_consumer,
-                        group=settings.persist_consumer_group,
-                        settings=settings,
-                        handler=build_persist_handler(
-                            store=store,
-                            permanent=permanent_stores[0],
-                            # A capture is kept with captures, never in the raw
-                            # permanent store (#189).
-                            captures=captures.family,
-                            complete=build_persisted_publisher(client=client),
-                        ),
-                        reporter=build_persist_reporter(client=client),
-                        spec=PERSIST_SPEC,
-                        stop=stop,
-                    )
-                ]
+                run_loop(client=client, stop=stop, **loop.kwargs())
+                for loop in (() if persist_spec is None else persist_spec.loops)
             ),
             # The fourth command loop (#138), when enabled and the browser started.
             *(
