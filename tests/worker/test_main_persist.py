@@ -55,7 +55,7 @@ async def test_off_by_default_the_persist_stream_is_never_touched(
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
     monkeypatch.delenv("REPLICATOR_PERSIST_ENABLED", raising=False)
     get_settings.cache_clear()
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
 
     stop, labels = _loops_started(monkeypatch)
 
@@ -73,7 +73,7 @@ async def test_on_it_consumes_with_its_own_group_into_the_permanent_store(
     monkeypatch.setenv("REPLICATOR_PERSIST_ENABLED", "true")
     monkeypatch.setenv("REPLICATOR_PERMANENT_BUCKET", "a-permanent-bucket")
     get_settings.cache_clear()
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     permanent = LocalBlobStore(tmp_path / "permanent")
     monkeypatch.setattr("src.worker.main.build_permanent_stores", lambda settings: (permanent,))
     captured: dict = {}

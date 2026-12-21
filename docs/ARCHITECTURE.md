@@ -34,7 +34,9 @@ app; `src/core/` holds config, logging, and the consume path's failure vocabular
 
 ```
 src/worker/     — Bus consumer; the primary process
-src/worker/main.py   — Entry point: client lifetime, consumer group, signals, backend selection
+src/worker/main.py   — Entry point and composition root: boot order, backend selection, signals, supervision; one `AsyncExitStack` closes all it opened, in reverse (#399)
+src/worker/wiring.py — What a kind's wiring hands run(): `Shared` (one of each per worker), `LoopSpec` (its loops and `worker ready` fields), `close_logged` (#399)
+src/worker/consumers.py — Each group's consumer and the name it registers under (#77, #370)
 src/worker/loop.py   — The consume path: poll → dispatch → ack, DLQ, dedupe, recovery; one loop per command stream, parameterized by CommandSpec
 src/worker/handler.py — The byte path behind the Handler seam: fetch → fingerprint → store → publish
 src/worker/headers.py — The request-header rules: names, values, the refused set, the count and byte bounds; shared by the handler's `headers` guards and the fetch credential table (#11, #216)
@@ -70,6 +72,7 @@ src/worker/media_youtube.py — yt-dlp in a killable subprocess, every connectio
 src/worker/media_tools.py — ffmpeg / ffprobe: the analysis-audio/1 recipe, the remux and stream-copy plans, tool versions
 src/worker/media_store.py — ChunkedWriter (create-if-absent, chunked, stop-aware) and the Gate B seed index
 src/worker/media_reporter.py — media_stored / media_failed on content.artifacts
+src/worker/media_wiring.py — Media's wiring (#399): the boot reap and the slot clamp before the broker (#370, #371), then the client, fetcher, Gate B seams and one handler for every slot
 src/worker/checkout.py — Is this checkout main's code? Asked before a write identity is built (#52)
 src/core/logging.py  — build_json_formatter() + ColorMessageFilter + configure_logging() + get_logger()
 src/core/log_config.json — uvicorn --log-config; routes uvicorn's own loggers through that formatter

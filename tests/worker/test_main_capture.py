@@ -24,7 +24,7 @@ def _short_policy_poll(monkeypatch, tmp_path, fake_redis):
     monkeypatch.setenv("REPLICATOR_READ_BLOCK_MS", "50")
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
     get_settings.cache_clear()
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
 
 
 class FakeRenderer:

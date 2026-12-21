@@ -218,7 +218,7 @@ async def test_run_replays_the_named_policy_stream_into_the_byte_path(
     # wiring (#175 CR 4).
     monkeypatch.setenv("REPLICATOR_MIN_HOST_INTERVAL_SECONDS", "1.0")
     get_settings.cache_clear()
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: real_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: real_redis)
     await publish(real_redis, policy_topic, "slow.test", 30.0)
 
     seen = {}

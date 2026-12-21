@@ -40,8 +40,8 @@ from co_core.pure.models.changes import ContentFetchCommand
 from redis.asyncio import Redis
 
 from src.core.config import Settings, get_settings
+from src.worker.consumers import build_consumer
 from src.worker.loop import FETCH_SPEC, retry_at_boot, run_loop
-from src.worker.main import build_consumer
 from tests.worker.conftest import GROUP, TOPIC, collected_reports, make_command, noop_handler
 
 pytestmark = pytest.mark.integration

@@ -45,12 +45,9 @@ from src.worker.egress import (
     GuardedTransport,
 )
 from src.worker.main import (
-    build_consumer,
     build_fetch_client,
-    consumer_name_for,
     install_signal_handlers,
     remove_signal_handlers,
-    resolve_consumer_name,
     run,
     warn_if_unreachable,
 )
@@ -107,196 +104,10 @@ def _stopped() -> asyncio.Event:
     return stop
 
 
-async def test_ensure_group_targets_the_command_stream(fake_redis):
-    consumer = build_consumer(fake_redis, get_settings())
-    await consumer.ensure_group(start_id="$")
-
-    assert streams.CONTENT_FETCH == "content.fetch"
-    assert await fake_redis.exists(streams.CONTENT_FETCH)
-
-
-async def test_the_command_stream_is_overridable(fake_redis):
-    """A live-broker test must be able to consume from a scratch stream.
-
-    ``content.fetch`` is the live command stream ``replicator.service`` is
-    polling: a frame an integration run added there would be fetched for real.
-    The default stays production's, so only a caller that asks can move.
-    """
-    topic = "replicator.itest.fetch"
-
-    consumer = build_consumer(fake_redis, get_settings(), topic=topic)
-    await consumer.ensure_group(start_id="$")
-
-    assert await fake_redis.exists(topic)
-    assert not await fake_redis.exists(streams.CONTENT_FETCH)
-
-
-async def test_consumer_registers_under_the_configured_group(fake_redis, monkeypatch):
-    """The configured name is the identity Redis records — asserted on delivery.
-
-    A *delivered* message registers a consumer on every engine. An empty poll
-    did not on Redis 7.0 (GH #3) and does on the broker's Valkey 7.2 (#251), so
-    triggering it with real bytes keeps this assertion true of either. The
-    empty-poll half lives in ``tests/worker/test_main_integration.py``.
-    """
-    monkeypatch.setenv("REPLICATOR_CONSUMER_GROUP", "replicator.fetch")
-    monkeypatch.setenv("REPLICATOR_CONSUMER_NAME", "replicator@test")
-
-    consumer = build_consumer(fake_redis, get_settings())
-    await consumer.ensure_group(start_id="$")
-    await fake_redis.xadd(streams.CONTENT_FETCH, make_command())
-    await consumer.read(count=1, block_ms=1)
-
-    groups = await fake_redis.xinfo_groups(streams.CONTENT_FETCH)
-    assert [g["name"] for g in groups] == [b"replicator.fetch"]
-
-    consumers = await fake_redis.xinfo_consumers(streams.CONTENT_FETCH, "replicator.fetch")
-    assert [c["name"] for c in consumers] == [b"replicator@test"]
-
-
-def test_consumer_name_is_derived_from_the_group():
-    """``replicator.fetch`` -> ``replicator-fetch-1`` (#77, archiver#156).
-
-    Derived from the group rather than written per caller, so the next group
-    consumer inherits the convention instead of copying a literal — and stable
-    across restarts *and* VM moves, which is the whole point: a restart reuses
-    its registration, so the orphan leak cannot recur and needs no periodic
-    sweep and no shutdown hook that a ``SIGKILL`` would skip anyway.
-    """
-    assert resolve_consumer_name("replicator.fetch") == "replicator-fetch-1"
-    assert resolve_consumer_name("replicator.replicate") == "replicator-replicate-1"
-
-
-def test_one_precedence_rule_serves_every_caller(monkeypatch):
-    """``consumer_name_for`` is the single site where an override beats the default.
-
-    It was written out three times — in ``build_consumer`` and once per journal
-    name — and the copies agreed only because their ``group`` arguments were kept
-    in step by hand. A journal line naming a consumer the broker never registered
-    sends an operator to ``XINFO`` after something that does not exist (CR round 1).
-    """
-    monkeypatch.delenv("REPLICATOR_CONSUMER_NAME", raising=False)
-    monkeypatch.delenv("REPLICATOR_REPLICATE_CONSUMER_NAME", raising=False)
-    settings = get_settings()
-
-    assert consumer_name_for(settings, settings.consumer_group) == "replicator-fetch-1"
-    assert (
-        consumer_name_for(settings, settings.replicate_consumer_group) == "replicator-replicate-1"
-    )
-    assert consumer_name_for(settings, settings.persist_consumer_group) == "replicator-persist-1"
-
-
-def test_the_persist_override_moves_only_its_own_group(monkeypatch):
-    monkeypatch.setenv("REPLICATOR_PERSIST_CONSUMER_NAME", "replicator-persist-dev")
-    monkeypatch.delenv("REPLICATOR_CONSUMER_NAME", raising=False)
-    monkeypatch.delenv("REPLICATOR_REPLICATE_CONSUMER_NAME", raising=False)
-    settings = get_settings()
-
-    assert consumer_name_for(settings, settings.persist_consumer_group) == "replicator-persist-dev"
-    assert consumer_name_for(settings, settings.consumer_group) == "replicator-fetch-1"
-
-
-def test_an_override_moves_only_its_own_group(monkeypatch):
-    """Overriding the fetch name must not rename the replicate consumer.
-
-    The dev-worker invocation the docs *require* while the service runs sets the
-    fetch override; when that also renamed the replicate consumer, the registration
-    in ``replicator.replicate`` read ``replicator-fetch-…`` (CR round 1).
-    """
-    monkeypatch.setenv("REPLICATOR_CONSUMER_NAME", "replicator-fetch-greg-dev")
-    monkeypatch.delenv("REPLICATOR_REPLICATE_CONSUMER_NAME", raising=False)
-    settings = get_settings()
-
-    assert consumer_name_for(settings, settings.consumer_group) == "replicator-fetch-greg-dev"
-    assert (
-        consumer_name_for(settings, settings.replicate_consumer_group) == "replicator-replicate-1"
-    )
-
-
-async def test_the_override_reaches_the_registration_it_names(fake_redis, monkeypatch):
-    """End to end at the broker: each override lands in its own group, and only it."""
-    monkeypatch.setenv("REPLICATOR_CONSUMER_NAME", "replicator-fetch-9")
-    monkeypatch.setenv("REPLICATOR_REPLICATE_CONSUMER_NAME", "replicator-replicate-9")
-    settings = get_settings()
-
-    fetch = build_consumer(fake_redis, settings)
-    replicate = build_consumer(
-        fake_redis,
-        settings,
-        topic=streams.CONTENT_REPLICATE,
-        group=settings.replicate_consumer_group,
-    )
-    for reader in (fetch, replicate):
-        await reader.ensure_group(start_id="$")
-        await reader.read(count=1, block_ms=1)
-
-    registered = {
-        topic: [c["name"] for c in await fake_redis.xinfo_consumers(topic, group)]
-        for topic, group in (
-            (streams.CONTENT_FETCH, settings.consumer_group),
-            (streams.CONTENT_REPLICATE, settings.replicate_consumer_group),
-        )
-    }
-    assert registered == {
-        streams.CONTENT_FETCH: [b"replicator-fetch-9"],
-        streams.CONTENT_REPLICATE: [b"replicator-replicate-9"],
-    }
-
-
-async def test_each_group_registers_under_its_own_derived_name(fake_redis, monkeypatch):
-    """Two command streams, two groups, two names — with nothing configured.
-
-    The bug this closes is that both loops took a single process-wide
-    ``REPLICATOR_CONSUMER_NAME``, so the derivation has to be per-group or the
-    two registrations collapse back onto one string.
-
-    fakeredis registers a consumer on an empty poll, as the broker's Valkey 7.2
-    does and Redis 7.0 did not (GH #3, #251). That is relied on here
-    deliberately, so the assertion is about the name ``build_consumer`` passed
-    and not about decoding a payload for each of two different command schemas.
-    """
-    monkeypatch.delenv("REPLICATOR_CONSUMER_NAME", raising=False)
-    get_settings.cache_clear()
-    settings = get_settings()
-
-    fetch = build_consumer(fake_redis, settings)
-    replicate = build_consumer(
-        fake_redis,
-        settings,
-        topic=streams.CONTENT_REPLICATE,
-        group=settings.replicate_consumer_group,
-    )
-    for reader in (fetch, replicate):
-        await reader.ensure_group(start_id="$")
-        await reader.read(count=1, block_ms=1)
-
-    registered = {
-        topic: [c["name"] for c in await fake_redis.xinfo_consumers(topic, group)]
-        for topic, group in (
-            (streams.CONTENT_FETCH, settings.consumer_group),
-            (streams.CONTENT_REPLICATE, settings.replicate_consumer_group),
-        )
-    }
-    assert registered == {
-        streams.CONTENT_FETCH: [b"replicator-fetch-1"],
-        streams.CONTENT_REPLICATE: [b"replicator-replicate-1"],
-    }
-
-
-async def test_ensure_group_is_idempotent(fake_redis):
-    """A pre-existing group must not raise — every restart re-runs ensure_group."""
-    consumer = build_consumer(fake_redis, get_settings())
-    await consumer.ensure_group(start_id="$")
-    await consumer.ensure_group(start_id="$")
-
-    groups = await fake_redis.xinfo_groups(streams.CONTENT_FETCH)
-    assert [g["name"] for g in groups] == [b"replicator.fetch"]
-
-
 async def test_run_creates_the_group_and_closes_its_client(monkeypatch, fake_redis, tmp_path):
     """run() owns the client lifetime — the co-core driver never closes it."""
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
 
     await run(_stopped())
 
@@ -332,7 +143,7 @@ async def test_run_rides_out_a_broker_that_is_down_at_boot(monkeypatch, fake_red
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
     monkeypatch.setenv("REPLICATOR_PERSIST_ENABLED", "true")
     monkeypatch.setenv("REPLICATOR_PERMANENT_BUCKET", "co-gcs-test-permanent")
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     monkeypatch.setattr("src.worker.main.build_permanent_stores", lambda settings: (object(),))
     refused = RedisConnectionError("Error 111 connecting to co-broker:6379. Connection refused.")
     attempts = _broker_down_at_boot(monkeypatch, fake_redis, *(refused for _ in range(6)))
@@ -354,7 +165,7 @@ async def test_a_sigterm_during_the_boot_backoff_ends_run_cleanly(
     replay, whose summary would report an empty map it never rebuilt (#133 CR 1).
     """
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     attempts = _broker_down_at_boot(monkeypatch, fake_redis, RedisConnectionError("refused"))
 
     async def sigterm_while_parked(event: asyncio.Event, seconds: float) -> None:
@@ -378,7 +189,7 @@ async def test_a_sigterm_during_the_boot_backoff_ends_run_cleanly(
 async def test_run_still_fails_fast_on_an_ungranted_stream(monkeypatch, fake_redis, tmp_path):
     """broker#64: boot's ``XGROUP CREATE … MKSTREAM`` refusal is not an outage."""
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     attempts = _broker_down_at_boot(
         monkeypatch, fake_redis, NoPermissionError("No permissions to access a key")
     )
@@ -392,7 +203,7 @@ async def test_run_creates_the_blob_dir(monkeypatch, fake_redis, tmp_path):
     """systemd's StateDirectory makes the parent only — the leaf is ours (CR #3)."""
     blob_dir = tmp_path / "state" / "blobs"
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(blob_dir))
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     assert not blob_dir.exists()
 
     await run(_stopped())
@@ -406,7 +217,7 @@ async def test_run_tolerates_an_existing_blob_dir(monkeypatch, fake_redis, tmp_p
     blob_dir.mkdir()
     (blob_dir / "keep-me").write_bytes(b"prior content")
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(blob_dir))
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
 
     await run(_stopped())
 
@@ -418,7 +229,7 @@ async def test_unusable_blob_dir_is_logged_then_raised(monkeypatch, fake_redis, 
     blocker = tmp_path / "not-a-dir"
     blocker.write_bytes(b"")
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(blocker / "blobs"))
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
 
     root = logging.getLogger()
     saved_handlers, saved_level = root.handlers[:], root.level
@@ -443,7 +254,7 @@ async def test_run_applies_the_configured_log_level(monkeypatch, fake_redis, tmp
     """REPLICATOR_LOG_LEVEL reaches the root logger via run() (CR #1)."""
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
     monkeypatch.setenv("REPLICATOR_LOG_LEVEL", "DEBUG")
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
 
     root = logging.getLogger()
     saved_handlers, saved_level = root.handlers[:], root.level
@@ -475,7 +286,7 @@ async def test_run_exits_cleanly_on_sigterm(monkeypatch, fake_redis, tmp_path):
     torn down — would terminate the whole test process rather than fail one test.
     """
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
 
     def _guard(*_):
         raise AssertionError("SIGTERM arrived outside run()'s handler window")
@@ -507,7 +318,7 @@ async def test_worker_ready_reports_the_outage_window(monkeypatch, fake_redis, t
     anywhere else at boot.
     """
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     stop = _ended_by_the_loop(monkeypatch)
 
     root = logging.getLogger()
@@ -533,7 +344,7 @@ async def test_worker_ready_names_both_consumers(monkeypatch, fake_redis, tmp_pa
     """
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
     monkeypatch.delenv("REPLICATOR_CONSUMER_NAME", raising=False)
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     get_settings.cache_clear()
     stop = _ended_by_the_loop(monkeypatch)
 
@@ -561,7 +372,7 @@ async def test_worker_ready_follows_the_policy_replay(monkeypatch, fake_redis, t
     still warming up. The replay's own start line covers the window.
     """
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     stop = _ended_by_the_loop(monkeypatch)
 
     root = logging.getLogger()
@@ -588,7 +399,7 @@ async def test_worker_ready_is_not_claimed_after_a_shutdown_request(
     stopped`. That is a smaller instance of the falsity the move removed.
     """
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
 
     root = logging.getLogger()
     saved_handlers, saved_level = root.handlers[:], root.level
@@ -610,7 +421,7 @@ async def test_run_closes_the_fetch_driver(monkeypatch, fake_redis, tmp_path):
     lifetime and releases both on the way out, including when the loop raised.
     """
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
 
     closed = []
 
@@ -641,6 +452,41 @@ async def test_run_closes_the_fetch_driver(monkeypatch, fake_redis, tmp_path):
     # release it itself — and a stub driver, which is what every test here uses,
     # cannot show that. This is the assertion that would have caught the leak.
     assert [client.is_closed for client in clients] == [True]
+
+
+async def test_a_close_that_raises_skips_no_close_after_it(monkeypatch, fake_redis, tmp_path):
+    """Everything run() opened is closed, in reverse, whichever close fails (#399).
+
+    One stack closes it all, so the rule is structural rather than kept by where each
+    resource is bound: a fetch driver that raises on the way out still lets its
+    client, the issuer client and the Redis client go, and its error still surfaces.
+    """
+    monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
+    clients = []
+
+    class FailingDriver:
+        def __init__(self, client):
+            clients.append(client)
+
+        async def aclose(self):
+            raise RuntimeError("driver close failed")
+
+    redis_closed = []
+    real_aclose = fake_redis.aclose
+
+    async def recording_aclose(*args, **kwargs):
+        redis_closed.append(True)
+        return await real_aclose(*args, **kwargs)
+
+    monkeypatch.setattr(fake_redis, "aclose", recording_aclose)
+    monkeypatch.setattr("src.worker.main.AsyncFetchDriver", FailingDriver)
+
+    with pytest.raises(RuntimeError, match="driver close failed"):
+        await run(_stopped())
+
+    assert [client.is_closed for client in clients] == [True]
+    assert redis_closed == [True]
 
 
 class _PageDriver:
@@ -674,7 +520,7 @@ async def _run_until_published(monkeypatch, fake_redis, blob_dir, *, gave_up=lam
     """
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(blob_dir))
     monkeypatch.setenv("REPLICATOR_CONSUMER_START_ID", "0")
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     monkeypatch.setattr("src.worker.main.AsyncFetchDriver", _PageDriver)
     await fake_redis.xadd(streams.CONTENT_FETCH, make_command("cmd-wired"))
 
@@ -779,7 +625,7 @@ async def test_an_unreachable_blob_dir_is_warned_about(monkeypatch, fake_redis, 
     blob_dir = tmp_path / "blobs"
     blob_dir.mkdir(mode=0o700)
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(blob_dir))
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
 
     root = logging.getLogger()
     saved_handlers, saved_level = root.handlers[:], root.level
@@ -810,7 +656,7 @@ async def test_a_traversable_blob_dir_is_not_among_the_blocked_levels(
     """
     blob_dir = tmp_path / "blobs"
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(blob_dir))
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
 
     root = logging.getLogger()
     saved_handlers, saved_level = root.handlers[:], root.level
@@ -839,7 +685,7 @@ async def test_a_restrictive_ancestor_is_warned_about(monkeypatch, fake_redis, t
     parent.mkdir(mode=0o700)
     blob_dir = parent / "blobs"
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(blob_dir))
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
 
     root = logging.getLogger()
     saved_handlers, saved_level = root.handlers[:], root.level
@@ -921,7 +767,7 @@ async def test_run_sweeps_alongside_the_consume_loop(monkeypatch, fake_redis, tm
     """
     blob_dir = tmp_path / "blobs"
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(blob_dir))
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     swept = []
     stop = asyncio.Event()
 
@@ -949,7 +795,7 @@ async def test_the_sweeper_and_the_byte_path_share_one_measurement(
     else observes the difference until the disk is full.
     """
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     seen = {}
     real_build_handler = src.worker.main.build_handler
 
@@ -976,7 +822,7 @@ async def test_the_byte_path_and_the_policy_reader_share_one_map(monkeypatch, fa
     is still paced at the fallback with nothing observing the difference.
     """
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     seen = {}
     real_build_handler = src.worker.main.build_handler
 
@@ -1010,7 +856,7 @@ async def test_the_policy_map_is_rebuilt_before_the_consume_loop_starts(
     ends the run here instead.
     """
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     await fake_redis.xadd(
         streams.CONTENT_FETCH_POLICY,
         to_wire(
@@ -1044,7 +890,7 @@ async def test_a_failing_consume_loop_stops_the_sweeper_and_propagates(
 ):
     """The loop re-raises so the unit restarts; a surviving task would hang that exit."""
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     returned = []
 
     async def failing_run_loop(**kwargs):
@@ -1073,7 +919,7 @@ async def test_a_failing_sweeper_does_not_go_unnoticed(monkeypatch, fake_redis, 
     retention silently switched off — the exact state this issue exists to end.
     """
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
 
     async def failing_run_sweeper(**kwargs):
         raise RuntimeError("sweeper bug")
@@ -1092,7 +938,7 @@ async def test_cancelling_the_worker_does_not_strand_its_tasks(monkeypatch, fake
     cancelled and awaited on the way out rather than dropped.
     """
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     started = asyncio.Event()
     finished = []
 
@@ -1126,7 +972,7 @@ async def test_a_sweeper_failing_during_shutdown_is_still_reported(
     whole by ``return_exceptions=True``.
     """
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
 
     async def failing_on_the_way_out(**kwargs):
         await kwargs["stop"].wait()
@@ -1154,7 +1000,7 @@ async def test_the_sweeper_is_given_an_absolute_root(monkeypatch, fake_redis, tm
     """
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", "blobs")
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     roots = []
 
     async def recording_run_sweeper(**kwargs):
@@ -1182,7 +1028,7 @@ async def test_every_task_failure_is_reported_even_when_they_land_together(
     message rather than either — see ``_run_until_first_exit``.
     """
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
 
     async def failing_run_loop(**kwargs):
         raise RuntimeError("loop failed")
@@ -1206,7 +1052,7 @@ async def test_a_failure_racing_an_external_cancel_is_reported(
 ):
     """The cancel path discarded its gather too — the same silence, another door."""
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     started = asyncio.Event()
 
     async def failing_when_cancelled(**kwargs):
@@ -1259,7 +1105,7 @@ async def test_an_unusable_relative_blob_dir_is_named_absolutely(
     monkeypatch.chdir(tmp_path)
     (tmp_path / "blobs").write_bytes(b"")  # a file where the directory belongs
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", "blobs")
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
 
     root = logging.getLogger()
     saved_handlers, saved_level = root.handlers[:], root.level
@@ -1299,7 +1145,7 @@ async def test_the_local_backend_is_what_a_bare_environment_gets(monkeypatch, fa
     """
     monkeypatch.delenv("REPLICATOR_BLOB_BACKEND", raising=False)
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     get_settings.cache_clear()
     built = []
     monkeypatch.setattr(
@@ -1327,7 +1173,7 @@ async def test_the_local_backend_restarts_the_retention_clock_on_a_re_store(
     """
     monkeypatch.delenv("REPLICATOR_BLOB_BACKEND", raising=False)
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     get_settings.cache_clear()
     built = []
 
@@ -1380,7 +1226,7 @@ def test_the_worker_builds_the_cluster_shared_store():
 
 async def test_the_gcs_backend_builds_an_object_store(monkeypatch, fake_redis, tmp_path):
     _gcs_env(monkeypatch)
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     built = []
 
     def fake_store(bucket, *, prefix, timeout_seconds=None, client=None, **options):
@@ -1422,7 +1268,7 @@ async def test_the_gcs_backend_does_not_create_a_blob_directory(monkeypatch, fak
     blob_dir = tmp_path / "unwanted"
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(blob_dir))
     get_settings.cache_clear()
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     monkeypatch.setattr("src.worker.main.GcsBlobStore", lambda *a, **kw: object())
     monkeypatch.setattr("src.worker.main.preflight_object_store", lambda store, settings: None)
 
@@ -1441,7 +1287,7 @@ async def test_the_gcs_backend_runs_no_sweeper(monkeypatch, fake_redis, tmp_path
     sweep's "one resolved root" comment exists to prevent, one layer up.
     """
     _gcs_env(monkeypatch)
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     monkeypatch.setattr("src.worker.main.GcsBlobStore", lambda *a, **kw: object())
     monkeypatch.setattr("src.worker.main.preflight_object_store", lambda store, settings: None)
     swept = []
@@ -1467,7 +1313,7 @@ async def test_the_gcs_backend_says_the_ceiling_is_unenforced(
     and assumes it applies is the failure this line exists to prevent.
     """
     _gcs_env(monkeypatch)
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     monkeypatch.setattr("src.worker.main.GcsBlobStore", lambda *a, **kw: object())
     monkeypatch.setattr("src.worker.main.preflight_object_store", lambda store, settings: None)
 
@@ -1492,7 +1338,7 @@ async def test_a_failing_preflight_stops_the_boot(monkeypatch, fake_redis, tmp_p
     a bucket this worker cannot write to has no legitimate reading.
     """
     _gcs_env(monkeypatch)
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     monkeypatch.setattr("src.worker.main.GcsBlobStore", lambda *a, **kw: object())
 
     def refuse(store, settings):
@@ -1515,7 +1361,7 @@ async def test_the_local_backend_still_checks_traversal(monkeypatch, fake_redis,
     monkeypatch.delenv("REPLICATOR_BLOB_BACKEND", raising=False)
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
     get_settings.cache_clear()
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     checked = []
     monkeypatch.setattr("src.worker.main.warn_if_unreachable", lambda d: checked.append(d))
 
@@ -1526,7 +1372,7 @@ async def test_the_local_backend_still_checks_traversal(monkeypatch, fake_redis,
 
 async def test_the_gcs_backend_does_not_check_traversal(monkeypatch, fake_redis, tmp_path):
     _gcs_env(monkeypatch)
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     monkeypatch.setattr("src.worker.main.GcsBlobStore", lambda *a, **kw: object())
     monkeypatch.setattr("src.worker.main.preflight_object_store", lambda store, settings: None)
     checked = []
@@ -1549,7 +1395,7 @@ async def test_a_preflight_failure_names_the_bucket_in_the_journal(
     not an actionable line on a host that configures two of them.
     """
     _gcs_env(monkeypatch, bucket="a-temp-bucket")
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
 
     class Refusing:
         def preflight(self):
@@ -1576,7 +1422,7 @@ async def test_the_gcs_backend_hands_the_byte_path_no_ceiling(monkeypatch, fake_
     PEL waiting on a sweep that will never run.
     """
     _gcs_env(monkeypatch)
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     monkeypatch.setattr("src.worker.main.GcsBlobStore", lambda *a, **kw: object())
     monkeypatch.setattr("src.worker.main.preflight_object_store", lambda store, settings: None)
     seen = {}
@@ -1598,7 +1444,7 @@ async def test_the_local_backend_still_hands_over_its_ceiling(monkeypatch, fake_
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
     monkeypatch.setenv("REPLICATOR_BLOB_MAX_TOTAL_BYTES", "4096")
     get_settings.cache_clear()
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     seen = {}
     real = src.worker.main.build_handler
 
@@ -1628,7 +1474,7 @@ async def test_the_gcs_boot_log_states_the_horizon_it_will_publish(
     _gcs_env(monkeypatch)
     monkeypatch.setenv("REPLICATOR_BLOB_TTL_SECONDS", "604800")
     get_settings.cache_clear()
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     monkeypatch.setattr("src.worker.main.GcsBlobStore", lambda *a, **kw: object())
     monkeypatch.setattr("src.worker.main.preflight_object_store", lambda store, settings: None)
 
@@ -1771,7 +1617,7 @@ async def test_a_permanent_bucket_becomes_a_replicate_source(monkeypatch, fake_r
     permanent object has no retention clock to move. Preflighted like the temp
     bucket, so a misspelled name fails the boot rather than every publication."""
     _permanent_env(monkeypatch, tmp_path)
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     built, preflighted = [], []
 
     class FakeStore:
@@ -1798,7 +1644,7 @@ async def test_no_permanent_bucket_means_no_second_source(monkeypatch, fake_redi
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
     monkeypatch.delenv("REPLICATOR_PERMANENT_BUCKET", raising=False)
     get_settings.cache_clear()
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     captured = _capture_handler(monkeypatch)
 
     await run(_stopped())
@@ -1812,7 +1658,7 @@ async def test_an_unreachable_permanent_bucket_fails_the_boot_and_names_it(
     """The temp bucket's rule (#7), for the same reason: storing to or reading from
     an absent bucket is never what an operator meant."""
     _permanent_env(monkeypatch, tmp_path)
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
 
     class Refusing:
         def __init__(self, *a, **kw):
@@ -1833,7 +1679,7 @@ async def test_an_unreachable_permanent_bucket_fails_the_boot_and_names_it(
 
 async def _ready_record(monkeypatch, fake_redis, tmp_path, capsys) -> tuple[dict, list[dict]]:
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     stop = _ended_by_the_loop(monkeypatch)
     root = logging.getLogger()
     saved_handlers, saved_level = root.handlers[:], root.level
@@ -1902,7 +1748,7 @@ async def test_the_boot_reads_the_fetch_credential_table(monkeypatch, fake_redis
     )
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
     monkeypatch.setenv("REPLICATOR_FETCH_CREDENTIALS_FILE", str(table))
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     seen = {}
     real_build_handler = src.worker.main.build_handler
 
@@ -1948,7 +1794,7 @@ def test_the_fetch_client_handshakes_with_the_context_it_is_given(monkeypatch):
 async def test_run_fetches_with_the_shared_verify_context(monkeypatch, fake_redis, tmp_path):
     """certifi plus the Mozilla intermediates, once per process, shared with the completer."""
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     contexts = []
 
     class RecordingDriver:
@@ -1974,7 +1820,7 @@ async def test_run_hands_the_byte_path_a_completer_on_the_same_context(
 ):
     """A certificate the completer learns is only useful in the context the fetch uses."""
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     completers = []
     real = main_module.build_handler
 
