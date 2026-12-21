@@ -18,6 +18,7 @@ import json
 import pytest
 
 import src.worker.main
+import src.worker.replicate_wiring
 from src.core.config import get_settings
 from src.worker.aliases import AliasBinding, AliasTable
 from src.worker.main import build_writers, run
@@ -69,13 +70,13 @@ def wired(monkeypatch, fake_redis, tmp_path):
     monkeypatch.setattr("src.worker.main.AsyncGcsDriver", StubDriver)
 
     captured: dict = {}
-    real = src.worker.main.build_replicate_handler
+    real = src.worker.replicate_wiring.build_replicate_handler
 
     def capture(**kwargs):
         captured.update(kwargs)
         return real(**kwargs)
 
-    monkeypatch.setattr("src.worker.main.build_replicate_handler", capture)
+    monkeypatch.setattr("src.worker.replicate_wiring.build_replicate_handler", capture)
     return captured
 
 
