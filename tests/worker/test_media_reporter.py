@@ -206,3 +206,61 @@ def test_the_spec_names_the_media_stream_and_its_own_dedupe_segment():
         attempts=2,
         detail="d",
     )
+
+
+# kept_uri (#388): carried on every kept output, stored or not, through the strict Emit.
+
+KEPT = f"gs://co-gcs-example-permanent/blobs/{MP3}.bin"
+
+
+async def test_a_stored_kept_output_carries_its_permanent_copy(fake_redis):
+    """Without the pass-through, the Emit defaults kept_uri to null and the field is dropped."""
+    outcome = MediaOutcome(
+        tools=TOOLS,
+        fetched=[_fetched()],
+        outputs=[
+            OutputResult(
+                output="audio_rendition",
+                status="stored",
+                content_fingerprint=MP3,
+                uri="gs://b/k",
+                public_url="https://storage.googleapis.com/b/k",
+                media_type="audio/mpeg",
+                size_bytes=1234,
+                source_sha256=MP3,
+                method="fetched",
+                kept_uri=KEPT,
+            ),
+            _stored("analysis-audio/1", OGG, method="encoded"),
+        ],
+    )
+
+    await build_media_publisher(client=fake_redis, artifacts_topic=ARTIFACTS)(_command(), outcome)
+
+    (fact,) = await facts_on(fake_redis, ARTIFACTS)
+    assert isinstance(fact, MediaStoredEvent)
+    assert [o.kept_uri for o in fact.outputs] == [KEPT, None]
+
+
+async def test_a_failed_destination_copy_still_names_its_kept_copy_on_media_failed(fake_redis):
+    """The bytes are kept either way; an issuer reading kept_uri only on stored loses them."""
+    outcome = MediaOutcome(
+        tools=TOOLS,
+        fetched=[_fetched()],
+        outputs=[
+            OutputResult(
+                output="audio_rendition",
+                status="failed",
+                reason=MediaReason.PROVIDER_DISABLED,
+                detail="refused (403)",
+                kept_uri=KEPT,
+            ),
+        ],
+    )
+
+    await build_media_publisher(client=fake_redis, artifacts_topic=ARTIFACTS)(_command(), outcome)
+
+    (fact,) = await facts_on(fake_redis, ARTIFACTS)
+    assert isinstance(fact, MediaFailedEvent)
+    assert fact.outputs[0].kept_uri == KEPT
+    assert fact.outputs[0].content_fingerprint is None

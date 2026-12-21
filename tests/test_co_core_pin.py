@@ -80,3 +80,20 @@ def test_the_floor_carries_the_fetch_wait():
     assert floor, the_pin()
     assert tuple(map(int, floor.groups())) >= (0, 54, 2), the_pin()
     assert "wait" in ContentFetchCommand.model_fields
+
+
+def test_the_floor_carries_the_kept_originals():
+    """0.54.12 adds the media keep-originals fields (cannobserv#884), which #388 honours.
+
+    **A silent floor**, like 0.54.2's: under ``extra="ignore"`` an older wheel decodes a
+    command and drops ``keep_originals``, so nothing is kept, and an output's
+    ``kept_uri`` would be dropped on the way out. The issuer would be told nothing was
+    kept while it asked for a copy. The floor is what makes that skew unreachable.
+    """
+    from co_core.pure.models.changes import ContentMediaCommand, MediaOutputResult
+
+    floor = re.fullmatch(r">=(\d+)\.(\d+)\.(\d+),<.*", the_pin())
+    assert floor, the_pin()
+    assert tuple(map(int, floor.groups())) >= (0, 54, 12), the_pin()
+    assert {"keep_originals", "kept_storage_class"} <= set(ContentMediaCommand.model_fields)
+    assert "kept_uri" in MediaOutputResult.model_fields

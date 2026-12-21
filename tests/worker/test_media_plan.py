@@ -12,7 +12,9 @@ from src.worker.media_plan import (
     Drive,
     Http,
     Invintus,
+    Keep,
     YouTube,
+    check_keep,
     check_outputs,
     classify_source,
 )
@@ -206,3 +208,36 @@ def test_a_drive_url_is_drive(url):
 )
 def test_a_url_that_is_not_http_with_a_host_is_not_fetchable(url):
     _refused(lambda: classify_source(url), MediaReason.NOT_FETCHABLE)
+
+
+# Keeping the originals (#388): the issuer's opt-in, refused before any request when malformed.
+
+
+def _keeping(keep, storage_class=None):
+    return _command([ANALYSIS], destination=False).model_copy(
+        update={"keep_originals": keep, "kept_storage_class": storage_class}
+    )
+
+
+def test_without_the_opt_in_nothing_is_kept():
+    assert check_keep(_keeping(False)) is None
+
+
+def test_the_opt_in_with_no_class_keeps_at_the_bucket_default():
+    assert check_keep(_keeping(True)) == Keep(storage_class=None)
+
+
+@pytest.mark.parametrize("storage_class", ["STANDARD", "NEARLINE", "COLDLINE", "ARCHIVE"])
+def test_each_gcs_class_is_kept_as_asked(storage_class):
+    assert check_keep(_keeping(True, storage_class)) == Keep(storage_class=storage_class)
+
+
+def test_an_unknown_class_is_refused_before_any_request():
+    error = _refused(lambda: check_keep(_keeping(True, "GLACIER")))
+    assert "GLACIER" in str(error)
+
+
+def test_a_class_without_the_opt_in_is_refused():
+    """The issuer asked for a class of nothing: refused, not ignored (decision 1)."""
+    error = _refused(lambda: check_keep(_keeping(False, "COLDLINE")))
+    assert "keep_originals" in str(error)

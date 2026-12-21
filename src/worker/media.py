@@ -1,9 +1,11 @@
 """The ``content.media`` handler: fetch once, keep each output, publish one fact (#362).
 
-The shape is archiver#410's decision (§§2–7), as co-core 0.54.10 built it (#861):
+The shape is archiver#410's decision (§§2–7), as co-core 0.54.10 built it (#861), and
+0.54.12 extended it with the kept originals (#388, cannobserv#884):
 
-1. **Refuse before anything is fetched**: the outputs (``check_outputs``), then the
-   destination's alias, provider, writer and stems, then the source
+1. **Refuse before anything is fetched**: the outputs (``check_outputs``), the
+   keep-originals opt-in (``check_keep``), then the destination's alias, provider,
+   writer and stems, then the source
    (``classify_source``). Each is decided against host config or the message alone,
    so a refused command costs no request. Order is replicate's.
 2. **Fetch only what the outputs need**, into one scratch directory per command,
@@ -14,7 +16,10 @@ The shape is archiver#410's decision (§§2–7), as co-core 0.54.10 built it (#
    it, and the rest still store (§5's 14-hour example). ``full``, ``audio_track`` and
    ``audio_rendition`` go to ``<stem>-<sha256>.<ext>`` under the destination's alias;
    ``analysis-audio/1`` goes to the permanent store at ``uri_for(digest)``, adopted
-   from the Gate B cache when its source matches (§8), otherwise encoded.
+   from the Gate B cache when its source matches (§8), otherwise encoded. With
+   ``keep_originals``, a kept output is uploaded once to the permanent store at
+   ``uri_for(digest)``, then copied server-side to its destination key; the result
+   carries ``kept_uri`` whatever the copy's outcome (#388).
 4. **Store, then publish.** ``media_stored`` if any output stored, else a terminal
    ``media_failed`` carrying the outputs. Both are the handler's to publish, so the
    loop acks either way; a refusal in step 1 is the loop's ``PermanentError`` path.
@@ -34,7 +39,7 @@ import re
 import shutil
 import time
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -56,15 +61,25 @@ from src.worker.media_plan import (
     AUDIO_RENDITION,
     AUDIO_TRACK,
     FULL,
+    KEPT,
     Drive,
     Http,
     Invintus,
+    Keep,
     Source,
     YouTube,
+    check_keep,
     check_outputs,
     classify_source,
 )
-from src.worker.media_store import ChunkedWriter, Copier, SeedIndex, adopt, file_digests
+from src.worker.media_store import (
+    ChunkedWriter,
+    Copier,
+    Digests,
+    SeedIndex,
+    adopt,
+    file_digests,
+)
 from src.worker.media_tools import (
     ANALYSIS_MEDIA_TYPE,
     FfmpegPlan,
@@ -122,6 +137,9 @@ class OutputResult:
     reason: str | None = None
     detail: str | None = None
     status_code: int | None = None
+    # The permanent copy (#388), independent of ``status``: a failed destination copy
+    # still names it, because the bytes are kept either way.
+    kept_uri: str | None = None
 
 
 @dataclass(slots=True)
@@ -160,6 +178,20 @@ class Analysis:
     source_md5: Callable[[str, str], Awaitable[str | None]]
     store_key: Callable[[str], str]
     timeout_seconds: int
+
+
+@dataclass(frozen=True, slots=True)
+class Kept:
+    """The permanent bucket's own writer, for keeping the originals (#388).
+
+    Under the worker's identity, not an alias's: the permanent store is this host's.
+    ``key_for`` is the permanent store's, so a kept copy lands at ``uri_for``'s one
+    ``blobs/<sha256>.bin`` layout, where every reader of that store looks.
+    """
+
+    writer: ChunkedWriter
+    bucket: str
+    key_for: Callable[[str], str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,8 +234,14 @@ def build_media_handler(
     complete: MediaPublisher,
     stop: asyncio.Event,
     tools: Tools | None = None,
+    kept: Kept | None = None,
 ) -> MediaHandler:
-    """Wire the media path. ``writers`` is keyed by alias, as replicate's are (CR #26)."""
+    """Wire the media path. ``writers`` is keyed by alias, as replicate's are (CR #26).
+
+    ``kept`` is the permanent bucket's writer (#388), ``None`` where boot could not
+    build one: a command that asks to keep a kept output then retries, never files
+    without its copy.
+    """
     tools = tools or Tools()
     versions_cache: dict[str, str] = {}
 
@@ -226,6 +264,7 @@ def build_media_handler(
     async def handle(command: ContentMediaCommand) -> None:
         started = time.monotonic()
         outputs = check_outputs(command)
+        originals = check_keep(command)
         destination = _resolve_destination(command, aliases, writers)
         source = classify_source(command.url)
         if isinstance(source, Drive):
@@ -234,13 +273,34 @@ def build_media_handler(
                 "can't be fetched",
                 reason=MediaReason.ALIAS_UNKNOWN,
             )
+        if originals is not None and kept is None and KEPT & set(outputs):
+            # After every refusal, so a malformed command still closes; before any request.
+            raise TransientMediaError(
+                "keep_originals is set but this worker has no permanent-store writer; "
+                "boot logged why"
+            )
         # Never emptied on entry: what a stopped delivery kept is this one's head start.
         workdir = await asyncio.to_thread(
             _open_workdir, scratch_dir / _SAFE_DIR.sub("_", command.command_id)[:120]
         )
         outcome = MediaOutcome(tools=await tool_versions())
         results: dict[str, OutputResult] = {}
-        run = _Run(fetcher, tools, analysis, destination, workdir, outputs, outcome, results)
+        # Each output's permanent copy, recorded once it exists: the deadline's fill-in
+        # must still report it, copied to the destination or not (#388 decision 2).
+        kept_uris: dict[str, str] = {}
+        run = _Run(
+            fetcher,
+            tools,
+            analysis,
+            destination,
+            workdir,
+            outputs,
+            outcome,
+            results,
+            originals,
+            kept,
+            kept_uris,
+        )
         keep = False
         try:
             await _race_stop(run.go(source), stop, deadline_seconds)
@@ -264,7 +324,9 @@ def build_media_handler(
                 await asyncio.to_thread(shutil.rmtree, workdir, ignore_errors=True)
         detail = f"REPLICATOR_MEDIA_MAX_SECONDS ({deadline_seconds:g} s) passed first"
         outcome.outputs = [
-            results.get(o) or _failed(o, MediaReason.DEADLINE_EXCEEDED, detail) for o in outputs
+            results.get(o)
+            or replace(_failed(o, MediaReason.DEADLINE_EXCEEDED, detail), kept_uri=kept_uris.get(o))
+            for o in outputs
         ]
         await complete(command, outcome)
         logger.info(
@@ -392,7 +454,13 @@ class _Run:
         outputs: tuple[str, ...],
         outcome: MediaOutcome,
         results: dict[str, OutputResult],
+        keep: Keep | None = None,
+        kept: Kept | None = None,
+        kept_uris: dict[str, str] | None = None,
     ) -> None:
+        self.keep = keep
+        self.kept = kept
+        self.kept_uris = {} if kept_uris is None else kept_uris
         self.fetcher = fetcher
         self.tools = tools
         self.analysis = analysis
@@ -629,17 +697,32 @@ class _Run:
         digests = await file_digests(path)
         extension = extension_for_media_type(media_type)
         key = f"{self.destination.keys[output]}-{digests.sha256}.{extension}"
+        kept_uri: str | None = None
         try:
-            written = await self.destination.writer.write_if_absent(
-                key,
-                path,
-                content_type=media_type,
-                digests=digests,
-                session_file=path.with_name(f"{path.name}.upload.json"),
-                options=self.destination.options,
-            )
+            if self.keep is None:
+                written = await self.destination.writer.write_if_absent(
+                    key,
+                    path,
+                    content_type=media_type,
+                    digests=digests,
+                    session_file=path.with_name(f"{path.name}.upload.json"),
+                    options=self.destination.options,
+                )
+            else:
+                # Permanent first, then the destination by server-side copy (decision 3).
+                kept_name, kept_uri = await self._keep_original(path, media_type, digests)
+                self.kept_uris[output] = kept_uri
+                assert self.kept is not None
+                written = await self.destination.writer.copy_if_absent(
+                    key,
+                    source_bucket=self.kept.bucket,
+                    source_name=kept_name,
+                    content_type=media_type,
+                    digests=digests,
+                    options=self.destination.options,
+                )
         except FileFailed as exc:
-            self._set(_from_file_failure(output, exc))
+            self._set(replace(_from_file_failure(output, exc), kept_uri=kept_uri))
             return
         self._set(
             OutputResult(
@@ -652,8 +735,37 @@ class _Run:
                 size_bytes=digests.size,
                 source_sha256=source.sha256,
                 method=method,
+                kept_uri=kept_uri,
             )
         )
+
+    async def _keep_original(
+        self, path: Path, media_type: str, digests: Digests
+    ) -> tuple[str, str]:
+        """The output in the permanent store at ``key_for(sha256)``: its key and its URI.
+
+        Our own store, so any failure here is transient (decision 5): the command
+        retries after the reclaim idle, and nothing is filed without its kept copy.
+        Uploaded once, resumably, under its own session file beside the destination's.
+        """
+        assert self.keep is not None and self.kept is not None
+        name = self.kept.key_for(digests.sha256)
+        try:
+            written = await self.kept.writer.write_if_absent(
+                name,
+                path,
+                content_type=media_type,
+                digests=digests,
+                session_file=path.with_name(f"{path.name}.kept.upload.json"),
+                options={"storage_class": self.keep.storage_class},
+            )
+        except TransientMediaError:
+            raise
+        except Exception as exc:
+            raise TransientMediaError(
+                f"the permanent store refused a kept original: {type(exc).__name__}: {exc}"
+            ) from exc
+        return name, written.uri
 
     async def _store_analysis(self, source: Fetched) -> None:
         a = self.analysis

@@ -123,3 +123,81 @@ async def test_a_refused_object_option_closes_the_output_at_the_session(gcs_blob
     finally:
         if (blob := bucket.get_blob(name)) is not None:
             blob.delete()
+
+
+async def test_a_kept_original_is_copied_server_side_with_its_own_class(
+    gcs_permanent_bucket, gcs_blob_bucket, tmp_path
+):
+    """#388 decision 4 against the service: rewrite, ``ifGenerationMatch=0``, per-object class.
+
+    The original lands in the permanent twin under the issuer's class; the copy takes
+    the destination's class, type and stamp, never the source's. The second copy is
+    the 412 that reads as already there; other bytes at the name are a conflict.
+    """
+    path = tmp_path / "media.bin"
+    path.write_bytes(uuid.uuid4().bytes * 64)
+    digests = await file_digests(path)
+    gcs = storage.Client()
+    permanent, destination = gcs.bucket(gcs_permanent_bucket), gcs.bucket(gcs_blob_bucket)
+
+    def writer(bucket):
+        return ChunkedWriter(
+            bucket, chunk_bytes=CHUNK, timeout_seconds=60, stop=asyncio.Event(), retry_delays=()
+        )
+
+    run = uuid.uuid4().hex
+    kept, copied, taken = (
+        f"media-kept/{run}.bin",
+        f"media-kept/{run}.copy",
+        f"media-kept/{run}.taken",
+    )
+    try:
+        await writer(permanent).write_if_absent(
+            kept,
+            path,
+            content_type="application/octet-stream",
+            digests=digests,
+            options={"storage_class": "COLDLINE"},
+        )
+        written = await writer(destination).copy_if_absent(
+            copied,
+            source_bucket=gcs_permanent_bucket,
+            source_name=kept,
+            content_type="audio/mp4",
+            digests=digests,
+            options={"storage_class": "NEARLINE", "cache_control": "public, max-age=60"},
+        )
+        assert written.created and written.uri == f"gs://{gcs_blob_bucket}/{copied}"
+        stored = destination.get_blob(copied)
+        assert stored.md5_hash == digests.md5_b64
+        assert stored.content_type == "audio/mp4"
+        assert stored.storage_class == "NEARLINE"
+        assert stored.cache_control == "public, max-age=60"
+        assert stored.metadata == {"co-content-sha256": digests.sha256}
+        assert permanent.get_blob(kept).storage_class == "COLDLINE"
+
+        again = await writer(destination).copy_if_absent(
+            copied,
+            source_bucket=gcs_permanent_bucket,
+            source_name=kept,
+            content_type="audio/mp4",
+            digests=digests,
+        )
+        assert not again.created
+
+        destination.blob(taken).upload_from_string(b"other bytes", if_generation_match=0)
+        with pytest.raises(FileFailed) as caught:
+            await writer(destination).copy_if_absent(
+                taken,
+                source_bucket=gcs_permanent_bucket,
+                source_name=kept,
+                content_type="audio/mp4",
+                digests=digests,
+            )
+        assert caught.value.reason == MediaReason.WRITE_CONFLICT
+    finally:
+        for bucket, name in ((permanent, kept), (destination, copied), (destination, taken)):
+            if (blob := bucket.get_blob(name)) is not None:
+                blob.delete()
+        assert permanent.get_blob(kept) is None
+        assert destination.get_blob(copied) is None and destination.get_blob(taken) is None

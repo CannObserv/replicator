@@ -54,6 +54,10 @@ logger = get_logger(__name__)
 SEED_RECIPE = "analysis-audio/1"
 _READ_CHUNK = 1024 * 1024
 DEFAULT_RETRY_DELAYS = (5.0, 30.0)
+# One rewrite call's bound, above REPLICATOR_BLOB_TIMEOUT_SECONDS: on the #388 rehearsal
+# (12 GiB, COLDLINE to STANDARD) GCS answered every call at ~27.9 s, so 30 s would time
+# out on jitter alone. Also the worst a stop waits for the call in flight.
+REWRITE_CALL_TIMEOUT_SECONDS = 60.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,6 +162,102 @@ class ChunkedWriter:
                 raise TransientMediaError(f"{uri}: 412 with no object to compare")
             return self._already(name, uri, existing, digests)
         return Written(uri=uri, public_url=self._bucket.blob(name).public_url, created=True)
+
+    async def copy_if_absent(
+        self,
+        name: str,
+        *,
+        source_bucket: str,
+        source_name: str,
+        content_type: str,
+        digests: Digests,
+        options: Mapping[str, str | None] | None = None,
+    ) -> Written:
+        """A server-side copy of ``source`` to ``name``, unless the same bytes are there (#388).
+
+        co-core's ``copy_if_absent`` runs the whole rewrite-token loop in one thread
+        call, which a stop can't interrupt (decision 4). Here each ``Blob.rewrite`` is
+        its own thread call and one request (the client's retry off), bounded by
+        ``REWRITE_CALL_TIMEOUT_SECONDS`` or the blob timeout if longer, and the stop is
+        checked between them. A hiccup re-sends the same token on ``retry_delays``. A
+        stop abandons the copy: nothing is visible until the rewrite completes, and the
+        next delivery starts it again.
+
+        The destination's type, the ``co-content-sha256`` stamp and its options are set
+        before the first call, so the body is never empty and the source's own metadata
+        never rides across. A 412 is decided by md5 as the upload's is. A 404 with our
+        own source gone takes an operator delete, so it retries; with the source there,
+        the destination is what's missing, and it closes the output as the upload's
+        session 404 does.
+        """
+        uri = f"gs://{self._bucket.name}/{name}"
+        existing = await self._existing(name)
+        if existing is not None:
+            return self._already(name, uri, existing, digests)
+        source = self._bucket.client.bucket(source_bucket).blob(source_name)
+        blob = self._bucket.blob(name)
+        blob.content_type = content_type
+        blob.metadata = {METADATA_CONTENT_SHA256: digests.sha256}
+        for option in GCS_OPTIONS:
+            if (value := (options or {}).get(option)) is not None:
+                setattr(blob, option, value)
+        token: str | None = None
+        failures = 0
+        timeout = max(self._timeout, REWRITE_CALL_TIMEOUT_SECONDS)
+        while True:
+            if self._stop.is_set():
+                raise TransientMediaError(f"{uri}: the worker is stopping; the copy is abandoned")
+            try:
+                # retry=None: the client's own retry would hold one thread call up to 120 s.
+                token, _, _ = await asyncio.to_thread(
+                    blob.rewrite,
+                    source,
+                    token=token,
+                    if_generation_match=0,
+                    timeout=timeout,
+                    retry=None,
+                )
+            except Exception as exc:
+                status = getattr(exc, "code", None)
+                if status == 412:
+                    existing = await self._existing(name)
+                    if existing is None:
+                        raise TransientMediaError(f"{uri}: 412 with no object to compare") from exc
+                    return self._already(name, uri, existing, digests)
+                if status == 404 and await self._source_there(source) is not True:
+                    raise TransientMediaError(
+                        f"{uri}: the copy's source gs://{source_bucket}/{source_name} is "
+                        f"missing or unreadable (404)"
+                    ) from exc
+                classified = _classify(exc, uri)
+                if isinstance(classified, FileFailed):
+                    raise classified from exc
+                failures += 1
+                if failures > len(self._retry_delays):
+                    raise TransientMediaError(
+                        f"{uri}: the copy kept failing (last: {classified})"
+                    ) from exc
+                # The same token again: what GCS already copied is kept.
+                await asyncio.sleep(self._retry_delays[failures - 1])
+                continue
+            failures = 0
+            if token is None:
+                break
+        if blob.md5_hash is not None and blob.md5_hash != digests.md5_b64:
+            raise TransientMediaError(
+                f"{uri}: GCS copied md5 {blob.md5_hash}, the file's is {digests.md5_b64}"
+            )
+        return Written(uri=uri, public_url=blob.public_url, created=True)
+
+    async def _source_there(self, source: Any) -> bool | None:
+        """Whether a 404's source exists: if it does, the destination is what's missing.
+
+        ``None`` when the check itself fails, which the caller reads as transient.
+        """
+        try:
+            return await asyncio.to_thread(source.exists, timeout=self._timeout, retry=None)
+        except Exception:
+            return None
 
     async def _upload(
         self,

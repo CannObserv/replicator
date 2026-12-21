@@ -7,8 +7,10 @@ and registers each thing it opens on run()'s stack the moment it opens it.
 
 import asyncio
 import contextlib
+import logging
 import os
 import time
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -22,6 +24,7 @@ from src.worker.media import STARTED_MARKER
 from src.worker.media_wiring import (
     MediaAnalysisParts,
     MediaSlots,
+    build_kept_writer,
     build_media,
     build_media_client,
     load_media_seed,
@@ -78,11 +81,15 @@ def _shared(settings, fake_redis) -> Shared:
     )
 
 
-def _parts(monkeypatch, *closers):
+def _parts(monkeypatch, *closers, kept_writer="a kept writer"):
     async def analysis(settings, permanent):
         return MediaAnalysisParts(copier=None, source_md5=None, closers=closers)
 
+    async def kept(settings, stop):
+        return kept_writer
+
     monkeypatch.setattr("src.worker.media_wiring.build_media_analysis_parts", analysis)
+    monkeypatch.setattr("src.worker.media_wiring.build_kept_writer", kept)
 
 
 # Before the broker: prepare_media.
@@ -312,3 +319,101 @@ def test_the_boot_check_clamps_n_to_what_the_scratch_disk_holds(
     get_settings.cache_clear()
 
     assert media_loops_that_fit(get_settings(), free) == loops
+
+
+# Keeping the originals (#388): the permanent bucket's own writer, built at boot.
+
+
+def _recording_handler(monkeypatch) -> dict:
+    seen: dict = {}
+
+    def handler(**kwargs):
+        seen.update(kwargs)
+        return "the handler"
+
+    monkeypatch.setattr("src.worker.media_wiring.build_media_handler", handler)
+    return seen
+
+
+async def test_the_handler_keeps_into_the_permanent_bucket_at_its_layout(
+    monkeypatch, media_env, fake_redis, tmp_path
+):
+    slots = MediaSlots(scratch=tmp_path, names=("m-1",), topic=TOPIC)
+    _parts(monkeypatch)
+    seen = _recording_handler(monkeypatch)
+
+    async with contextlib.AsyncExitStack() as stack:
+        spec = await build_media(
+            slots,
+            media_consumers(slots, fake_redis, media_env),
+            _shared(media_env, fake_redis),
+            writers=dict,
+            stack=stack,
+        )
+
+    kept = seen["kept"]
+    assert kept.writer == "a kept writer"
+    assert kept.bucket == "co-gcs-example-permanent"
+    assert kept.key_for("a" * 64) == f"blobs/{'a' * 64}.bin"
+    assert spec.ready["media_keep_originals"] == "supported"
+
+
+async def test_no_kept_writer_says_so_on_the_ready_line(
+    monkeypatch, media_env, fake_redis, tmp_path
+):
+    """The opt-in then retries rather than file without its copy; the operator sees why."""
+    slots = MediaSlots(scratch=tmp_path, names=("m-1",), topic=TOPIC)
+    _parts(monkeypatch, kept_writer=None)
+    seen = _recording_handler(monkeypatch)
+
+    async with contextlib.AsyncExitStack() as stack:
+        spec = await build_media(
+            slots,
+            media_consumers(slots, fake_redis, media_env),
+            _shared(media_env, fake_redis),
+            writers=dict,
+            stack=stack,
+        )
+
+    assert seen["kept"] is None
+    assert spec.ready["media_keep_originals"] == "unavailable"
+
+
+async def test_the_kept_writer_is_chunked_and_stop_aware_on_the_workers_identity(
+    monkeypatch, media_env
+):
+    built = []
+
+    class Client:
+        def __init__(self, **kwargs):
+            built.append(kwargs)
+
+        def bucket(self, name):
+            return SimpleNamespace(name=name)
+
+    monkeypatch.setattr("src.worker.media_wiring.storage.Client", Client)
+    stop = asyncio.Event()
+
+    writer = await build_kept_writer(media_env, stop)
+
+    assert built == [{}], "ADC: the worker's own identity, no alias credentials"
+    assert writer._bucket.name == "co-gcs-example-permanent"
+    assert writer._chunk == media_env.media_upload_chunk_bytes
+    assert writer._timeout == media_env.blob_timeout_seconds
+    assert writer._stop is stop
+
+
+async def test_a_kept_writer_that_cannot_be_built_is_logged_and_none(
+    monkeypatch, media_env, caplog
+):
+    def no_adc(**kwargs):
+        raise RuntimeError("no ADC")
+
+    monkeypatch.setattr("src.worker.media_wiring.storage.Client", no_adc)
+
+    with caplog.at_level(logging.ERROR):
+        assert await build_kept_writer(media_env, asyncio.Event()) is None
+
+    (record,) = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert "keep_originals" in record.getMessage()
+    assert "no ADC" in record.error

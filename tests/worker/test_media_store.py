@@ -13,6 +13,7 @@ from co_core.effects.gcs import GcsCopyIfAbsent, GcsCreateOutcome, GcsCreateResu
 from src.core.errors import MediaReason, TransientMediaError
 from src.worker.media_fetch import FileFailed
 from src.worker.media_store import (
+    REWRITE_CALL_TIMEOUT_SECONDS,
     ChunkedWriter,
     SeedEntry,
     SeedIndex,
@@ -743,3 +744,306 @@ async def test_a_lost_session_is_transient(tmp_path, status):
         await _writer(FakeBucket(), FakePut(digests.md5_b64, final_status=status)).write_if_absent(
             "k", path, content_type="x/y", digests=digests
         )
+
+
+# The stop-aware server-side copy (#388 decision 4): permanent store → destination.
+
+
+class Coded(Exception):
+    def __init__(self, code):
+        super().__init__(f"HTTP {code}")
+        self.code = code
+
+
+class RewriteBlob(FakeBlob):
+    """A destination blob whose ``rewrite`` answers from its bucket's script."""
+
+    content_type = None
+
+    def rewrite(
+        self, source, *, token=None, if_generation_match=None, timeout=None, retry="client"
+    ):
+        bucket = self.bucket
+        bucket.rewrites.append(
+            {
+                "source": (source.bucket.name, source.name),
+                "token": token,
+                "if_generation_match": if_generation_match,
+                "timeout": timeout,
+                "retry": retry,
+                "content_type": self.content_type,
+                "metadata": dict(self.metadata or {}),
+                "options": {
+                    k: getattr(self, k)
+                    for k in ("cache_control", "content_disposition", "storage_class")
+                },
+            }
+        )
+        step = bucket.script.pop(0)
+        if isinstance(step, Exception):
+            raise step
+        if callable(step):
+            step()  # may raise; if it returns, the next step answers this call
+            step = bucket.script.pop(0)
+        if step is None:
+            self.md5_hash = bucket.final_md5
+            return None, 10, 10
+        return step, 5, 10
+
+
+class CopyBucket(FakeBucket):
+    def __init__(self, name="co-gcs-media", existing=None, script=None, final_md5=None):
+        super().__init__(name, existing)
+        self.rewrites = []
+        self.script = list(script or [None])
+        self.final_md5 = final_md5
+        self.client = CopyClient()
+
+    def blob(self, name):
+        return RewriteBlob(self, name)
+
+
+class SourceBlob(FakeBlob):
+    """The copy's source: there unless its bucket says otherwise."""
+
+    def exists(self, timeout=None, retry=None):
+        if isinstance(self.bucket.present, Exception):
+            raise self.bucket.present
+        return self.bucket.present
+
+
+class SourceBucket(FakeBucket):
+    def __init__(self, name, present):
+        super().__init__(name)
+        self.present = present
+
+    def blob(self, name):
+        return SourceBlob(self, name)
+
+
+class CopyClient:
+    def __init__(self):
+        self.source_present = True
+
+    def bucket(self, name):
+        return SourceBucket(name, self.source_present)
+
+
+async def _copy(bucket, digests, *, stop=None, options=None):
+    return await _writer(bucket, FakePut(digests.md5_b64), stop=stop).copy_if_absent(
+        "media/full-" + digests.sha256 + ".mp4",
+        source_bucket="co-gcs-example-permanent",
+        source_name="blobs/" + digests.sha256 + ".bin",
+        content_type="video/mp4",
+        digests=digests,
+        options=options,
+    )
+
+
+async def test_a_copy_rewrites_token_by_token_under_if_generation_match_zero(tmp_path):
+    """One rewrite call per thread call, the token carried, the bytes never local."""
+    digests = await file_digests(_file(tmp_path, 100))
+    bucket = CopyBucket(script=["t1", "t2", None], final_md5=digests.md5_b64)
+
+    written = await _copy(bucket, digests)
+
+    assert [r["token"] for r in bucket.rewrites] == [None, "t1", "t2"]
+    assert {r["if_generation_match"] for r in bucket.rewrites} == {0}
+    assert {r["source"] for r in bucket.rewrites} == {
+        ("co-gcs-example-permanent", f"blobs/{digests.sha256}.bin")
+    }
+    assert written.uri == f"gs://co-gcs-media/media/full-{digests.sha256}.mp4"
+    assert written.created is True
+
+
+async def test_each_rewrite_call_is_one_request_bounded_above_gcss_slice(tmp_path):
+    """The rehearsal: GCS answers a cross-class call in ~28 s, so the blob timeout can't bound it.
+
+    And no client retry: under ``if_generation_match`` the client retries a timeout or a
+    5xx for up to 120 s inside one thread call, which a stop can't interrupt.
+    """
+    digests = await file_digests(_file(tmp_path, 100))
+    bucket = CopyBucket(script=["t1", None], final_md5=digests.md5_b64)
+
+    await _copy(bucket, digests)
+
+    assert {r["timeout"] for r in bucket.rewrites} == {REWRITE_CALL_TIMEOUT_SECONDS}
+    assert REWRITE_CALL_TIMEOUT_SECONDS >= 2 * 28
+    assert {r["retry"] for r in bucket.rewrites} == {None}
+
+
+async def test_a_hiccup_sends_the_same_token_again(tmp_path):
+    """Our retry, not the client's: the progress GCS made is kept by the token."""
+    digests = await file_digests(_file(tmp_path, 100))
+    bucket = CopyBucket(script=["t1", Coded(503), None], final_md5=digests.md5_b64)
+
+    written = await _copy(bucket, digests)
+
+    assert [r["token"] for r in bucket.rewrites] == [None, "t1", "t1"]
+    assert written.created is True
+
+
+async def test_hiccups_past_the_retry_delays_are_transient(tmp_path):
+    digests = await file_digests(_file(tmp_path, 100))
+    bucket = CopyBucket(script=[Coded(503), Coded(503), Coded(503)])
+
+    with pytest.raises(TransientMediaError, match="kept failing"):
+        await _copy(bucket, digests)
+
+    assert len(bucket.rewrites) == 3
+
+
+async def test_a_stop_during_a_hiccup_abandons_the_copy(tmp_path):
+    digests = await file_digests(_file(tmp_path, 100))
+    stop = asyncio.Event()
+
+    def hiccup():
+        stop.set()
+        raise Coded(503)
+
+    bucket = CopyBucket(script=["t1", hiccup], final_md5=digests.md5_b64)
+
+    with pytest.raises(TransientMediaError, match="stopping"):
+        await _copy(bucket, digests, stop=stop)
+
+    assert len(bucket.rewrites) == 2
+
+
+async def test_the_copy_carries_the_type_the_stamp_and_the_destinations_options(tmp_path):
+    """A non-empty body, so the source's own metadata never rides onto the destination."""
+    digests = await file_digests(_file(tmp_path, 100))
+    bucket = CopyBucket(final_md5=digests.md5_b64)
+
+    await _copy(
+        bucket,
+        digests,
+        options={"storage_class": "STANDARD", "cache_control": "no-store", "acl": "x"},
+    )
+
+    (call,) = bucket.rewrites
+    assert call["content_type"] == "video/mp4"
+    assert call["metadata"] == {"co-content-sha256": digests.sha256}
+    assert call["options"] == {
+        "cache_control": "no-store",
+        "content_disposition": None,
+        "storage_class": "STANDARD",
+    }
+
+
+async def test_a_stop_between_rewrite_calls_abandons_the_copy(tmp_path):
+    """Nothing is visible until the rewrite completes; the next delivery starts it again."""
+    digests = await file_digests(_file(tmp_path, 100))
+    stop = asyncio.Event()
+    bucket = CopyBucket(script=[stop.set, "t1", "t2", None], final_md5=digests.md5_b64)
+
+    with pytest.raises(TransientMediaError, match="stopping"):
+        await _copy(bucket, digests, stop=stop)
+
+    assert len(bucket.rewrites) == 1
+
+
+async def test_identical_bytes_already_at_the_destination_copy_nothing(tmp_path):
+    digests = await file_digests(_file(tmp_path, 100))
+    name = f"media/full-{digests.sha256}.mp4"
+    bucket = CopyBucket(existing={name: Existing(digests.md5_b64, 100)})
+
+    written = await _copy(bucket, digests)
+
+    assert written.created is False
+    assert bucket.rewrites == []
+
+
+def _written_meanwhile(bucket, name, md5):
+    """A step: the object appears at the destination, and this call answers 412."""
+
+    def step():
+        bucket.existing[name] = Existing(md5, 100)
+        raise Coded(412)
+
+    return step
+
+
+async def test_a_412_with_the_same_md5_is_already_stored(tmp_path):
+    """Written between the read and the rewrite, or a retried call whose answer was lost."""
+    digests = await file_digests(_file(tmp_path, 100))
+    bucket = CopyBucket()
+    name = f"media/full-{digests.sha256}.mp4"
+    bucket.script = [_written_meanwhile(bucket, name, digests.md5_b64)]
+
+    written = await _copy(bucket, digests)
+
+    assert written.created is False
+
+
+async def test_a_412_with_another_md5_is_a_write_conflict(tmp_path):
+    digests = await file_digests(_file(tmp_path, 100))
+    bucket = CopyBucket()
+    name = f"media/full-{digests.sha256}.mp4"
+    bucket.script = [_written_meanwhile(bucket, name, "b3RoZXI=")]
+
+    with pytest.raises(FileFailed) as caught:
+        await _copy(bucket, digests)
+
+    assert caught.value.reason == MediaReason.WRITE_CONFLICT
+
+
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [(403, MediaReason.PROVIDER_DISABLED), (400, MediaReason.INVALID_DESTINATION)],
+)
+async def test_a_refused_copy_closes_the_output_as_the_upload_does(tmp_path, status, reason):
+    digests = await file_digests(_file(tmp_path, 100))
+    bucket = CopyBucket(script=[Coded(status)])
+
+    with pytest.raises(FileFailed) as caught:
+        await _copy(bucket, digests)
+
+    assert caught.value.reason == reason
+
+
+async def test_a_404_with_the_source_gone_is_transient(tmp_path):
+    """Our own object gone between the write and the copy: an operator delete."""
+    digests = await file_digests(_file(tmp_path, 100))
+    bucket = CopyBucket(script=[Coded(404)])
+    bucket.client.source_present = False
+
+    with pytest.raises(TransientMediaError, match="source"):
+        await _copy(bucket, digests)
+
+
+async def test_a_404_with_the_source_there_closes_the_output_as_the_upload_does(tmp_path):
+    """Review finding 2: the destination bucket is what's missing, which the upload's
+    session 404 closes ``provider_disabled``; retrying would hold the whole fact."""
+    digests = await file_digests(_file(tmp_path, 100))
+    bucket = CopyBucket(script=[Coded(404)])
+
+    with pytest.raises(FileFailed) as caught:
+        await _copy(bucket, digests)
+
+    assert caught.value.reason == MediaReason.PROVIDER_DISABLED
+
+
+async def test_a_404_whose_source_cant_be_checked_is_transient(tmp_path):
+    digests = await file_digests(_file(tmp_path, 100))
+    bucket = CopyBucket(script=[Coded(404)])
+    bucket.client.source_present = Coded(503)
+
+    with pytest.raises(TransientMediaError):
+        await _copy(bucket, digests)
+
+
+@pytest.mark.parametrize("status", [408, 429, 503])
+async def test_a_provider_hiccup_is_transient(tmp_path, status):
+    digests = await file_digests(_file(tmp_path, 100))
+    bucket = CopyBucket(script=[Coded(status)] * 3)
+
+    with pytest.raises(TransientMediaError):
+        await _copy(bucket, digests)
+
+
+async def test_a_copied_object_with_another_md5_is_refused(tmp_path):
+    digests = await file_digests(_file(tmp_path, 100))
+    bucket = CopyBucket(final_md5="b3RoZXI=")
+
+    with pytest.raises(TransientMediaError, match="md5"):
+        await _copy(bucket, digests)

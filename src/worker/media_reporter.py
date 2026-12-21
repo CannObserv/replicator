@@ -64,6 +64,8 @@ def _output(result: OutputResult) -> MediaOutputResultEmit:
         method=result.method,
         reason=None if result.reason is None else str(result.reason),
         detail=result.detail,
+        # Independent of status (#388): passed whenever set, or the Emit drops it.
+        kept_uri=result.kept_uri,
     )
 
 

@@ -64,6 +64,12 @@ def _media_on(monkeypatch):
 
     monkeypatch.setattr("src.worker.media_wiring.build_media_analysis_parts", analysis)
     monkeypatch.setattr("src.worker.main.build_media_writers", lambda aliases, settings, stop: {})
+
+    async def kept_writer(settings, stop):
+        return None
+
+    # No ADC lookup in a test (#388): the permanent writer is build_kept_writer's own test.
+    monkeypatch.setattr("src.worker.media_wiring.build_kept_writer", kept_writer)
     return built
 
 
