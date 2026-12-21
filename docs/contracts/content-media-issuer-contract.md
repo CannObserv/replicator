@@ -113,8 +113,9 @@ classifies as the upload: 403 `provider_disabled`, 400 `invalid_destination`, ot
 **The class is per object, set once.** The writer holds no `update`. The analysis copy keeps the
 bucket's default. A colder class pays its retrieval on the copy, once per output, and its minimum
 storage duration; at rest each original is stored twice. **The copy is stop-aware:** one rewrite
-call per `REPLICATOR_BLOB_TIMEOUT_SECONDS`, the stop checked between them. A stop abandons it,
+request at a time, each bounded at 60 s, the stop checked between them. A stop abandons it,
 nothing shows at the destination, and the next delivery copies again; the upload isn't repeated.
+[Measured](content-media-issuer-reference.md#the-kept-original-copy-388) at 12 GiB.
 
 ## Limits, and the numbers to size against
 
@@ -284,7 +285,7 @@ A transient failure with no stop deletes the directory, as does a published fact
 hours away, and kept scratch would sit beside new commands. A stop's worst case for one entry
 becomes about 8 h (a delivery, then the next in full). So the deadline is outside
 `TimeoutStopSec`'s budget. Inside it: one upload chunk in flight, one kept-original rewrite call
-(`REPLICATOR_BLOB_TIMEOUT_SECONDS`), or one Gate B adoption copy (`REPLICATOR_REPLICATE_WRITE_TIMEOUT_SECONDS`), alongside the other loops'
+(60 s), or one Gate B adoption copy (`REPLICATOR_REPLICATE_WRITE_TIMEOUT_SECONDS`), alongside the other loops'
 drains.
 
 ## Charter check

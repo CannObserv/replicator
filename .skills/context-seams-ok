@@ -689,6 +689,7 @@ docs/reference/tailscale.md :: The hourly patch-due check (#339)
 # resume mechanics). House-style provenance headings, as the rest of the media docs carry.
 docs/contracts/content-media-issuer-contract.md :: Keeping the originals (#388)
 docs/contracts/content-media-issuer-reference.md :: How a delivery resumes (#371)
+docs/contracts/content-media-issuer-reference.md :: The kept-original copy (#388)
 # Back-references to the contract after the split: each names content that stayed in it (the
 # companion link, #charter-check, the manifest's path, the reason registry errors.py cites).
 # @run file=docs/contracts/content-media-issuer-contract.md

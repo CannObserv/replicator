@@ -13,6 +13,7 @@ from co_core.effects.gcs import GcsCopyIfAbsent, GcsCreateOutcome, GcsCreateResu
 from src.core.errors import MediaReason, TransientMediaError
 from src.worker.media_fetch import FileFailed
 from src.worker.media_store import (
+    REWRITE_CALL_TIMEOUT_SECONDS,
     ChunkedWriter,
     SeedEntry,
     SeedIndex,
@@ -759,7 +760,9 @@ class RewriteBlob(FakeBlob):
 
     content_type = None
 
-    def rewrite(self, source, *, token=None, if_generation_match=None, timeout=None):
+    def rewrite(
+        self, source, *, token=None, if_generation_match=None, timeout=None, retry="client"
+    ):
         bucket = self.bucket
         bucket.rewrites.append(
             {
@@ -767,6 +770,7 @@ class RewriteBlob(FakeBlob):
                 "token": token,
                 "if_generation_match": if_generation_match,
                 "timeout": timeout,
+                "retry": retry,
                 "content_type": self.content_type,
                 "metadata": dict(self.metadata or {}),
                 "options": {
@@ -824,12 +828,64 @@ async def test_a_copy_rewrites_token_by_token_under_if_generation_match_zero(tmp
 
     assert [r["token"] for r in bucket.rewrites] == [None, "t1", "t2"]
     assert {r["if_generation_match"] for r in bucket.rewrites} == {0}
-    assert {r["timeout"] for r in bucket.rewrites} == {5}
     assert {r["source"] for r in bucket.rewrites} == {
         ("co-gcs-example-permanent", f"blobs/{digests.sha256}.bin")
     }
     assert written.uri == f"gs://co-gcs-media/media/full-{digests.sha256}.mp4"
     assert written.created is True
+
+
+async def test_each_rewrite_call_is_one_request_bounded_above_gcss_slice(tmp_path):
+    """The rehearsal: GCS answers a cross-class call in ~28 s, so the blob timeout can't bound it.
+
+    And no client retry: under ``if_generation_match`` the client retries a timeout or a
+    5xx for up to 120 s inside one thread call, which a stop can't interrupt.
+    """
+    digests = await file_digests(_file(tmp_path, 100))
+    bucket = CopyBucket(script=["t1", None], final_md5=digests.md5_b64)
+
+    await _copy(bucket, digests)
+
+    assert {r["timeout"] for r in bucket.rewrites} == {REWRITE_CALL_TIMEOUT_SECONDS}
+    assert REWRITE_CALL_TIMEOUT_SECONDS >= 2 * 28
+    assert {r["retry"] for r in bucket.rewrites} == {None}
+
+
+async def test_a_hiccup_sends_the_same_token_again(tmp_path):
+    """Our retry, not the client's: the progress GCS made is kept by the token."""
+    digests = await file_digests(_file(tmp_path, 100))
+    bucket = CopyBucket(script=["t1", Coded(503), None], final_md5=digests.md5_b64)
+
+    written = await _copy(bucket, digests)
+
+    assert [r["token"] for r in bucket.rewrites] == [None, "t1", "t1"]
+    assert written.created is True
+
+
+async def test_hiccups_past_the_retry_delays_are_transient(tmp_path):
+    digests = await file_digests(_file(tmp_path, 100))
+    bucket = CopyBucket(script=[Coded(503), Coded(503), Coded(503)])
+
+    with pytest.raises(TransientMediaError, match="kept failing"):
+        await _copy(bucket, digests)
+
+    assert len(bucket.rewrites) == 3
+
+
+async def test_a_stop_during_a_hiccup_abandons_the_copy(tmp_path):
+    digests = await file_digests(_file(tmp_path, 100))
+    stop = asyncio.Event()
+
+    def hiccup():
+        stop.set()
+        raise Coded(503)
+
+    bucket = CopyBucket(script=["t1", hiccup], final_md5=digests.md5_b64)
+
+    with pytest.raises(TransientMediaError, match="stopping"):
+        await _copy(bucket, digests, stop=stop)
+
+    assert len(bucket.rewrites) == 2
 
 
 async def test_the_copy_carries_the_type_the_stamp_and_the_destinations_options(tmp_path):
@@ -928,7 +984,7 @@ async def test_a_refused_copy_closes_the_output_as_the_upload_does(tmp_path, sta
 async def test_a_missing_source_or_a_provider_hiccup_is_transient(tmp_path, status):
     """A 404 is our own object gone between the write and the copy: an operator delete."""
     digests = await file_digests(_file(tmp_path, 100))
-    bucket = CopyBucket(script=[Coded(status)])
+    bucket = CopyBucket(script=[Coded(status)] * 3)
 
     with pytest.raises(TransientMediaError):
         await _copy(bucket, digests)

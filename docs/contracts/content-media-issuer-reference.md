@@ -23,6 +23,26 @@ co-replicator's root is 60 GiB (#372), with df's total at 60.46 GB and 33.1 GB u
 alarm, measured 2026-12-20. A remux holds the parts and the result at once. Boot's clamp fits
 N=2 at 12 GiB, with 4.4 GB of slack.
 
+## The kept-original copy (#388)
+
+Rehearsed on the test twins at the 12 GiB ceiling, 2026-12-21: `co-gcs-test-replicator` to
+`co-gcs-test-publication`, one `Blob.rewrite` per call, as `ChunkedWriter.copy_if_absent` runs it.
+
+| Copy | Calls | Longest call | Elapsed |
+|---|---|---|---|
+| `STANDARD` → `STANDARD` | 1 | 0.17 s | 0.2 s |
+| `COLDLINE` → `STANDARD` | 7 | 27.9 s | 181 s |
+
+A same-class copy is one call: GCS finishes it without moving bytes. A cross-class copy is sliced
+by time, not bytes: six calls of 27.4–27.9 s, ~1.3–2.9 GB each, then the remainder. A stop 30 s
+into a cross-class copy returned 25.5 s later, with the call in flight. So
+`maxBytesRewrittenPerCall` isn't needed (design decision 4's bound was ~120 s), but the blob
+timeout's 30 s left 2 s of margin: each call is bounded at 60 s instead
+(`REWRITE_CALL_TIMEOUT_SECONDS`), with the client's retry off, since it would hold one call up
+to 120 s on a timeout; a hiccup re-sends the same token on the writer's own retry delays.
+Restarting a stopped copy costs at most its elapsed time again, about 3 min at the ceiling, so the
+rewrite token isn't persisted.
+
 ## How a delivery resumes (#371)
 
 The contract's stop paragraph says a stopped command is redelivered at the next boot, which
