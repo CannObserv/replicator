@@ -26,11 +26,12 @@ from src.worker.media import (
     CANCEL_GRACE_SECONDS,
     STARTED_MARKER,
     Analysis,
+    Kept,
     MediaOutcome,
     Tools,
     build_media_handler,
 )
-from src.worker.media_fetch import HoldBook, MediaFetcher
+from src.worker.media_fetch import FileFailed, HoldBook, MediaFetcher
 from src.worker.media_store import SeedIndex, Written
 from src.worker.media_tools import Probe, ToolError
 from src.worker.pacing import HostPacer
@@ -130,16 +131,32 @@ class FakeTools:
 
 
 class FakeWriter:
-    def __init__(self, bucket="co-gcs-media"):
+    def __init__(self, bucket="co-gcs-media", *, fail=None):
         self.bucket = bucket
         self.writes = {}
+        self.copies = {}
+        self.fail = fail
 
     async def write_if_absent(
         self, name, path, *, content_type, digests, session_file=None, options=None
     ):
+        if self.fail is not None:
+            raise self.fail
         self.writes[name] = (path.read_bytes(), content_type)
         self.options = {**getattr(self, "options", {}), name: options}
         self.session_files = {**getattr(self, "session_files", {}), name: session_file}
+        return Written(
+            uri=f"gs://{self.bucket}/{name}",
+            public_url=f"https://storage.googleapis.com/{self.bucket}/{name}",
+            created=True,
+        )
+
+    async def copy_if_absent(
+        self, name, *, source_bucket, source_name, content_type, digests, options=None
+    ):
+        if self.fail is not None:
+            raise self.fail
+        self.copies[name] = (source_bucket, source_name, content_type, options)
         return Written(
             uri=f"gs://{self.bucket}/{name}",
             public_url=f"https://storage.googleapis.com/{self.bucket}/{name}",
@@ -171,7 +188,15 @@ class FakeCopier:
 
 
 def _command(
-    url=TVW, outputs=None, stems=None, *, provider="gcs", alias="gcs-media", object_options=None
+    url=TVW,
+    outputs=None,
+    stems=None,
+    *,
+    provider="gcs",
+    alias="gcs-media",
+    object_options=None,
+    keep=False,
+    storage_class=None,
 ):
     outputs = (
         outputs if outputs is not None else ["full", "audio_track", "audio_rendition", ANALYSIS]
@@ -195,6 +220,8 @@ def _command(
             if kept
             else None
         ),
+        keep_originals=keep,
+        kept_storage_class=storage_class,
     )
 
 
@@ -209,10 +236,14 @@ class Harness:
         seed=None,
         deadline=60.0,
         writers=None,
+        kept=None,
+        kept_wired=True,
     ):
         self.origin = origin or Origin()
         self.tools = tools or FakeTools()
         self.writer = FakeWriter()
+        # The permanent bucket's own writer (#388): FakeStore's bucket, so its uri is uri_for's.
+        self.kept_writer = kept if kept is not None else FakeWriter("co-gcs-example-permanent")
         self.store = FakeStore()
         self.copier = FakeCopier()
         self.stop = asyncio.Event()
@@ -266,6 +297,15 @@ class Harness:
                 source_md5=source_md5,
                 store_key=lambda d: f"blobs/{d}.bin",
                 timeout_seconds=30,
+            ),
+            kept=(
+                Kept(
+                    writer=self.kept_writer,
+                    bucket="co-gcs-example-permanent",
+                    key_for=lambda d: f"blobs/{d}.bin",
+                )
+                if kept_wired
+                else None
             ),
             scratch_dir=self.scratch,
             deadline_seconds=deadline,
@@ -607,6 +647,8 @@ async def test_an_encode_that_fails_fails_only_its_output(tmp_path):
         (_command(url="https://drive.google.com/file/d/1/view"), MediaReason.ALIAS_UNKNOWN),
         (_command(url="https://tvw.org/video/some-hearing/"), MediaReason.UNSUPPORTED_SOURCE),
         (_command(outputs=["thumbnail"]), MediaReason.INVALID_REQUEST_OPTIONS),
+        (_command(keep=True, storage_class="GLACIER"), MediaReason.INVALID_REQUEST_OPTIONS),
+        (_command(storage_class="COLDLINE"), MediaReason.INVALID_REQUEST_OPTIONS),
     ],
 )
 async def test_a_refused_command_costs_no_request(tmp_path, command, reason):
@@ -909,3 +951,129 @@ async def test_a_lookup_naming_only_the_audio_fails_the_video_outputs(tmp_path):
     assert out[ANALYSIS].status == "stored"
     assert out["full"].reason == MediaReason.EXTRACTOR_FAILED
     assert out["audio_track"].reason == MediaReason.EXTRACTOR_FAILED
+
+
+# Keeping the originals (#388): permanent first, then the destination by server-side copy.
+
+KEPT_OUTPUTS = ("full", "audio_track", "audio_rendition")
+
+
+async def test_without_the_opt_in_nothing_is_kept_and_the_path_is_todays(tmp_path):
+    h = Harness(tmp_path)
+
+    await h.handle(_command())
+
+    assert h.kept_writer.writes == {}
+    assert h.writer.copies == {}
+    assert len(h.writer.writes) == 3
+    assert {o.kept_uri for o in h.outcome.outputs} == {None}
+
+
+async def test_each_kept_output_lands_in_the_permanent_store_then_at_the_destination(tmp_path):
+    """Uploaded once, to uri_for's layout; the destination is a server-side copy of it."""
+    h = Harness(tmp_path)
+
+    await h.handle(_command(keep=True))
+
+    out = h.by_output()
+    assert h.writer.writes == {}, "the destination is copied, never uploaded"
+    for output in KEPT_OUTPUTS:
+        result = out[output]
+        digest = result.content_fingerprint
+        assert result.status == "stored"
+        assert result.kept_uri == h.store.uri_for(digest)
+        assert h.kept_writer.writes[f"blobs/{digest}.bin"][1] == result.media_type
+        dest_key = result.uri.removeprefix("gs://co-gcs-media/")
+        source_bucket, source_name, content_type, _ = h.writer.copies[dest_key]
+        assert (source_bucket, source_name) == ("co-gcs-example-permanent", f"blobs/{digest}.bin")
+        assert content_type == result.media_type
+    # The analysis copy is in the permanent store already: it gets no kept_uri.
+    assert out[ANALYSIS].kept_uri is None
+
+
+async def test_the_class_rides_the_permanent_write_and_the_destination_keeps_its_own(tmp_path):
+    h = Harness(tmp_path)
+
+    await h.handle(
+        _command(keep=True, storage_class="COLDLINE", object_options={"storage_class": "STANDARD"})
+    )
+
+    assert {o["storage_class"] for o in h.kept_writer.options.values()} == {"COLDLINE"}
+    assert {o[3]["storage_class"] for o in h.writer.copies.values()} == {"STANDARD"}
+
+
+async def test_no_class_writes_at_the_bucket_default(tmp_path):
+    h = Harness(tmp_path)
+
+    await h.handle(_command(keep=True))
+
+    assert {o["storage_class"] for o in h.kept_writer.options.values()} == {None}
+
+
+async def test_the_kept_upload_keeps_its_own_session_beside_its_file(tmp_path):
+    h = Harness(tmp_path)
+
+    await h.handle(_command(outputs=["audio_rendition"], keep=True))
+
+    (session_file,) = h.kept_writer.session_files.values()
+    assert session_file.name == "rendition.mp3.kept.upload.json"
+
+
+async def test_a_permanent_store_failure_is_transient_and_files_nothing(tmp_path):
+    """Filing first and keeping later would invert the reason the copy exists."""
+    h = Harness(tmp_path, kept=FakeWriter("co-gcs-example-permanent", fail=RuntimeError("503")))
+
+    with pytest.raises(TransientMediaError, match="permanent store"):
+        await h.handle(_command(outputs=["audio_rendition"], keep=True))
+
+    assert h.writer.copies == {} and h.writer.writes == {}
+    assert h.published == []
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        FileFailed("refused (403)", reason=MediaReason.PROVIDER_DISABLED),
+        FileFailed("refused (400)", reason=MediaReason.INVALID_DESTINATION),
+        FileFailed("other bytes", reason=MediaReason.WRITE_CONFLICT),
+    ],
+)
+async def test_a_refused_destination_copy_fails_the_output_and_still_names_the_kept_copy(
+    tmp_path, refusal
+):
+    """The bytes are kept either way, and the issuer must hear so (decision 2)."""
+    h = Harness(tmp_path, writers={"gcs-media": FakeWriter(fail=refusal)})
+
+    await h.handle(_command(outputs=["audio_rendition"], keep=True))
+
+    (result,) = h.outcome.outputs
+    assert result.status == "failed" and result.reason == refusal.reason
+    assert result.kept_uri == h.store.uri_for(sha(MP3))
+    assert result.content_fingerprint is None
+
+
+async def test_the_opt_in_with_only_the_analysis_copy_keeps_nothing_more(tmp_path):
+    h = Harness(tmp_path)
+
+    await h.handle(_command(outputs=[ANALYSIS], keep=True))
+
+    assert h.kept_writer.writes == {}
+    assert h.by_output()[ANALYSIS].status == "stored"
+
+
+async def test_no_permanent_writer_retries_a_command_that_asks_to_keep(tmp_path):
+    """Built at boot; without it, the opt-in can't be honoured and nothing is fetched."""
+    h = Harness(tmp_path, kept_wired=False)
+
+    with pytest.raises(TransientMediaError, match="permanent"):
+        await h.handle(_command(keep=True))
+
+    assert h.origin.requests == []
+
+
+async def test_no_permanent_writer_leaves_a_command_that_keeps_nothing_alone(tmp_path):
+    h = Harness(tmp_path, kept_wired=False)
+
+    await h.handle(_command())
+
+    assert len(h.writer.writes) == 3
