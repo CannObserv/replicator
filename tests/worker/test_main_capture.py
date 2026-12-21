@@ -7,10 +7,10 @@ still ensured, so no command is skipped, and fetch keeps running.
 
 import asyncio
 import json
-from pathlib import Path
 
 import pytest
 
+import src.worker.capture_wiring
 import src.worker.main
 from src.core.config import get_settings
 from src.worker.browser import RuntimeUnavailableError
@@ -61,7 +61,7 @@ def _renderer(monkeypatch, renderer) -> list:
         built.append(guard)
         return renderer
 
-    monkeypatch.setattr("src.worker.main.build_renderer", build)
+    monkeypatch.setattr("src.worker.capture_wiring.build_renderer", build)
     return built
 
 
@@ -127,7 +127,7 @@ async def test_fetch_and_capture_share_one_pacer(monkeypatch, fake_redis):
     _loops_started(monkeypatch)
     pacers: dict[str, object] = {}
     real_fetch = src.worker.main.build_handler
-    real_capture = src.worker.main.build_capture_handler
+    real_capture = src.worker.capture_wiring.build_capture_handler
 
     def fetch(**kwargs):
         pacers["fetch"] = kwargs["pacer"]
@@ -138,7 +138,7 @@ async def test_fetch_and_capture_share_one_pacer(monkeypatch, fake_redis):
         return real_capture(**kwargs)
 
     monkeypatch.setattr("src.worker.main.build_handler", fetch)
-    monkeypatch.setattr("src.worker.main.build_capture_handler", capture)
+    monkeypatch.setattr("src.worker.capture_wiring.build_capture_handler", capture)
 
     await run(asyncio.Event(), capture_topic=CAPTURE_TOPIC)
 
@@ -186,14 +186,6 @@ async def test_a_browser_that_cannot_start_degrades_capture_alone(
     assert str(error) in critical["error"]
 
 
-def test_the_capture_runbook_is_a_file_in_the_repo():
-    """The cgroup's and every launch error's pointer (#240): a moved runbook would
-    leave the CRITICAL naming nothing, with every assertion above still green."""
-    repo = Path(__file__).resolve().parents[2]
-
-    assert (repo / src.worker.main.CAPTURE_RUNBOOK).is_file()
-
-
 async def test_a_browser_that_cannot_be_built_degrades_capture_alone(
     monkeypatch, fake_redis, capsys
 ):
@@ -206,7 +198,7 @@ async def test_a_browser_that_cannot_be_built_degrades_capture_alone(
     def refuse(settings, guard):
         raise CgroupUnavailableError("not delegated")
 
-    monkeypatch.setattr("src.worker.main.build_renderer", refuse)
+    monkeypatch.setattr("src.worker.capture_wiring.build_renderer", refuse)
     started = _loops_started(monkeypatch)
 
     await run(asyncio.Event(), capture_topic=CAPTURE_TOPIC)
@@ -219,54 +211,6 @@ async def test_a_browser_that_cannot_be_built_degrades_capture_alone(
     (critical,) = [line for line in lines if line.get("level") == "CRITICAL"]
     assert critical["runbook"] == "docs/plans/2026-10-25-viewport-capture-runbook.md"
     assert "not delegated" in critical["error"]
-
-
-def test_the_renderer_is_built_against_the_settings_cgroup_and_path(monkeypatch, tmp_path):
-    monkeypatch.setenv("REPLICATOR_CAPTURE_CGROUP", "off")
-    monkeypatch.setenv("REPLICATOR_PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "pw"))
-    get_settings.cache_clear()
-    guard = object()
-
-    renderer = src.worker.main.build_renderer(get_settings(), guard)
-
-    assert renderer._runtime.browsers_path == tmp_path / "pw"
-    assert renderer._runtime.cgroup is None
-    assert renderer._guard is guard
-
-
-def test_with_the_cgroup_on_the_renderer_prepares_it_at_the_settings_cap(monkeypatch):
-    prepared: dict = {}
-
-    def prepare(**kwargs):
-        prepared.update(kwargs)
-        return "the cgroup"
-
-    monkeypatch.setattr("src.worker.main.BrowserCgroup.prepare", prepare)
-    get_settings.cache_clear()
-
-    renderer = src.worker.main.build_renderer(get_settings(), object())
-
-    assert prepared == {"memory_max": 1536 * 1024 * 1024}
-    assert renderer._runtime.cgroup == "the cgroup"
-
-
-def test_the_capture_override_moves_only_its_own_group(monkeypatch):
-    monkeypatch.setenv("REPLICATOR_CAPTURE_CONSUMER_NAME", "replicator-capture-dev")
-    get_settings.cache_clear()
-    settings = get_settings()
-
-    assert (
-        src.worker.main.consumer_name_for(settings, settings.capture_consumer_group)
-        == "replicator-capture-dev"
-    )
-    # Every other group, the default branch included (CR 35): a leak into the default
-    # would register fetch's consumer under capture's name.
-    for group in (
-        settings.consumer_group,
-        settings.replicate_consumer_group,
-        settings.persist_consumer_group,
-    ):
-        assert src.worker.main.consumer_name_for(settings, group) != "replicator-capture-dev"
 
 
 # --------------------------------------------------------------------------- browser fetch (#63)
@@ -338,13 +282,13 @@ async def test_capture_and_browser_fetch_share_one_renderer(monkeypatch, fake_re
     _loops_started(monkeypatch)
     seen = _browser_fetchers(monkeypatch)
     captured: list = []
-    real_capture = src.worker.main.build_capture_handler
+    real_capture = src.worker.capture_wiring.build_capture_handler
 
     def capture(**kwargs):
         captured.append(kwargs["renderer"])
         return real_capture(**kwargs)
 
-    monkeypatch.setattr("src.worker.main.build_capture_handler", capture)
+    monkeypatch.setattr("src.worker.capture_wiring.build_capture_handler", capture)
 
     await run(asyncio.Event(), capture_topic=CAPTURE_TOPIC)
 

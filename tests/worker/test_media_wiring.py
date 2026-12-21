@@ -15,6 +15,7 @@ import pytest
 
 import src.worker.media_wiring
 from src.core.config import get_settings
+from src.storage.sweeper import BlobUsage
 from src.worker.aliases import AliasTable
 from src.worker.loop import MEDIA_SPEC
 from src.worker.media import STARTED_MARKER
@@ -71,6 +72,8 @@ def _shared(settings, fake_redis) -> Shared:
         pacer=HostPacer(settings.min_host_interval_seconds),
         aliases=AliasTable(bindings={}),
         permanent_stores=(FakeStore(),),
+        usage=BlobUsage(),
+        ceiling_bytes=None,
     )
 
 
