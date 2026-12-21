@@ -17,9 +17,10 @@ Two pure steps, both refusals in co-core's vocabulary (archiver#410 §2, §7):
 
 import re
 from dataclasses import dataclass
+from typing import get_args
 from urllib.parse import parse_qs, urlsplit
 
-from co_core.pure.models.changes import ContentMediaCommand
+from co_core.pure.models.changes import ContentMediaCommand, MediaKeptStorageClass
 
 from src.core.errors import MediaReason, PermanentMediaError
 
@@ -30,6 +31,9 @@ ANALYSIS = "analysis-audio/1"
 OUTPUTS = (FULL, AUDIO_TRACK, AUDIO_RENDITION, ANALYSIS)
 # The outputs filed at the destination; the analysis copy is Replicator's own store.
 KEPT = frozenset({FULL, AUDIO_TRACK, AUDIO_RENDITION})
+# The GCS classes a kept original may be written at (#388): co-core's, so the issuer's
+# Emit and this check accept the same four.
+KEPT_STORAGE_CLASSES = frozenset(get_args(MediaKeptStorageClass))
 
 # TVW's Invintus client (archiver#410 §7), used unless the URL names another.
 DEFAULT_INVINTUS_CLIENT = "9375922947"
@@ -110,6 +114,38 @@ def check_outputs(command: ContentMediaCommand) -> tuple[str, ...]:
     if blank:
         raise _invalid(f"destination.stems is blank for {blank}")
     return tuple(outputs)
+
+
+@dataclass(frozen=True, slots=True)
+class Keep:
+    """The issuer asked for each kept output in the permanent store too (#388).
+
+    ``storage_class`` is the class each copy is written at; ``None`` is the bucket's
+    default. Set at write and never changed by Replicator, whose writer has no
+    ``update`` (decision 6).
+    """
+
+    storage_class: str | None
+
+
+def check_keep(command: ContentMediaCommand) -> Keep | None:
+    """The issuer's opt-in to keep the originals, or the refusal that closes the command.
+
+    Refused before any request (decision 1): a class outside GCS's four, or a class
+    sent without ``keep_originals``, which asks for a class of nothing. The opt-in with
+    only ``analysis-audio/1`` requested is a no-op, not a refusal: that output is in the
+    permanent store already.
+    """
+    storage_class = command.kept_storage_class
+    if storage_class is not None and storage_class not in KEPT_STORAGE_CLASSES:
+        raise _invalid(
+            f"kept_storage_class {storage_class!r} is not one of {sorted(KEPT_STORAGE_CLASSES)}"
+        )
+    if not command.keep_originals:
+        if storage_class is not None:
+            raise _invalid("kept_storage_class is set but keep_originals is not")
+        return None
+    return Keep(storage_class=storage_class)
 
 
 def classify_source(url: str) -> Source:
