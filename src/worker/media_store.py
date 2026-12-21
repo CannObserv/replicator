@@ -159,6 +159,73 @@ class ChunkedWriter:
             return self._already(name, uri, existing, digests)
         return Written(uri=uri, public_url=self._bucket.blob(name).public_url, created=True)
 
+    async def copy_if_absent(
+        self,
+        name: str,
+        *,
+        source_bucket: str,
+        source_name: str,
+        content_type: str,
+        digests: Digests,
+        options: Mapping[str, str | None] | None = None,
+    ) -> Written:
+        """A server-side copy of ``source`` to ``name``, unless the same bytes are there (#388).
+
+        co-core's ``copy_if_absent`` runs the whole rewrite-token loop in one thread
+        call, which a stop can't interrupt (decision 4). Here each ``Blob.rewrite`` is
+        its own thread call, bounded by ``REPLICATOR_BLOB_TIMEOUT_SECONDS``, and the stop
+        is checked between them. A stop abandons the copy: nothing is visible until the
+        rewrite completes, and the next delivery starts it again.
+
+        The destination's type, the ``co-content-sha256`` stamp and its options are set
+        before the first call, so the body is never empty and the source's own metadata
+        never rides across. A 412 is decided by md5 as the upload's is; a 404 means our
+        own source is gone, which takes an operator delete, so it retries.
+        """
+        uri = f"gs://{self._bucket.name}/{name}"
+        existing = await self._existing(name)
+        if existing is not None:
+            return self._already(name, uri, existing, digests)
+        source = self._bucket.client.bucket(source_bucket).blob(source_name)
+        blob = self._bucket.blob(name)
+        blob.content_type = content_type
+        blob.metadata = {METADATA_CONTENT_SHA256: digests.sha256}
+        for option in GCS_OPTIONS:
+            if (value := (options or {}).get(option)) is not None:
+                setattr(blob, option, value)
+        token: str | None = None
+        while True:
+            if self._stop.is_set():
+                raise TransientMediaError(f"{uri}: the worker is stopping; the copy is abandoned")
+            try:
+                token, _, _ = await asyncio.to_thread(
+                    blob.rewrite,
+                    source,
+                    token=token,
+                    if_generation_match=0,
+                    timeout=self._timeout,
+                )
+            except Exception as exc:
+                status = getattr(exc, "code", None)
+                if status == 412:
+                    existing = await self._existing(name)
+                    if existing is None:
+                        raise TransientMediaError(f"{uri}: 412 with no object to compare") from exc
+                    return self._already(name, uri, existing, digests)
+                if status == 404:
+                    raise TransientMediaError(
+                        f"{uri}: the copy's source gs://{source_bucket}/{source_name} or its "
+                        f"bucket is missing (404)"
+                    ) from exc
+                raise _classify(exc, uri) from exc
+            if token is None:
+                break
+        if blob.md5_hash is not None and blob.md5_hash != digests.md5_b64:
+            raise TransientMediaError(
+                f"{uri}: GCS copied md5 {blob.md5_hash}, the file's is {digests.md5_b64}"
+            )
+        return Written(uri=uri, public_url=blob.public_url, created=True)
+
     async def _upload(
         self,
         name: str,
