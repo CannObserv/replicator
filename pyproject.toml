@@ -7,7 +7,48 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
-    # Floor is 0.54.10 (#362), for cannobserv#861: the `content.media` contract —
+    # Floor is 0.54.12 (#388), for cannobserv#884: `ContentMediaCommand`'s
+    # `keep_originals` and `kept_storage_class`, `MediaOutputResult.kept_uri`, and the
+    # Emit twins' rules for them. **A silent floor**, like 0.54.2's: under
+    # `extra="ignore"` an older wheel decodes the opt-in away, so nothing is kept, and
+    # the Emit drops a `kept_uri` it has no field for. `tests/test_co_core_pin.py`
+    # guards it. The lock takes 0.54.13, the index's newest with the bound opened to
+    # `<1` [measured 2026-12-21]. `co-core-aio` and `co-core-sync` 0.54.13 require
+    # `co-core>=0.54.13,<0.55`, so the three move together at the lock.
+    #
+    # **`scripts/co_pypi_closure_diff.py 0.54.10 0.54.13`** (#145), verbatim, from
+    # the wheels `scripts/co_pypi_wheels.py` fetched:
+    #
+    # ## Import closure, 0.54.10 → 0.54.13
+    #
+    # 67 files at 0.54.10, 67 at 0.54.13. 5 not identical:
+    #
+    # - `version-only` co_core/__init__.py
+    # - `docstrings-only` co_core/pure/adapters/bus/streams.py
+    # - `changed` co_core/pure/models/changes.py
+    # - `version-only` co_core_aio/__init__.py
+    # - `version-only` co_core_sync/__init__.py
+    #
+    # **Requires-Dist:**
+    #
+    # - co-core: unchanged
+    # - co-core-aio: removed `co-core<0.55,>=0.54.10`; added `co-core<0.55,>=0.54.13`
+    # - co-core-sync: removed `co-core<0.55,>=0.54.10`; added `co-core<0.55,>=0.54.13`
+    #
+    # **Third-party imports** (at 0.54.13): `google`, `google_auth_oauthlib`, `googleapiclient`, `httpx`, `pydantic`, `redis`, `requests`, `urllib3`.
+    #
+    # Read by hand. `changes.py`: additive. 0.54.12 changes only the media classes
+    # (`ContentMediaCommand`, `MediaOutputResult`, `MediaStoredEvent`,
+    # `MediaFailedEvent`, their Emit twins, `_DESTINATION_OUTPUTS`, and a
+    # `_kept_uri_digest` helper); 0.54.13 only `ProcessingFailedEvent` and its reason
+    # `Literal` (`attempts_exhausted`, `processor_version`, cannobserv#887), a
+    # Processor fact Replicator never reads. No class Replicator decodes for fetch,
+    # replicate, persist or capture moved. `streams.py`: comments only
+    # (`replicator.media` live since broker#185).
+    #
+    # Previously:
+    #
+    # Floor was 0.54.10 (#362), for cannobserv#861: the `content.media` contract —
     # `ContentMediaCommand`, `MediaStoredEvent`/`MediaFailedEvent` and their `*Emit`
     # twins, `streams.CONTENT_MEDIA`, and `extension_for_media_type`'s seven audio and
     # video types. **A loud floor**: an older wheel has none of them, an ImportError
@@ -851,9 +892,9 @@ dependencies = [
     # at module load, so a skew cannot reach a running worker at all. Additive over
     # 0.8.0 for everything the fetch path uses — no field on ContentFetchCommand,
     # BlobAvailableEvent or FetchFailedEvent moved between the two.
-    "co-core>=0.54.10,<0.55",
-    "co-core-aio[bus,gcs]>=0.54.10,<0.55",
-    "co-core-sync[gcs]>=0.54.10,<0.55",
+    "co-core>=0.54.12,<0.55",
+    "co-core-aio[bus,gcs]>=0.54.12,<0.55",
+    "co-core-sync[gcs]>=0.54.12,<0.55",
     # The fetch client's trust store (#298): certifi's roots, the anchors, plus
     # the vendored Mozilla intermediates. Direct because src/worker/tls.py
     # imports both; certifi was httpx's, cryptography google-auth's. Capped at the
