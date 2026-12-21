@@ -136,16 +136,7 @@ plus `REPLICATOR_MEDIA_CLAIM_MIN_IDLE_MS` ago, 8 h 10 m by default), `REPLICATOR
 is logged and treated as empty). Enabling needs `REPLICATOR_PERMANENT_BUCKET`, where the analysis
 copy lands.
 
-The deadline and the ceiling rest on one TVW command (117794, #362, 2026-12-20): 1.256 GB/h of
-video, a download of ~11 Mbit/s measured from scratch growth, and uploads of at least ~45 Mbit/s,
-derived from its 637.3 s from claim to fact. On those rates an 8 h hearing (~10 GB) projects to
-~2.6–2.8 h inside the 4 h deadline. One sample at one hour: a download below ~6.4 Mbit/s fails
-that hearing `deadline_exceeded` after 4 h, where the 6 GiB ceiling refused it `media_too_large`
-at once, and a full 12 GiB file needs ~7.2 Mbit/s before its upload. #372 records the first long
-command's time. The ceiling is sized against the disk too:
-co-replicator's root is 60 GiB (#372), with df's total at 60.46 GB and 33.1 GB under the 84%
-alarm, measured 2026-12-20. A remux holds the parts and the result at once. Boot's clamp fits
-N=2 at 12 GiB, with 4.4 GB of slack.
+Why these numbers, and what they rest on: [the reference](content-media-issuer-reference.md#the-deadline-and-the-ceiling).
 
 **Archiver's reaper horizon must exceed the deadline plus the reclaim idle, with room for a
 retry:** a command can run 4 h, fail transiently at the end, and wait 4 h 10 m before it is
@@ -287,16 +278,7 @@ reclaim idle. That read counts as a delivery: it advances `times_delivered` (val
 reclaim does. The next delivery re-hashes a finished file instead of fetching it, continues a
 partial, and resumes an upload's session:
 
-- **HTTP and Invintus** continue with `Range` and `If-Range`, appending only to a `206` that starts
-  at the kept size, of the recorded total, under the same strong `ETag` (else `Last-Modified`).
-  Anything else, a `416` included, restarts the file. TVW re-encodes under one eventID
-  (cli#1576), so two encodes are never spliced. Invintus is resolved again on every delivery.
-- **YouTube** runs `-J` again on every delivery, since the googlevideo URLs expire. A part
-  continues (`--part --continue`) only when the new plan names the same format id and exact
-  `filesize`; a format announced only approximately runs `--no-part`.
-- **Uploads** keep the resumable session URI in the command's directory, 0600 in a 0700
-  directory, deleted when final and never logged. It is bound to the file's md5.
-- **The sha256 is always of the whole file**, re-read, never carried from a partial run.
+How each kind resumes: [the reference](content-media-issuer-reference.md#how-a-delivery-resumes-371).
 
 A transient failure with no stop deletes the directory, as does a published fact: its reclaim is
 hours away, and kept scratch would sit beside new commands. A stop's worst case for one entry

@@ -685,3 +685,14 @@ docs/contracts/replicator-boundaries.md :: Asked and answered — the analysis r
 docs/reference/tailscale.md :: The hourly patch-due check (#339)
 
 
+# #388: the media contract split into its reference annex (the sizing measurements and the
+# resume mechanics). House-style provenance headings, as the rest of the media docs carry.
+docs/contracts/content-media-issuer-contract.md :: Keeping the originals (#388)
+docs/contracts/content-media-issuer-reference.md :: How a delivery resumes (#371)
+# Back-references to the contract after the split: each names content that stayed in it (the
+# companion link, #charter-check, the manifest's path, the reason registry errors.py cites).
+# @run file=docs/contracts/content-media-issuer-contract.md
+docs/contracts/content-media-issuer-reference.md :: [`content-media-issuer-contract.md`](content-media-issuer-contract.md). Everything here binds
+docs/contracts/replicator-boundaries.md :: ([the media contract](content-media-issuer-contract.md#charter-check)). #69's line was against
+.socraticodecontextartifacts.json :: "path": "./docs/contracts/content-media-issuer-contract.md",
+src/core/errors.py :: Normative source: ``docs/contracts/content-media-issuer-contract.md``. The first
