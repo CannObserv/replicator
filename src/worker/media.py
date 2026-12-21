@@ -1,9 +1,11 @@
 """The ``content.media`` handler: fetch once, keep each output, publish one fact (#362).
 
-The shape is archiver#410's decision (§§2–7), as co-core 0.54.10 built it (#861):
+The shape is archiver#410's decision (§§2–7), as co-core 0.54.10 built it (#861), and
+0.54.12 extended it with the kept originals (#388, cannobserv#884):
 
-1. **Refuse before anything is fetched**: the outputs (``check_outputs``), then the
-   destination's alias, provider, writer and stems, then the source
+1. **Refuse before anything is fetched**: the outputs (``check_outputs``), the
+   keep-originals opt-in (``check_keep``), then the destination's alias, provider,
+   writer and stems, then the source
    (``classify_source``). Each is decided against host config or the message alone,
    so a refused command costs no request. Order is replicate's.
 2. **Fetch only what the outputs need**, into one scratch directory per command,
@@ -14,7 +16,10 @@ The shape is archiver#410's decision (§§2–7), as co-core 0.54.10 built it (#
    it, and the rest still store (§5's 14-hour example). ``full``, ``audio_track`` and
    ``audio_rendition`` go to ``<stem>-<sha256>.<ext>`` under the destination's alias;
    ``analysis-audio/1`` goes to the permanent store at ``uri_for(digest)``, adopted
-   from the Gate B cache when its source matches (§8), otherwise encoded.
+   from the Gate B cache when its source matches (§8), otherwise encoded. With
+   ``keep_originals``, a kept output is uploaded once to the permanent store at
+   ``uri_for(digest)``, then copied server-side to its destination key; the result
+   carries ``kept_uri`` whatever the copy's outcome (#388).
 4. **Store, then publish.** ``media_stored`` if any output stored, else a terminal
    ``media_failed`` carrying the outputs. Both are the handler's to publish, so the
    loop acks either way; a refusal in step 1 is the loop's ``PermanentError`` path.
@@ -259,7 +264,7 @@ def build_media_handler(
     async def handle(command: ContentMediaCommand) -> None:
         started = time.monotonic()
         outputs = check_outputs(command)
-        keep = check_keep(command)
+        originals = check_keep(command)
         destination = _resolve_destination(command, aliases, writers)
         source = classify_source(command.url)
         if isinstance(source, Drive):
@@ -268,7 +273,7 @@ def build_media_handler(
                 "can't be fetched",
                 reason=MediaReason.ALIAS_UNKNOWN,
             )
-        if keep is not None and kept is None and KEPT & set(outputs):
+        if originals is not None and kept is None and KEPT & set(outputs):
             # After every refusal, so a malformed command still closes; before any request.
             raise TransientMediaError(
                 "keep_originals is set but this worker has no permanent-store writer; "
@@ -281,7 +286,16 @@ def build_media_handler(
         outcome = MediaOutcome(tools=await tool_versions())
         results: dict[str, OutputResult] = {}
         run = _Run(
-            fetcher, tools, analysis, destination, workdir, outputs, outcome, results, keep, kept
+            fetcher,
+            tools,
+            analysis,
+            destination,
+            workdir,
+            outputs,
+            outcome,
+            results,
+            originals,
+            kept,
         )
         keep = False
         try:

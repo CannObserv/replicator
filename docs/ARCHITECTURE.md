@@ -66,17 +66,17 @@ src/worker/persist_reporter.py — blob_persisted / persist_failed on content.ar
 src/worker/capture.py — The content.capture handler: validate, pace (fetch's HostPacer), render, store, publish (#138)
 src/worker/capture_reporter.py — capture_stored / capture_failed on content.artifacts
 src/worker/media.py — The content.media handler: refuse, fetch only what the outputs need, keep each output, the analysis rendition, publish (#362)
-src/worker/media_plan.py — The outputs check and the source classifier: YouTube, TVW → Invintus, Drive (refused), plain HTTP
+src/worker/media_plan.py — The outputs and keep-originals checks and the source classifier: YouTube, TVW → Invintus, Drive (refused), plain HTTP
 src/worker/media_fetch.py — MediaFetcher: hop-by-hop HTTP to disk, paced, guarded and held; the Invintus lookup; the hold files
 src/worker/media_youtube.py — yt-dlp in a killable subprocess, every connection behind browser_egress.py's SOCKS guard
 src/worker/media_tools.py — ffmpeg / ffprobe: the analysis-audio/1 recipe, the remux and stream-copy plans, tool versions
-src/worker/media_store.py — ChunkedWriter (create-if-absent, chunked, stop-aware) and the Gate B seed index
+src/worker/media_store.py — ChunkedWriter (create-if-absent upload, chunked; copy_if_absent, a server-side copy one rewrite call at a time (#388); both stop-aware) and the Gate B seed index
 src/worker/media_reporter.py — media_stored / media_failed on content.artifacts
 src/worker/fetch_wiring.py — Fetch's wiring (#399): the guarded client and its driver (#95, #104, #216, #298), the AIA completer, the fetch loop, and the temp tree's sweep (#189)
 src/worker/capture_wiring.py — Capture's wiring (#399): the one renderer it shares with a browser fetch, launched once when either wants it (#138, #63), and the capture loop
 src/worker/persist_wiring.py — Persist's wiring (#399): its consumer, only when turned on (broker#64), and the loop from the temp store into the permanent one, captures kept with captures (#189)
 src/worker/replicate_wiring.py — Replicate's wiring (#399): its consumer, on every host, and its loop over the temp and permanent stores, captures refused by name (#189); the writers come in from `run()` (#391)
-src/worker/media_wiring.py — Media's wiring (#399): the boot reap and the slot clamp before the broker (#370, #371), then the client, fetcher, Gate B seams and one handler for every slot
+src/worker/media_wiring.py — Media's wiring (#399): the boot reap and the slot clamp before the broker (#370, #371), then the client, fetcher, Gate B seams, the permanent store's kept writer (#388) and one handler for every slot
 src/worker/checkout.py — Is this checkout main's code? Asked before a write identity is built (#52)
 src/core/logging.py  — build_json_formatter() + ColorMessageFilter + configure_logging() + get_logger()
 src/core/log_config.json — uvicorn --log-config; routes uvicorn's own loggers through that formatter
