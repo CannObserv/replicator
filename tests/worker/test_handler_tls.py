@@ -33,9 +33,9 @@ from src.core.errors import (
     PermanentError,
     TransientFetchError,
 )
+from src.worker.fetch_wiring import build_fetch_client
 from src.worker.handler import CertificateVerifyError
 from src.worker.loop import _TRANSIENT_ERRORS, Outcome, poll_once
-from src.worker.main import build_fetch_client
 from tests.worker.conftest import (
     GROUP,
     TOPIC,

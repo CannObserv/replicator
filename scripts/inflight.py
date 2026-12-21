@@ -45,7 +45,7 @@ from redis.exceptions import ResponseError
 
 from src.core.bus_client import build_bus_client
 from src.core.config import Settings
-from src.worker.main import consumer_name_for
+from src.worker.consumers import consumer_name_for
 
 DEFAULT_ENV_FILE = "/etc/replicator/.env"
 

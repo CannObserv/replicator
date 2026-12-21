@@ -72,6 +72,7 @@ src/worker/media_youtube.py — yt-dlp in a killable subprocess, every connectio
 src/worker/media_tools.py — ffmpeg / ffprobe: the analysis-audio/1 recipe, the remux and stream-copy plans, tool versions
 src/worker/media_store.py — ChunkedWriter (create-if-absent, chunked, stop-aware) and the Gate B seed index
 src/worker/media_reporter.py — media_stored / media_failed on content.artifacts
+src/worker/fetch_wiring.py — Fetch's wiring (#399): the guarded client and its driver (#95, #104, #216, #298), the AIA completer, the fetch loop, and the temp tree's sweep (#189)
 src/worker/capture_wiring.py — Capture's wiring (#399): the one renderer it shares with a browser fetch, launched once when either wants it (#138, #63), and the capture loop
 src/worker/persist_wiring.py — Persist's wiring (#399): its consumer, only when turned on (broker#64), and the loop from the temp store into the permanent one, captures kept with captures (#189)
 src/worker/replicate_wiring.py — Replicate's wiring (#399): its consumer, on every host, and its loop over the temp and permanent stores, captures refused by name (#189); the writers come in from `run()` (#391)

@@ -17,7 +17,7 @@ destination actually contacted rather than only the first one requested.
 
 **Why it does not live in co-core.** ``AsyncFetchDriver`` accepts an injected
 ``httpx.AsyncClient``, so the guard is composed in at
-:func:`src.worker.main.run` rather than pushed upstream into a driver three
+:func:`src.worker.fetch_wiring.build_fetch_client` rather than pushed upstream into a driver three
 services share. Replicator's network position is Replicator's fact.
 
 **Resolving here moves where a name failure surfaces**, so this module owns its

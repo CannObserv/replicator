@@ -12,6 +12,7 @@ import time
 
 import pytest
 
+import src.worker.fetch_wiring
 import src.worker.main
 import src.worker.media_wiring
 from src.core.config import get_settings
@@ -116,7 +117,7 @@ async def test_fetch_and_media_share_one_pacer(monkeypatch, fake_redis):
     _media_on(monkeypatch)
     _loops_started(monkeypatch)
     pacers = {}
-    real_fetch = src.worker.main.build_handler
+    real_fetch = src.worker.fetch_wiring.build_handler
     real_fetcher = src.worker.media_wiring.MediaFetcher
 
     def fetch(**kwargs):
@@ -127,7 +128,7 @@ async def test_fetch_and_media_share_one_pacer(monkeypatch, fake_redis):
         pacers["media"] = kwargs["pacer"]
         return real_fetcher(**kwargs)
 
-    monkeypatch.setattr("src.worker.main.build_handler", fetch)
+    monkeypatch.setattr("src.worker.fetch_wiring.build_handler", fetch)
     monkeypatch.setattr("src.worker.media_wiring.MediaFetcher", fetcher)
 
     await run(asyncio.Event(), media_topic=MEDIA_TOPIC)

@@ -14,6 +14,7 @@ import os
 import pytest
 
 import src.worker.capture_wiring
+import src.worker.fetch_wiring
 import src.worker.main
 import src.worker.persist_wiring
 import src.worker.replicate_wiring
@@ -66,7 +67,7 @@ def recorded(monkeypatch):
         return build
 
     for module, name in (
-        (src.worker.main, "build_handler"),
+        (src.worker.fetch_wiring, "build_handler"),
         (src.worker.capture_wiring, "build_capture_handler"),
         (src.worker.persist_wiring, "build_persist_handler"),
         (src.worker.replicate_wiring, "build_replicate_handler"),
@@ -80,7 +81,7 @@ def recorded(monkeypatch):
         seen["run_sweeper"] = kwargs
 
     monkeypatch.setattr("src.worker.main.run_loop", stub_run_loop)
-    monkeypatch.setattr("src.worker.main.run_sweeper", stub_run_sweeper)
+    monkeypatch.setattr("src.worker.fetch_wiring.run_sweeper", stub_run_sweeper)
     monkeypatch.setattr(
         "src.worker.capture_wiring.build_renderer", lambda settings, guard: FakeRenderer()
     )
