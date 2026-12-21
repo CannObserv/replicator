@@ -4,13 +4,13 @@ Consumes ``content.fetch`` commands from the Redis change bus. See
 ``docs/plans/2026-06-25-replicator-mvp-design.md``.
 
 This module is the composition root: boot order, client lifetime, signal handling
-and supervision. A command kind's own wiring is moving into a module per kind
-(#399: ``src.worker.media_wiring``, ``src.worker.capture_wiring``,
-``src.worker.persist_wiring``, ``src.worker.replicate_wiring``), which hands ``run()``
-a ``src.worker.wiring.LoopSpec``.
-The consume path itself lives in ``src.worker.loop``, and the fetch → fingerprint →
-temp-store → ``blob_available`` work behind that module's handler seam lives in
-``src.worker.handler``.
+and supervision. Each command kind's own wiring lives in a module of its own
+(#399: ``src.worker.fetch_wiring``, ``src.worker.replicate_wiring``,
+``src.worker.persist_wiring``, ``src.worker.capture_wiring``,
+``src.worker.media_wiring``), which hands ``run()`` a ``src.worker.wiring.LoopSpec``;
+``run()`` supervises every spec's loops alike. The consume path itself lives in
+``src.worker.loop``, and the fetch → fingerprint → temp-store → ``blob_available``
+work behind that module's handler seam lives in ``src.worker.handler``.
 
 Bus clients are **injection-only** — the co-core driver never opens or closes the
 ``redis.asyncio.Redis`` client, so this module owns one for the worker lifetime
@@ -21,16 +21,13 @@ import asyncio
 import contextlib
 import functools
 import signal
-import ssl
 import stat
 from collections.abc import Coroutine
 from pathlib import Path
 from typing import Any, NamedTuple
 
-import httpx
 from co_core.pure.adapters.bus import streams
 from co_core.pure.util.blobstore import BlobStore
-from co_core_aio.fetch import AsyncFetchDriver
 from co_core_aio.gcs import AsyncGcsDriver
 from co_core_sync.drivers.blobstore import GcsBlobStore, ensure_directory
 from google.cloud import storage
@@ -50,18 +47,9 @@ from src.worker.aliases import AliasTable, load_alias_table
 from src.worker.browser_cgroup import CgroupUnavailableError, claim_worker_memory_low
 from src.worker.capture_wiring import build_capture, capture_consumer, prepare_browser
 from src.worker.checkout import checkout_refusal
-from src.worker.consumers import build_consumer, consumer_name_for
 from src.worker.credentials import load_fetch_credentials
-from src.worker.egress import (
-    BodyCeilingTransport,
-    CommandScopeTransport,
-    GuardedTransport,
-    blocked_networks,
-    never_storing_cookies,
-)
-from src.worker.handler import build_handler
+from src.worker.fetch_wiring import build_fetch, fetch_consumer, open_fetch_clients, sweeper_tasks
 from src.worker.loop import (
-    FETCH_SPEC,
     retry_at_boot,
     run_loop,
 )
@@ -77,9 +65,6 @@ from src.worker.policy import (
     run_policy_reader,
 )
 from src.worker.replicate_wiring import build_replicate, replicate_consumer
-from src.worker.reporter import build_failure_reporter
-from src.worker.retention import run_sweeper
-from src.worker.tls import ChainCompleter, verify_context
 from src.worker.wiring import Shared, close_logged
 
 logger = get_logger(__name__)
@@ -87,68 +72,6 @@ logger = get_logger(__name__)
 # Signals that mean "stop taking new work". SIGINT is included so an interactive
 # Ctrl-C drains the same way systemd's SIGTERM does.
 _STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT)
-
-
-def build_fetch_client(
-    settings: Settings, *, verify: ssl.SSLContext | bool = True
-) -> httpx.AsyncClient:
-    """The worker's fetch client, behind the destination guard (#95).
-
-    Built here rather than inside ``AsyncFetchDriver`` because the guard is a
-    fact about *this* service's network position, not about the driver three
-    services share: ``co_core_aio`` has no business knowing that Replicator sits
-    on a tailnet. The driver's no-argument form builds a bare client, so this is
-    the seam that makes the guard real — ``tests/worker/test_main.py`` pins that
-    the worker uses it.
-
-    ``follow_redirects=True`` matches the client the driver would have built.
-    The guard does not need redirects off — it runs per hop, which is the whole
-    reason it is a transport — and turning them off would break every issuer
-    whose URL redirects for ordinary reasons.
-
-    The range table is parsed here, at boot, before the consumer group is
-    joined: a malformed CIDR is a worker that does not start, rather than a
-    guard silently holding fewer ranges than the env file claims.
-
-    ⚠ **Passing a transport disables httpx's environment proxies** (CR 4).
-    ``AsyncClient`` computes ``allow_env_proxies = trust_env and transport is
-    None`` (0.28.1), so ``HTTP_PROXY`` / ``HTTPS_PROXY`` reached the client
-    ``AsyncFetchDriver()`` used to build and do not reach this one. Nothing sets
-    either variable on this host or in ``deploy/``, so this changes no
-    behaviour today — it is recorded because the failure is silent: an operator
-    who sets ``HTTPS_PROXY`` in ``/etc/replicator/.env`` expecting egress
-    control would get a direct connection and no error. Wiring the proxy back in
-    would also mean the guard checked the *proxy's* address rather than the
-    origin's, so it is a decision, not an oversight to correct in passing.
-
-    **Inside the guard, the body ceiling** (#104): every hop's body is counted as
-    it arrives against ``REPLICATOR_MAX_BLOB_BYTES``, so the driver's
-    ``response.content`` can no longer hold more than the handler will keep.
-    Inside rather than outside so a refused destination is refused before any
-    response exists to count.
-
-    **Outside the guard, the command scope** (#216): each hop reads its command's
-    scope, and cookies live there for one command's redirect chain. The client's
-    own jar never stores, which is what makes them per command rather than per
-    worker. Outermost so a scope refusal costs no DNS lookup.
-
-    **Innermost, the trust store** (#298): ``verify`` is the context the transport
-    handshakes with. The worker passes :func:`src.worker.tls.verify_context`, certifi's
-    roots plus the vendored Mozilla intermediates; ``True`` is httpx's own certifi
-    default, for callers that never handshake.
-    """
-    return httpx.AsyncClient(
-        transport=CommandScopeTransport(
-            GuardedTransport(
-                BodyCeilingTransport(
-                    httpx.AsyncHTTPTransport(verify=verify), max_bytes=settings.max_blob_bytes
-                ),
-                blocked=blocked_networks(settings.blocked_destination_cidrs),
-            )
-        ),
-        cookies=never_storing_cookies(),
-        follow_redirects=True,
-    )
 
 
 def warn_if_unreachable(blob_dir: Path) -> None:
@@ -811,28 +734,9 @@ async def run(
         # last: everything below may use it until it is closed.
         client = build_bus_client(settings)
         stack.push_async_callback(client.aclose)
-        # One driver for the worker's lifetime, not one per message: it wraps an
-        # httpx.AsyncClient whose connection pool is the point, and a per-message
-        # driver would open and discard a pool per fetch.
-        #
-        # **The client is ours to close, and the driver will not do it** (CR 1).
-        # ``AsyncFetchDriver`` closes its client only when it built it —
-        # ``_owns_client`` is False the moment one is injected — so ``fetcher.aclose()``
-        # is a no-op for this client and the pool would leak. Closed after the
-        # driver, not instead of it: aclose() is idempotent and a future co-core
-        # that does own an injected client must not find this one already closed
-        # out from under it.
-        fetch_client = build_fetch_client(settings, verify=verify_context())
-        stack.push_async_callback(fetch_client.aclose)
-        fetcher = AsyncFetchDriver(fetch_client)
-        stack.push_async_callback(fetcher.aclose)
-        # On the *same* context (#298): an intermediate it learns from a leaf's AIA
-        # URL is only useful in the store the fetch transport handshakes with. Its
-        # issuer client is ours too.
-        completer = ChainCompleter(
-            verify_context(), blocked=blocked_networks(settings.blocked_destination_cidrs)
-        )
-        stack.push_async_callback(completer.aclose)
+        # The fetch driver over the guarded client, and the AIA completer on the
+        # same context (#298), each closed by the stack.
+        fetch_clients = open_fetch_clients(settings, stack)
         # Removed again by the stack: left installed, a failure would leak global
         # signal state (harmless for a dying process, not for an in-process test).
         if stop is None:
@@ -840,15 +744,9 @@ async def run(
             install_signal_handlers(stop)
             stack.callback(remove_signal_handlers)
 
-        consumer = build_consumer(client, settings)
+        consumer = fetch_consumer(client, settings)
         # The second command stream (#29), on every host.
         replicate = replicate_consumer(client, settings, topic=replicate_topic)
-        # Recomputed rather than read back off the readers: AsyncBusConsumer keeps
-        # its consumer name private, and these are only for the journal. Through
-        # the same function ``build_consumer`` used, so the names logged are the
-        # names registered by construction rather than by two call sites agreeing
-        # (#77, CR round 1).
-        fetch_consumer_name = consumer_name_for(settings, settings.consumer_group)
         # The third command stream (#114 step 6), **only when an operator turned it
         # on**. No consumer means no group, so no `XGROUP CREATE … MKSTREAM` on a
         # broker that may not grant `content.persist` yet (broker#64): that refusal
@@ -998,6 +896,14 @@ async def run(
         # After the group, so a browser that cannot start skips nothing. One renderer for
         # capture and a browser fetch (#63): its lock is one browser at a time.
         browser = await prepare_browser(settings, capture=capture is not None)
+        # render="browser" (#63) rides the same renderer; None parks those commands.
+        fetch_spec = build_fetch(
+            consumer,
+            fetch_clients,
+            shared,
+            browser_fetcher=browser.fetcher,
+            credentials=fetch_credentials,
+        )
         # Never the raw store (#189): the captures temp tier.
         capture_spec = build_capture(capture, browser, shared, store=captures.writer)
         # The media path (#362), when on. After the renderer, as it always was.
@@ -1032,11 +938,9 @@ async def run(
             logger.info(
                 "worker ready",
                 extra={
-                    "group": settings.consumer_group,
-                    # One name per group since #77 — there is no single process-wide
-                    # consumer name any more, and these are what an operator matches
+                    # One name per group since #77, what an operator matches
                     # against XINFO output.
-                    "consumer": fetch_consumer_name,
+                    **fetch_spec.ready,
                     **replicate_spec.ready,
                     "build": settings.build_id,
                     # How long this worker will absorb a broker outage before
@@ -1069,81 +973,19 @@ async def run(
                 },
             )
         await _run_until_first_exit(
-            run_loop(
-                client=client,
-                consumer=consumer,
-                # The same value build_consumer used — threaded explicitly so the
-                # PEL the ceiling reads is provably the one the consumer acks against.
-                group=settings.consumer_group,
-                settings=settings,
-                handler=build_handler(
-                    fetcher=fetcher,
-                    store=store,
-                    # None where nothing measures the store (#7): see `shared`.
-                    ceiling_bytes=shared.ceiling_bytes,
-                    client=client,
-                    settings=settings,
-                    usage=usage,
-                    # Shared with capture (#138). Its numbers come from the
-                    # *same* map the reader below writes to (#19), as a bound
-                    # method so the byte path never learns there is a stream
-                    # behind it: two maps would both be individually correct and
-                    # the policies would never reach the pacer.
-                    pacer=pacer,
-                    # The same stop event the loop and the sweeper ride, so a
-                    # handler waiting out a politeness window does not hold a
-                    # SIGTERM for it (#12).
-                    stop=stop,
-                    # render="browser" (#63). None: parked, never fetched over HTTP.
-                    browser_fetcher=browser.fetcher,
-                    credentials=fetch_credentials,
-                    completer=completer,
-                ),
-                # The other outcome of a command, on the same stream: an issuer
-                # closes a pending entry off one consumer group either way (#9,
-                # co-core cannobserv#270).
-                reporter=build_failure_reporter(client=client),
-                # Which command stream this loop is: the payload type it accepts,
-                # its dedupe namespace, its journal label, and how it builds a
-                # failure report. A second loop over content.replicate is another
-                # run_loop with another spec, not another module (#29).
-                spec=FETCH_SPEC,
-                stop=stop,
-            ),
-            # The second command loop: same machinery, different spec (#29).
-            *(run_loop(client=client, stop=stop, **loop.kwargs()) for loop in replicate_spec.loops),
-            # The third command loop (#114 step 6), when enabled.
+            # Every command loop, in the order the kinds were built: fetch (the first
+            # stream), replicate (#29), then persist (#114 step 6), capture (#138) and
+            # media (#362, once per slot, #370) when each is on.
             *(
                 run_loop(client=client, stop=stop, **loop.kwargs())
-                for loop in (() if persist_spec is None else persist_spec.loops)
+                for spec in (fetch_spec, replicate_spec, persist_spec, capture_spec, media_spec)
+                if spec is not None
+                for loop in spec.loops
             ),
-            # The fourth command loop (#138), when enabled and the browser started.
-            *(
-                run_loop(client=client, stop=stop, **loop.kwargs())
-                for loop in (() if capture_spec is None else capture_spec.loops)
-            ),
-            # The fifth command loop (#362), when enabled, once per slot (#370).
-            *(
-                run_loop(client=client, stop=stop, **loop.kwargs())
-                for loop in (() if media_spec is None else media_spec.loops)
-            ),
-            # Retention is a task only over a filesystem. Under the
-            # object-store backend the window is a bucket lifecycle rule and
-            # `blob_dir` is None, so the sweep is not started rather than started
-            # and made to do nothing — a parked no-op task would still be a
-            # second thing that can end the worker.
-            *(
-                []
-                if blob_dir is None
-                else [
-                    run_sweeper(
-                        # The captures root too (#189): one disk, one ceiling.
-                        roots=(blob_dir, blob_dir / LOCAL_CAPTURES_DIR),
-                        settings=settings,
-                        usage=usage,
-                        stop=stop,
-                    )
-                ]
+            # The temp tree's sweep, over the filesystem only; the captures root too
+            # (#189): one disk, one ceiling.
+            *sweeper_tasks(
+                () if blob_dir is None else (blob_dir, blob_dir / LOCAL_CAPTURES_DIR), shared
             ),
             # Passed last: `_exit_failure` picks the raised failure by argument
             # order, and this task absorbs its own errors anyway, so it should
@@ -1154,7 +996,7 @@ async def run(
         logger.info(
             "worker stopped",
             extra={
-                "consumer": fetch_consumer_name,
+                "consumer": fetch_spec.ready["consumer"],
                 "replicate_consumer": replicate_spec.ready["replicate_consumer"],
             },
         )

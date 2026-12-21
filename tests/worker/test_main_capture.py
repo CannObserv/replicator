@@ -11,6 +11,7 @@ import json
 import pytest
 
 import src.worker.capture_wiring
+import src.worker.fetch_wiring
 import src.worker.main
 from src.core.config import get_settings
 from src.worker.browser import RuntimeUnavailableError
@@ -126,7 +127,7 @@ async def test_fetch_and_capture_share_one_pacer(monkeypatch, fake_redis):
     _renderer(monkeypatch, FakeRenderer())
     _loops_started(monkeypatch)
     pacers: dict[str, object] = {}
-    real_fetch = src.worker.main.build_handler
+    real_fetch = src.worker.fetch_wiring.build_handler
     real_capture = src.worker.capture_wiring.build_capture_handler
 
     def fetch(**kwargs):
@@ -137,7 +138,7 @@ async def test_fetch_and_capture_share_one_pacer(monkeypatch, fake_redis):
         pacers["capture"] = kwargs["pacer"]
         return real_capture(**kwargs)
 
-    monkeypatch.setattr("src.worker.main.build_handler", fetch)
+    monkeypatch.setattr("src.worker.fetch_wiring.build_handler", fetch)
     monkeypatch.setattr("src.worker.capture_wiring.build_capture_handler", capture)
 
     await run(asyncio.Event(), capture_topic=CAPTURE_TOPIC)
@@ -219,13 +220,13 @@ async def test_a_browser_that_cannot_be_built_degrades_capture_alone(
 def _browser_fetchers(monkeypatch) -> list:
     """What ``build_handler`` was given as ``browser_fetcher``, per call."""
     seen: list = []
-    real = src.worker.main.build_handler
+    real = src.worker.fetch_wiring.build_handler
 
     def record(**kwargs):
         seen.append(kwargs["browser_fetcher"])
         return real(**kwargs)
 
-    monkeypatch.setattr("src.worker.main.build_handler", record)
+    monkeypatch.setattr("src.worker.fetch_wiring.build_handler", record)
     return seen
 
 

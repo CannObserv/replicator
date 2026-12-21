@@ -12,7 +12,6 @@ import json
 import logging
 import os
 import signal
-import ssl
 import stat
 import tempfile
 import threading
@@ -20,7 +19,6 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
-import httpx
 import pytest
 from co_core.effects.fetch import FetchResult
 from co_core.pure.adapters.bus import streams
@@ -31,22 +29,19 @@ from co_core_sync.drivers.blobstore import LocalBlobStore
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import NoPermissionError
 
+import src.worker.fetch_wiring
 import src.worker.main
-import src.worker.main as main_module
 import src.worker.replicate_wiring
 import src.worker.retention
-from src.core.config import Settings, get_settings
+from src.core.config import get_settings
 from src.core.logging import configure_logging
 from src.storage.local_store import SweepSafeLocalBlobStore
 from src.storage.sweeper import SweepResult
 from src.worker.egress import (
-    RESOLVE_TIMEOUT_SECONDS,
-    BodyCeilingTransport,
     CommandScopeTransport,
     GuardedTransport,
 )
 from src.worker.main import (
-    build_fetch_client,
     install_signal_handlers,
     remove_signal_handlers,
     run,
@@ -54,6 +49,7 @@ from src.worker.main import (
 )
 from src.worker.tls import ChainCompleter, verify_context
 from tests.worker.conftest import make_command, now
+from tests.worker.test_fetch_wiring import _innermost_ssl_context
 
 
 @pytest.fixture(autouse=True)
@@ -465,7 +461,7 @@ async def test_run_closes_the_fetch_driver(monkeypatch, fake_redis, tmp_path):
         async def aclose(self):
             closed.append(True)
 
-    monkeypatch.setattr("src.worker.main.AsyncFetchDriver", RecordingDriver)
+    monkeypatch.setattr("src.worker.fetch_wiring.AsyncFetchDriver", RecordingDriver)
 
     await run(_stopped())
 
@@ -503,7 +499,7 @@ async def test_a_close_that_raises_skips_no_close_after_it(monkeypatch, fake_red
         return await real_aclose(*args, **kwargs)
 
     monkeypatch.setattr(fake_redis, "aclose", recording_aclose)
-    monkeypatch.setattr("src.worker.main.AsyncFetchDriver", FailingDriver)
+    monkeypatch.setattr("src.worker.fetch_wiring.AsyncFetchDriver", FailingDriver)
 
     with pytest.raises(RuntimeError, match="driver close failed"):
         await run(_stopped())
@@ -544,7 +540,7 @@ async def _run_until_published(monkeypatch, fake_redis, blob_dir, *, gave_up=lam
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(blob_dir))
     monkeypatch.setenv("REPLICATOR_CONSUMER_START_ID", "0")
     monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
-    monkeypatch.setattr("src.worker.main.AsyncFetchDriver", _PageDriver)
+    monkeypatch.setattr("src.worker.fetch_wiring.AsyncFetchDriver", _PageDriver)
     await fake_redis.xadd(streams.CONTENT_FETCH, make_command("cmd-wired"))
 
     stop = asyncio.Event()
@@ -820,7 +816,7 @@ async def test_the_sweeper_and_the_byte_path_share_one_measurement(
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
     monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     seen = {}
-    real_build_handler = src.worker.main.build_handler
+    real_build_handler = src.worker.fetch_wiring.build_handler
 
     def recording_build_handler(**kwargs):
         seen["handler"] = kwargs["usage"]
@@ -829,8 +825,8 @@ async def test_the_sweeper_and_the_byte_path_share_one_measurement(
     async def recording_run_sweeper(**kwargs):
         seen["sweeper"] = kwargs["usage"]
 
-    monkeypatch.setattr("src.worker.main.build_handler", recording_build_handler)
-    monkeypatch.setattr("src.worker.main.run_sweeper", recording_run_sweeper)
+    monkeypatch.setattr("src.worker.fetch_wiring.build_handler", recording_build_handler)
+    monkeypatch.setattr("src.worker.fetch_wiring.run_sweeper", recording_run_sweeper)
 
     await run(_stopped())
 
@@ -847,7 +843,7 @@ async def test_the_byte_path_and_the_policy_reader_share_one_map(monkeypatch, fa
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
     monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     seen = {}
-    real_build_handler = src.worker.main.build_handler
+    real_build_handler = src.worker.fetch_wiring.build_handler
 
     def recording_build_handler(**kwargs):
         seen["policy"] = kwargs["pacer"]._policy
@@ -856,7 +852,7 @@ async def test_the_byte_path_and_the_policy_reader_share_one_map(monkeypatch, fa
     async def recording_run_policy_reader(*args, **kwargs):
         seen["reader"] = kwargs["policies"]
 
-    monkeypatch.setattr("src.worker.main.build_handler", recording_build_handler)
+    monkeypatch.setattr("src.worker.fetch_wiring.build_handler", recording_build_handler)
     monkeypatch.setattr("src.worker.main.run_policy_reader", recording_run_policy_reader)
 
     await run(_stopped())
@@ -926,7 +922,7 @@ async def test_a_failing_consume_loop_stops_the_sweeper_and_propagates(
             returned.append(True)
 
     monkeypatch.setattr("src.worker.main.run_loop", failing_run_loop)
-    monkeypatch.setattr("src.worker.main.run_sweeper", recording_run_sweeper)
+    monkeypatch.setattr("src.worker.fetch_wiring.run_sweeper", recording_run_sweeper)
 
     async with asyncio.timeout(5):
         with pytest.raises(RuntimeError, match="broker is gone"):
@@ -947,7 +943,7 @@ async def test_a_failing_sweeper_does_not_go_unnoticed(monkeypatch, fake_redis, 
     async def failing_run_sweeper(**kwargs):
         raise RuntimeError("sweeper bug")
 
-    monkeypatch.setattr("src.worker.main.run_sweeper", failing_run_sweeper)
+    monkeypatch.setattr("src.worker.fetch_wiring.run_sweeper", failing_run_sweeper)
 
     async with asyncio.timeout(5):
         with pytest.raises(RuntimeError, match="sweeper bug"):
@@ -973,7 +969,7 @@ async def test_cancelling_the_worker_does_not_strand_its_tasks(monkeypatch, fake
             finished.append(True)
             raise
 
-    monkeypatch.setattr("src.worker.main.run_sweeper", recording_run_sweeper)
+    monkeypatch.setattr("src.worker.fetch_wiring.run_sweeper", recording_run_sweeper)
     task = asyncio.create_task(run(asyncio.Event()))
     await asyncio.wait_for(started.wait(), 5)
 
@@ -1004,7 +1000,7 @@ async def test_a_sweeper_failing_during_shutdown_is_still_reported(
         await asyncio.sleep(0.01)
         raise RuntimeError("sweeper bug during shutdown")
 
-    monkeypatch.setattr("src.worker.main.run_sweeper", failing_on_the_way_out)
+    monkeypatch.setattr("src.worker.fetch_wiring.run_sweeper", failing_on_the_way_out)
     configure_logging(logging.INFO)
 
     await run(_stopped())
@@ -1029,7 +1025,7 @@ async def test_the_sweeper_is_given_an_absolute_root(monkeypatch, fake_redis, tm
     async def recording_run_sweeper(**kwargs):
         roots.append(kwargs["roots"][0])
 
-    monkeypatch.setattr("src.worker.main.run_sweeper", recording_run_sweeper)
+    monkeypatch.setattr("src.worker.fetch_wiring.run_sweeper", recording_run_sweeper)
 
     await run(_stopped())
 
@@ -1060,7 +1056,7 @@ async def test_every_task_failure_is_reported_even_when_they_land_together(
         raise RuntimeError("sweeper failed")
 
     monkeypatch.setattr("src.worker.main.run_loop", failing_run_loop)
-    monkeypatch.setattr("src.worker.main.run_sweeper", failing_run_sweeper)
+    monkeypatch.setattr("src.worker.fetch_wiring.run_sweeper", failing_run_sweeper)
     configure_logging(logging.INFO)
 
     with pytest.raises(RuntimeError, match="loop failed"):
@@ -1085,7 +1081,7 @@ async def test_a_failure_racing_an_external_cancel_is_reported(
         except asyncio.CancelledError:
             raise RuntimeError("sweeper failed on the way down") from None
 
-    monkeypatch.setattr("src.worker.main.run_sweeper", failing_when_cancelled)
+    monkeypatch.setattr("src.worker.fetch_wiring.run_sweeper", failing_when_cancelled)
     configure_logging(logging.INFO)
     task = asyncio.create_task(run(asyncio.Event()))
     await asyncio.wait_for(started.wait(), 5)
@@ -1449,13 +1445,13 @@ async def test_the_gcs_backend_hands_the_byte_path_no_ceiling(monkeypatch, fake_
     monkeypatch.setattr("src.worker.main.GcsBlobStore", lambda *a, **kw: object())
     monkeypatch.setattr("src.worker.main.preflight_object_store", lambda store, settings: None)
     seen = {}
-    real = src.worker.main.build_handler
+    real = src.worker.fetch_wiring.build_handler
 
     def recording(**kwargs):
         seen.update(kwargs)
         return real(**kwargs)
 
-    monkeypatch.setattr("src.worker.main.build_handler", recording)
+    monkeypatch.setattr("src.worker.fetch_wiring.build_handler", recording)
 
     await run(_stopped())
 
@@ -1469,13 +1465,13 @@ async def test_the_local_backend_still_hands_over_its_ceiling(monkeypatch, fake_
     get_settings.cache_clear()
     monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     seen = {}
-    real = src.worker.main.build_handler
+    real = src.worker.fetch_wiring.build_handler
 
     def recording(**kwargs):
         seen.update(kwargs)
         return real(**kwargs)
 
-    monkeypatch.setattr("src.worker.main.build_handler", recording)
+    monkeypatch.setattr("src.worker.fetch_wiring.build_handler", recording)
 
     await run(_stopped())
 
@@ -1508,108 +1504,6 @@ async def test_the_gcs_boot_log_states_the_horizon_it_will_publish(
     assert stated, "the object-store boot line is missing"
     assert stated[0]["blob_ttl_seconds"] == 604800.0
     assert "daysSinceCustomTime" in json.dumps(stated[0])
-
-
-def test_the_worker_builds_its_fetch_client_behind_the_destination_guard(monkeypatch):
-    """The guard is only a guard if the worker's own client is the guarded one.
-
-    ``AsyncFetchDriver()`` with no argument builds a bare ``httpx.AsyncClient``,
-    and a guard nobody composes in is a module with passing tests and no effect
-    (#95). This asserts the seam rather than the behaviour: the behaviour is
-    ``tests/worker/test_egress.py``'s.
-    """
-    monkeypatch.delenv("REPLICATOR_BLOCKED_DESTINATIONS", raising=False)
-
-    client = build_fetch_client(Settings())
-
-    # ``_transport`` is private, and deliberately reached for anyway (#95 CR 8):
-    # httpx exposes no public accessor, and the alternative — asserting through
-    # a request — is what ``test_egress.py`` covers end to end. An httpx upgrade
-    # that renames it fails here loudly, which is the right failure: it means
-    # nothing is checking that the worker's client is the guarded one.
-    assert isinstance(client, httpx.AsyncClient)
-    assert isinstance(client._transport._inner, GuardedTransport)
-    assert client.follow_redirects is True, (
-        "redirects stay on — the guard checks each hop rather than refusing the feature"
-    )
-
-
-def test_the_worker_scopes_every_hop_to_its_command_outermost(monkeypatch):
-    """#216: the scope transport wraps the guard, and the client's own jar never stores.
-
-    Outermost so a credential out of scope is refused before a DNS lookup (operator
-    call 5). The never-storing jar is what makes cookies per command (call 1A): the
-    scope's cookies are then the only ones a hop carries.
-    """
-    monkeypatch.delenv("REPLICATOR_BLOCKED_DESTINATIONS", raising=False)
-
-    client = build_fetch_client(Settings())
-
-    assert isinstance(client._transport, CommandScopeTransport)
-    assert isinstance(client._transport._inner, GuardedTransport)
-    client.cookies.extract_cookies(
-        httpx.Response(
-            200,
-            headers={"set-cookie": "sid=abc; Path=/"},
-            request=httpx.Request("GET", "https://a.example/"),
-        )
-    )
-    assert len(client.cookies.jar) == 0
-
-
-def test_the_operators_ranges_reach_the_worker_guard(monkeypatch):
-    """A configured table is the one the worker enforces, not just the one it parses."""
-    monkeypatch.setenv("REPLICATOR_BLOCKED_DESTINATIONS", "10.0.0.0/8")
-
-    client = build_fetch_client(Settings())
-
-    assert [str(net) for net in client._transport._inner._guard._blocked] == ["10.0.0.0/8"]
-
-
-def test_the_worker_guard_resolves_under_the_budgeted_cap(monkeypatch):
-    """The resolve cap the deploy tests reason about is the one the worker runs with (#100 CR 9).
-
-    ``tests/test_deploy.py`` added ``RESOLVE_TIMEOUT_SECONDS`` to the
-    ``TimeoutStopSec`` sum until #104 folded it into the whole-fetch deadline, and
-    still asserts it fits inside that deadline. A ``resolve_timeout=`` passed in
-    ``build_fetch_client`` would change the real cap with that test still green,
-    reasoning about a number the worker does not use.
-    """
-    monkeypatch.delenv("REPLICATOR_BLOCKED_DESTINATIONS", raising=False)
-
-    client = build_fetch_client(Settings())
-
-    assert client._transport._inner._guard._resolve_timeout == RESOLVE_TIMEOUT_SECONDS
-
-
-def test_the_worker_stops_reading_a_body_at_the_blob_ceiling(monkeypatch):
-    """#104: the ceiling the handler keeps to is the one the worker's client reads to.
-
-    Inside the guard, so a destination is refused before a byte of anything is
-    counted. The same ``_transport`` reach as the guard's own test, for its reason.
-    """
-    monkeypatch.setenv("REPLICATOR_MAX_BLOB_BYTES", "4096")
-
-    client = build_fetch_client(Settings())
-
-    guard = client._transport._inner
-    assert isinstance(guard, GuardedTransport)
-    inner = guard._inner
-    assert isinstance(inner, BodyCeilingTransport)
-    assert inner._max_bytes == 4096
-
-
-def test_a_malformed_range_stops_the_worker_at_boot(monkeypatch):
-    """A typo is a worker that will not start, not a guard holding fewer ranges.
-
-    Parsed here rather than at settings construction so the deny set has one
-    home; the cost of that choice is that this must be checked at boot, which is
-    what this test pins.
-    """
-    monkeypatch.setenv("REPLICATOR_BLOCKED_DESTINATIONS", "10.0.0.0/8, not-a-range")
-
-    with pytest.raises(ValueError, match="not-a-range"):
-        build_fetch_client(Settings())
 
 
 # The permanent store (#114, plan step 5): host configuration, like the temp
@@ -1773,13 +1667,13 @@ async def test_the_boot_reads_the_fetch_credential_table(monkeypatch, fake_redis
     monkeypatch.setenv("REPLICATOR_FETCH_CREDENTIALS_FILE", str(table))
     monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     seen = {}
-    real_build_handler = src.worker.main.build_handler
+    real_build_handler = src.worker.fetch_wiring.build_handler
 
     def recording_build_handler(**kwargs):
         seen["credentials"] = kwargs.get("credentials")
         return real_build_handler(**kwargs)
 
-    monkeypatch.setattr("src.worker.main.build_handler", recording_build_handler)
+    monkeypatch.setattr("src.worker.fetch_wiring.build_handler", recording_build_handler)
 
     await run(_stopped())
 
@@ -1790,28 +1684,6 @@ async def test_the_boot_reads_the_fetch_credential_table(monkeypatch, fake_redis
     [loaded] = [line for line in lines if line.get("message") == "fetch credentials loaded"]
     assert list(loaded["provisioned"]) == ["fetch-wa-leg-api"]
     assert value not in out
-
-
-def _innermost_ssl_context(client: httpx.AsyncClient):
-    """The ``SSLContext`` the worker's real transport handshakes with (#298).
-
-    Through the private chain for #95 CR 8's reason: no public accessor exists,
-    and a context nobody composes in is a bundle with passing tests and no effect.
-    """
-    transport = client._transport
-    while hasattr(transport, "_inner"):
-        transport = transport._inner
-    assert isinstance(transport, httpx.AsyncHTTPTransport)
-    return transport._pool._ssl_context
-
-
-def test_the_fetch_client_handshakes_with_the_context_it_is_given(monkeypatch):
-    monkeypatch.delenv("REPLICATOR_BLOCKED_DESTINATIONS", raising=False)
-    context = ssl.create_default_context()
-
-    client = build_fetch_client(Settings(), verify=context)
-
-    assert _innermost_ssl_context(client) is context
 
 
 async def test_run_fetches_with_the_shared_verify_context(monkeypatch, fake_redis, tmp_path):
@@ -1830,7 +1702,7 @@ async def test_run_fetches_with_the_shared_verify_context(monkeypatch, fake_redi
         async def aclose(self):
             pass
 
-    monkeypatch.setattr("src.worker.main.AsyncFetchDriver", RecordingDriver)
+    monkeypatch.setattr("src.worker.fetch_wiring.AsyncFetchDriver", RecordingDriver)
 
     await run(_stopped())
 
@@ -1845,13 +1717,13 @@ async def test_run_hands_the_byte_path_a_completer_on_the_same_context(
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
     monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     completers = []
-    real = main_module.build_handler
+    real = src.worker.fetch_wiring.build_handler
 
     def recording(**kwargs):
         completers.append(kwargs.get("completer"))
         return real(**kwargs)
 
-    monkeypatch.setattr("src.worker.main.build_handler", recording)
+    monkeypatch.setattr("src.worker.fetch_wiring.build_handler", recording)
 
     await run(_stopped())
 

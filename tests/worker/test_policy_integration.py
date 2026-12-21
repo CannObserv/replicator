@@ -20,6 +20,7 @@ from co_core.pure.adapters.bus import streams
 from co_core.pure.adapters.bus.envelope import to_wire
 from co_core.pure.models.changes import FetchPolicyState
 
+import src.worker.fetch_wiring
 import src.worker.main
 from src.core.config import get_settings
 from src.worker.main import run
@@ -222,7 +223,7 @@ async def test_run_replays_the_named_policy_stream_into_the_byte_path(
     await publish(real_redis, policy_topic, "slow.test", 30.0)
 
     seen = {}
-    real_build_handler = src.worker.main.build_handler
+    real_build_handler = src.worker.fetch_wiring.build_handler
 
     def recording_build_handler(**kwargs):
         # The pacer, not `policy`: since #138 the map reaches the byte path inside
@@ -238,7 +239,7 @@ async def test_run_replays_the_named_policy_stream_into_the_byte_path(
     async def stubbed_run_loop(**kwargs):
         """Returns immediately, which is what winds the run down."""
 
-    monkeypatch.setattr("src.worker.main.build_handler", recording_build_handler)
+    monkeypatch.setattr("src.worker.fetch_wiring.build_handler", recording_build_handler)
     monkeypatch.setattr("src.worker.main.run_loop", stubbed_run_loop)
 
     try:
