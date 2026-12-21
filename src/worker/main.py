@@ -6,7 +6,8 @@ Consumes ``content.fetch`` commands from the Redis change bus. See
 This module is the composition root: boot order, client lifetime, signal handling
 and supervision. A command kind's own wiring is moving into a module per kind
 (#399: ``src.worker.media_wiring``, ``src.worker.capture_wiring``,
-``src.worker.persist_wiring``), which hands ``run()`` a ``src.worker.wiring.LoopSpec``.
+``src.worker.persist_wiring``, ``src.worker.replicate_wiring``), which hands ``run()``
+a ``src.worker.wiring.LoopSpec``.
 The consume path itself lives in ``src.worker.loop``, and the fetch → fingerprint →
 temp-store → ``blob_available`` work behind that module's handler seam lives in
 ``src.worker.handler``.
@@ -61,7 +62,6 @@ from src.worker.egress import (
 from src.worker.handler import build_handler
 from src.worker.loop import (
     FETCH_SPEC,
-    REPLICATE_SPEC,
     retry_at_boot,
     run_loop,
 )
@@ -76,8 +76,7 @@ from src.worker.policy import (
     replay_policies,
     run_policy_reader,
 )
-from src.worker.replicate import build_replicate_handler
-from src.worker.replicate_reporter import build_completion_publisher, build_replicate_reporter
+from src.worker.replicate_wiring import build_replicate, replicate_consumer
 from src.worker.reporter import build_failure_reporter
 from src.worker.retention import run_sweeper
 from src.worker.tls import ChainCompleter, verify_context
@@ -842,19 +841,14 @@ async def run(
             stack.callback(remove_signal_handlers)
 
         consumer = build_consumer(client, settings)
-        # The second command stream (#29). Its own group, its own PEL, its own
-        # dedupe namespace — everything a competing-consumer command stream needs
-        # not to interfere with the first one.
-        replicate_consumer = build_consumer(
-            client, settings, topic=replicate_topic, group=settings.replicate_consumer_group
-        )
+        # The second command stream (#29), on every host.
+        replicate = replicate_consumer(client, settings, topic=replicate_topic)
         # Recomputed rather than read back off the readers: AsyncBusConsumer keeps
         # its consumer name private, and these are only for the journal. Through
         # the same function ``build_consumer`` used, so the names logged are the
         # names registered by construction rather than by two call sites agreeing
         # (#77, CR round 1).
         fetch_consumer_name = consumer_name_for(settings, settings.consumer_group)
-        replicate_consumer_name = consumer_name_for(settings, settings.replicate_consumer_group)
         # The third command stream (#114 step 6), **only when an operator turned it
         # on**. No consumer means no group, so no `XGROUP CREATE … MKSTREAM` on a
         # broker that may not grant `content.persist` yet (broker#64): that refusal
@@ -936,7 +930,7 @@ async def run(
         # group exists, like the setting.
         for boot_consumer, boot_group, start_id in (
             (consumer, settings.consumer_group, settings.consumer_start_id),
-            (replicate_consumer, settings.replicate_consumer_group, settings.consumer_start_id),
+            (replicate, settings.replicate_consumer_group, settings.consumer_start_id),
             (persist, settings.persist_consumer_group, settings.consumer_start_id),
             (capture, settings.capture_consumer_group, "0"),
             # Media's at `0` too (#362), and for capture's reason.
@@ -997,6 +991,9 @@ async def run(
             ceiling_bytes=None if blob_dir is None else settings.blob_max_total_bytes,
         )
         # A capture is kept with captures, never in the raw permanent store (#189).
+        replicate_spec = build_replicate(
+            replicate, shared, refused=captures.refused, writers=writers
+        )
         persist_spec = build_persist(persist, shared, captures=captures.family)
         # After the group, so a browser that cannot start skips nothing. One renderer for
         # capture and a browser fetch (#63): its lock is one browser at a time.
@@ -1040,8 +1037,7 @@ async def run(
                     # consumer name any more, and these are what an operator matches
                     # against XINFO output.
                     "consumer": fetch_consumer_name,
-                    "replicate_group": settings.replicate_consumer_group,
-                    "replicate_consumer": replicate_consumer_name,
+                    **replicate_spec.ready,
                     "build": settings.build_id,
                     # How long this worker will absorb a broker outage before
                     # exiting. In the journal at every boot because the unit's
@@ -1114,32 +1110,8 @@ async def run(
                 spec=FETCH_SPEC,
                 stop=stop,
             ),
-            # The second command loop: same machinery, different spec (#29). It
-            # writes nothing yet — no provider is enabled on any host — so every
-            # command is refused with an accurate reason and a real fact, which
-            # is what lets Archiver build against it before the writers land.
-            run_loop(
-                client=client,
-                consumer=replicate_consumer,
-                group=settings.replicate_consumer_group,
-                settings=settings,
-                handler=build_replicate_handler(
-                    store=store,
-                    permanent_stores=permanent_stores,
-                    # Captures are not published (archiver#411): refused by name,
-                    # not by being absent from the sources (#189).
-                    refused_stores=captures.refused,
-                    aliases=aliases,
-                    writers=writers,
-                    # The success fact is the handler's to publish, exactly as
-                    # blob_available is the byte path's — the loop sees failures.
-                    complete=build_completion_publisher(client=client),
-                    write_timeout_seconds=settings.replicate_write_timeout_seconds,
-                ),
-                reporter=build_replicate_reporter(client=client),
-                spec=REPLICATE_SPEC,
-                stop=stop,
-            ),
+            # The second command loop: same machinery, different spec (#29).
+            *(run_loop(client=client, stop=stop, **loop.kwargs()) for loop in replicate_spec.loops),
             # The third command loop (#114 step 6), when enabled.
             *(
                 run_loop(client=client, stop=stop, **loop.kwargs())
@@ -1181,7 +1153,10 @@ async def run(
         )
         logger.info(
             "worker stopped",
-            extra={"consumer": fetch_consumer_name, "replicate_consumer": replicate_consumer_name},
+            extra={
+                "consumer": fetch_consumer_name,
+                "replicate_consumer": replicate_spec.ready["replicate_consumer"],
+            },
         )
 
 

@@ -33,6 +33,7 @@ from redis.exceptions import NoPermissionError
 
 import src.worker.main
 import src.worker.main as main_module
+import src.worker.replicate_wiring
 import src.worker.retention
 from src.core.config import Settings, get_settings
 from src.core.logging import configure_logging
@@ -354,6 +355,28 @@ async def test_worker_ready_names_both_consumers(monkeypatch, fake_redis, tmp_pa
         await run(stop)
         record = json.loads(
             next(ln for ln in capsys.readouterr().out.splitlines() if "worker ready" in ln)
+        )
+    finally:
+        root.handlers, root.level = saved_handlers, saved_level
+
+    assert record["consumer"] == "replicator-fetch-1"
+    assert record["replicate_consumer"] == "replicator-replicate-1"
+
+
+async def test_worker_stopped_names_both_consumers(monkeypatch, fake_redis, tmp_path, capsys):
+    """The closing line carries the same names as the opening one (#77, #399)."""
+    monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
+    monkeypatch.delenv("REPLICATOR_CONSUMER_NAME", raising=False)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
+    get_settings.cache_clear()
+    stop = _ended_by_the_loop(monkeypatch)
+
+    root = logging.getLogger()
+    saved_handlers, saved_level = root.handlers[:], root.level
+    try:
+        await run(stop)
+        record = json.loads(
+            next(ln for ln in capsys.readouterr().out.splitlines() if "worker stopped" in ln)
         )
     finally:
         root.handlers, root.level = saved_handlers, saved_level
@@ -1601,13 +1624,13 @@ def _permanent_env(monkeypatch, tmp_path, bucket="a-permanent-bucket"):
 
 def _capture_handler(monkeypatch) -> dict:
     captured: dict = {}
-    real = src.worker.main.build_replicate_handler
+    real = src.worker.replicate_wiring.build_replicate_handler
 
     def capture(**kwargs):
         captured.update(kwargs)
         return real(**kwargs)
 
-    monkeypatch.setattr("src.worker.main.build_replicate_handler", capture)
+    monkeypatch.setattr("src.worker.replicate_wiring.build_replicate_handler", capture)
     return captured
 
 
