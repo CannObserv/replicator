@@ -210,7 +210,7 @@ def test_the_spec_names_the_media_stream_and_its_own_dedupe_segment():
 
 # kept_uri (#388): carried on every kept output, stored or not, through the strict Emit.
 
-KEPT = f"gs://co-gcs-replicator/blobs/{MP3}.bin"
+KEPT = f"gs://co-gcs-example-permanent/blobs/{MP3}.bin"
 
 
 async def test_a_stored_kept_output_carries_its_permanent_copy(fake_redis):

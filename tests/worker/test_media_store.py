@@ -807,7 +807,7 @@ class CopyClient:
 async def _copy(bucket, digests, *, stop=None, options=None):
     return await _writer(bucket, FakePut(digests.md5_b64), stop=stop).copy_if_absent(
         "media/full-" + digests.sha256 + ".mp4",
-        source_bucket="co-gcs-replicator",
+        source_bucket="co-gcs-example-permanent",
         source_name="blobs/" + digests.sha256 + ".bin",
         content_type="video/mp4",
         digests=digests,
@@ -826,7 +826,7 @@ async def test_a_copy_rewrites_token_by_token_under_if_generation_match_zero(tmp
     assert {r["if_generation_match"] for r in bucket.rewrites} == {0}
     assert {r["timeout"] for r in bucket.rewrites} == {5}
     assert {r["source"] for r in bucket.rewrites} == {
-        ("co-gcs-replicator", f"blobs/{digests.sha256}.bin")
+        ("co-gcs-example-permanent", f"blobs/{digests.sha256}.bin")
     }
     assert written.uri == f"gs://co-gcs-media/media/full-{digests.sha256}.mp4"
     assert written.created is True

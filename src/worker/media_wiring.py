@@ -36,7 +36,7 @@ from src.core.logging import get_logger
 from src.worker.consumers import build_consumer, resolve_consumer_name
 from src.worker.egress import DestinationGuard, GuardedTransport, blocked_networks
 from src.worker.loop import MEDIA_SPEC, OwnPending
-from src.worker.media import STARTED_MARKER, Analysis, Tools, build_media_handler
+from src.worker.media import STARTED_MARKER, Analysis, Kept, Tools, build_media_handler
 from src.worker.media_fetch import HoldBook, MediaFetcher
 from src.worker.media_reporter import build_media_publisher, build_media_reporter
 from src.worker.media_store import ChunkedWriter, Copier, SeedIndex
@@ -144,6 +144,9 @@ async def build_media(
             close_logged, close, logger=logger, message="failed to close a media seam"
         )
     seed = load_media_seed(settings) if parts.copier is not None else SeedIndex({})
+    # Keeping the originals (#388): the permanent bucket's own writer. None where it
+    # could not be built; a command that asks to keep then retries, never files bare.
+    kept_writer = await build_kept_writer(settings, stop)
     handler = build_media_handler(
         fetcher=fetcher,
         aliases=shared.aliases,
@@ -155,6 +158,15 @@ async def build_media(
             source_md5=parts.source_md5,
             store_key=permanent.key_for,
             timeout_seconds=int(settings.replicate_write_timeout_seconds),
+        ),
+        kept=(
+            None
+            if kept_writer is None
+            else Kept(
+                writer=kept_writer,
+                bucket=settings.permanent_bucket,
+                key_for=permanent.key_for,
+            )
         ),
         scratch_dir=slots.scratch,
         deadline_seconds=settings.media_max_seconds,
@@ -201,6 +213,9 @@ async def build_media(
         "media_disk_reserve_bytes": settings.media_disk_reserve_bytes,
         "media_claim_min_idle_ms": settings.media_claim_min_idle_ms,
         "media_seed_entries": len(seed),
+        # Whether this worker honours keep_originals (#388 decision 7), for the operator:
+        # Archiver reads each output's kept_uri, not this.
+        "media_keep_originals": "unavailable" if kept_writer is None else "supported",
     }
     return LoopSpec(loops=loops, ready=ready)
 
@@ -315,6 +330,32 @@ async def build_media_analysis_parts(
             return None
 
     return MediaAnalysisParts(copier=copier, source_md5=source_md5, closers=(copier.aclose,))
+
+
+async def build_kept_writer(settings: Settings, stop: asyncio.Event) -> ChunkedWriter | None:
+    """The permanent bucket's chunked writer, for keeping the originals (#388).
+
+    On the worker's own identity (ADC), which already creates objects there for persist
+    and the analysis copy: no alias, no new grant. Chunked and stop-aware like the
+    destination's, so a 12 GiB original holds no SIGTERM. ``storage.Client()`` resolves
+    ADC, so it is built once, here, off the loop. A failure is logged and returns
+    ``None``: ``keep_originals`` then retries, and fetch and the rest go on.
+    """
+    try:
+        gcs = await asyncio.to_thread(storage.Client)
+    except Exception as exc:
+        logger.error(
+            "could not build the permanent-store writer — keep_originals commands will retry",
+            extra={"error": f"{type(exc).__name__}: {exc}"},
+        )
+        return None
+    return ChunkedWriter(
+        gcs.bucket(settings.permanent_bucket),
+        chunk_bytes=settings.media_upload_chunk_bytes,
+        # One chunk is one object-store operation: the blob timeout, as the destination's.
+        timeout_seconds=settings.blob_timeout_seconds,
+        stop=stop,
+    )
 
 
 def load_media_seed(settings: Settings) -> SeedIndex:
