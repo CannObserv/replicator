@@ -40,6 +40,9 @@ class Shared:
     stop: asyncio.Event
     pacer: HostPacer
     aliases: AliasTable
+    # The temp store, one for every loop that reads or writes it: any state a backend
+    # holds — the object store's client pool (#7) — would otherwise be two (CR #18).
+    store: BlobStore
     permanent_stores: tuple[BlobStore, ...]
     # One usage for every writer to the temp disk and the sweep that measures it:
     # wired twice, the ceiling would never fire. ``ceiling_bytes`` is ``None`` where

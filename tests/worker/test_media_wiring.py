@@ -71,6 +71,7 @@ def _shared(settings, fake_redis) -> Shared:
         stop=asyncio.Event(),
         pacer=HostPacer(settings.min_host_interval_seconds),
         aliases=AliasTable(bindings={}),
+        store=object(),
         permanent_stores=(FakeStore(),),
         usage=BlobUsage(),
         ceiling_bytes=None,

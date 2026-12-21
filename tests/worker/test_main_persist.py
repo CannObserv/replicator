@@ -13,6 +13,7 @@ import pytest
 from co_core_sync.drivers.blobstore import LocalBlobStore
 
 import src.worker.main
+import src.worker.persist_wiring
 from src.core.config import get_settings
 from src.worker.main import run
 
@@ -77,13 +78,13 @@ async def test_on_it_consumes_with_its_own_group_into_the_permanent_store(
     permanent = LocalBlobStore(tmp_path / "permanent")
     monkeypatch.setattr("src.worker.main.build_permanent_stores", lambda settings: (permanent,))
     captured: dict = {}
-    real = src.worker.main.build_persist_handler
+    real = src.worker.persist_wiring.build_persist_handler
 
     def capture(**kwargs):
         captured.update(kwargs)
         return real(**kwargs)
 
-    monkeypatch.setattr("src.worker.main.build_persist_handler", capture)
+    monkeypatch.setattr("src.worker.persist_wiring.build_persist_handler", capture)
 
     stop, labels = _loops_started(monkeypatch)
 

@@ -15,6 +15,7 @@ import pytest
 
 import src.worker.capture_wiring
 import src.worker.main
+import src.worker.persist_wiring
 from src.core.config import CAPTURE_KEPT_PREFIX, CAPTURE_TEMP_PREFIX, get_settings
 from src.worker.main import run
 from src.worker.persist import StoreFamily
@@ -66,7 +67,7 @@ def recorded(monkeypatch):
     for module, name in (
         (src.worker.main, "build_handler"),
         (src.worker.capture_wiring, "build_capture_handler"),
-        (src.worker.main, "build_persist_handler"),
+        (src.worker.persist_wiring, "build_persist_handler"),
         (src.worker.main, "build_replicate_handler"),
     ):
         monkeypatch.setattr(module, name, recording(name, getattr(module, name)))

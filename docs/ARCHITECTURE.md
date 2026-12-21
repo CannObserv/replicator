@@ -73,6 +73,7 @@ src/worker/media_tools.py — ffmpeg / ffprobe: the analysis-audio/1 recipe, the
 src/worker/media_store.py — ChunkedWriter (create-if-absent, chunked, stop-aware) and the Gate B seed index
 src/worker/media_reporter.py — media_stored / media_failed on content.artifacts
 src/worker/capture_wiring.py — Capture's wiring (#399): the one renderer it shares with a browser fetch, launched once when either wants it (#138, #63), and the capture loop
+src/worker/persist_wiring.py — Persist's wiring (#399): its consumer, only when turned on (broker#64), and the loop from the temp store into the permanent one, captures kept with captures (#189)
 src/worker/media_wiring.py — Media's wiring (#399): the boot reap and the slot clamp before the broker (#370, #371), then the client, fetcher, Gate B seams and one handler for every slot
 src/worker/checkout.py — Is this checkout main's code? Asked before a write identity is built (#52)
 src/core/logging.py  — build_json_formatter() + ColorMessageFilter + configure_logging() + get_logger()
