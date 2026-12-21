@@ -803,9 +803,30 @@ class CopyBucket(FakeBucket):
         return RewriteBlob(self, name)
 
 
+class SourceBlob(FakeBlob):
+    """The copy's source: there unless its bucket says otherwise."""
+
+    def exists(self, timeout=None, retry=None):
+        if isinstance(self.bucket.present, Exception):
+            raise self.bucket.present
+        return self.bucket.present
+
+
+class SourceBucket(FakeBucket):
+    def __init__(self, name, present):
+        super().__init__(name)
+        self.present = present
+
+    def blob(self, name):
+        return SourceBlob(self, name)
+
+
 class CopyClient:
+    def __init__(self):
+        self.source_present = True
+
     def bucket(self, name):
-        return FakeBucket(name)
+        return SourceBucket(name, self.source_present)
 
 
 async def _copy(bucket, digests, *, stop=None, options=None):
@@ -980,9 +1001,39 @@ async def test_a_refused_copy_closes_the_output_as_the_upload_does(tmp_path, sta
     assert caught.value.reason == reason
 
 
-@pytest.mark.parametrize("status", [404, 408, 429, 503])
-async def test_a_missing_source_or_a_provider_hiccup_is_transient(tmp_path, status):
-    """A 404 is our own object gone between the write and the copy: an operator delete."""
+async def test_a_404_with_the_source_gone_is_transient(tmp_path):
+    """Our own object gone between the write and the copy: an operator delete."""
+    digests = await file_digests(_file(tmp_path, 100))
+    bucket = CopyBucket(script=[Coded(404)])
+    bucket.client.source_present = False
+
+    with pytest.raises(TransientMediaError, match="source"):
+        await _copy(bucket, digests)
+
+
+async def test_a_404_with_the_source_there_closes_the_output_as_the_upload_does(tmp_path):
+    """Review finding 2: the destination bucket is what's missing, which the upload's
+    session 404 closes ``provider_disabled``; retrying would hold the whole fact."""
+    digests = await file_digests(_file(tmp_path, 100))
+    bucket = CopyBucket(script=[Coded(404)])
+
+    with pytest.raises(FileFailed) as caught:
+        await _copy(bucket, digests)
+
+    assert caught.value.reason == MediaReason.PROVIDER_DISABLED
+
+
+async def test_a_404_whose_source_cant_be_checked_is_transient(tmp_path):
+    digests = await file_digests(_file(tmp_path, 100))
+    bucket = CopyBucket(script=[Coded(404)])
+    bucket.client.source_present = Coded(503)
+
+    with pytest.raises(TransientMediaError):
+        await _copy(bucket, digests)
+
+
+@pytest.mark.parametrize("status", [408, 429, 503])
+async def test_a_provider_hiccup_is_transient(tmp_path, status):
     digests = await file_digests(_file(tmp_path, 100))
     bucket = CopyBucket(script=[Coded(status)] * 3)
 

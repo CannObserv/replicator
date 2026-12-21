@@ -185,8 +185,10 @@ class ChunkedWriter:
 
         The destination's type, the ``co-content-sha256`` stamp and its options are set
         before the first call, so the body is never empty and the source's own metadata
-        never rides across. A 412 is decided by md5 as the upload's is; a 404 means our
-        own source is gone, which takes an operator delete, so it retries.
+        never rides across. A 412 is decided by md5 as the upload's is. A 404 with our
+        own source gone takes an operator delete, so it retries; with the source there,
+        the destination is what's missing, and it closes the output as the upload's
+        session 404 does.
         """
         uri = f"gs://{self._bucket.name}/{name}"
         existing = await self._existing(name)
@@ -222,10 +224,10 @@ class ChunkedWriter:
                     if existing is None:
                         raise TransientMediaError(f"{uri}: 412 with no object to compare") from exc
                     return self._already(name, uri, existing, digests)
-                if status == 404:
+                if status == 404 and await self._source_there(source) is not True:
                     raise TransientMediaError(
-                        f"{uri}: the copy's source gs://{source_bucket}/{source_name} or its "
-                        f"bucket is missing (404)"
+                        f"{uri}: the copy's source gs://{source_bucket}/{source_name} is "
+                        f"missing or unreadable (404)"
                     ) from exc
                 classified = _classify(exc, uri)
                 if isinstance(classified, FileFailed):
@@ -246,6 +248,16 @@ class ChunkedWriter:
                 f"{uri}: GCS copied md5 {blob.md5_hash}, the file's is {digests.md5_b64}"
             )
         return Written(uri=uri, public_url=blob.public_url, created=True)
+
+    async def _source_there(self, source: Any) -> bool | None:
+        """Whether a 404's source exists: if it does, the destination is what's missing.
+
+        ``None`` when the check itself fails, which the caller reads as transient.
+        """
+        try:
+            return await asyncio.to_thread(source.exists, timeout=self._timeout, retry=None)
+        except Exception:
+            return None
 
     async def _upload(
         self,

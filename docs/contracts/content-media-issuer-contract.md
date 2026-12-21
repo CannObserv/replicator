@@ -107,8 +107,8 @@ decodes the opt-in away.
 **Failures split by store.** A permanent-store failure is transient, so no output is filed without
 its kept copy; so are a worker with no permanent-store writer (`worker ready`:
 `media_keep_originals: unavailable`) and a copy whose source is gone (404). The copy itself
-classifies as the upload: 403 `provider_disabled`, 400 `invalid_destination`, other bytes
-`write_conflict`, 5xx, 408 or a timeout transient.
+classifies as the upload: 403, or 404 with the source there, `provider_disabled`; 400
+`invalid_destination`; other bytes `write_conflict`; 5xx, 408 or a timeout transient.
 
 **The class is per object, set once.** The writer holds no `update`. The analysis copy keeps the
 bucket's default. A colder class pays its retrieval on the copy, once per output, and its minimum
