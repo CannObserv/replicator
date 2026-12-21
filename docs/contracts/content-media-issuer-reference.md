@@ -52,6 +52,9 @@ re-hashes a finished file, continues a partial and resumes an upload's session. 
   at the kept size, of the recorded total, under the same strong `ETag` (else `Last-Modified`).
   Anything else, a `416` included, restarts the file. TVW re-encodes under one eventID
   (cli#1576), so two encodes are never spliced. Invintus is resolved again on every delivery.
+  Within one delivery, a break that left the part longer than before spends no retry: only
+  consecutive breaks that kept nothing new do (30 s, then 120 s, then transient). Invintus cut
+  a TVW MP4 every ~2.5 min on 2026-12-21, and the deadline still bounds the run.
 - **YouTube** runs `-J` again on every delivery, since the googlevideo URLs expire. A part
   continues (`--part --continue`) only when the new plan names the same format id and exact
   `filesize`; a format announced only approximately runs `--no-part`.

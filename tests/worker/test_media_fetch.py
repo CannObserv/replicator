@@ -619,6 +619,59 @@ async def test_a_dropped_body_resumes_with_a_range_in_the_same_delivery(tmp_path
     assert not part_record_of(tmp_path / "a").exists()
 
 
+async def test_breaks_that_each_make_progress_never_spend_the_retries(tmp_path, small_chunks):
+    """2026-12-21: Invintus cut a TVW MP4 every ~2.5 min, each attempt resuming further on.
+
+    An attempt that grew the partial isn't a failing request: the budget counts only
+    attempts that made no progress, so a long file outlasts any number of such cuts.
+    """
+    cuts = [1024 * k for k in range(1, 7)]  # six breaks, each further than the last
+    seen = []
+
+    def handler(request):
+        seen.append(dict(request.headers))
+        start = int(request.headers.get("range", "bytes=0-").removeprefix("bytes=").rstrip("-"))
+        if cuts:
+            end = cuts.pop(0)
+            body = _cut_after(BODY[start:], end - start)
+            if start == 0:
+                return httpx.Response(200, content=body, headers={"etag": ETAG})
+            return httpx.Response(
+                206,
+                content=body,
+                headers={
+                    "etag": ETAG,
+                    "content-range": f"bytes {start}-{len(BODY) - 1}/{len(BODY)}",
+                },
+            )
+        return _range_answer(request)
+
+    got = await _fetcher(tmp_path, handler).download("https://example.org/a.mp4", tmp_path / "a")
+
+    assert len(seen) == 7
+    assert got.sha256 == hashlib.sha256(BODY).hexdigest()
+
+
+async def test_breaks_that_make_no_progress_still_spend_the_retries(tmp_path, small_chunks):
+    seen = []
+
+    def handler(request):
+        seen.append(1)
+        if len(seen) == 1:
+            return httpx.Response(200, content=_cut_after(BODY, CUT), headers={"etag": ETAG})
+        start = int(request.headers["range"].removeprefix("bytes=").rstrip("-"))
+        return httpx.Response(
+            206,
+            content=_cut_after(BODY[start:], 0),
+            headers={"etag": ETAG, "content-range": f"bytes {start}-{len(BODY) - 1}/{len(BODY)}"},
+        )
+
+    with pytest.raises(TransientMediaError):
+        await _fetcher(tmp_path, handler).download("https://example.org/a.mp4", tmp_path / "a")
+
+    assert len(seen) == 4, "the first attempt progressed, so three more without progress"
+
+
 async def test_a_partial_a_stop_left_resumes_on_the_next_delivery(tmp_path):
     dest = tmp_path / "a"
     _partial(dest)

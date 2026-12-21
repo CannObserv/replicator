@@ -494,20 +494,38 @@ class MediaFetcher:
             return url, response
         raise FileFailed(f"more than {_MAX_REDIRECTS} redirects", reason=MediaReason.NOT_FETCHABLE)
 
-    async def _retrying[T](self, attempt: Callable[[], Awaitable[T]], what: str) -> T:
+    async def _retrying[T](
+        self,
+        attempt: Callable[[], Awaitable[T]],
+        what: str,
+        progress: Callable[[], int] | None = None,
+    ) -> T:
+        """``attempt`` until it answers, or ``_retry_delays`` run out on failures.
+
+        With ``progress`` (the bytes a download has kept), an attempt that moved it on
+        before it broke spends nothing: the next one resumes further along, so only
+        attempts that made no progress count. Invintus cut a TVW MP4 every ~2.5 min on
+        2026-12-21, which spent a fixed budget on a file that was arriving.
+        """
         last: _Retryable | None = None
-        for delay in (*self._retry_delays, None):
+        stalled = 0
+        mark = 0 if progress is None else await asyncio.to_thread(progress)
+        while True:
             self._check_stop()
             try:
                 return await attempt()
             except _Retryable as exc:
                 last = exc
+                now = 0 if progress is None else await asyncio.to_thread(progress)
+                moved, mark = now > mark, now
+                stalled = 0 if moved else stalled + 1
                 logger.warning(
-                    "a media request failed; retrying", extra={"what": what, "error": str(exc)}
+                    "a media request failed; retrying",
+                    extra={"what": what, "error": str(exc), "kept_bytes": now, "moved": moved},
                 )
-                if delay is None:
+                if stalled > len(self._retry_delays):
                     break
-                await self._sleep(delay)
+                await self._sleep(self._retry_delays[max(stalled - 1, 0)])
         raise TransientMediaError(f"{what}: {last}")
 
     async def download(self, url: str, dest: Path, *, refuse_html: bool = False) -> Downloaded:
@@ -519,7 +537,9 @@ class MediaFetcher:
             return kept
         async with self._download_slot(url):
             return await self._retrying(
-                lambda: self._download_once(url, dest, refuse_html), url[:200]
+                lambda: self._download_once(url, dest, refuse_html),
+                url[:200],
+                progress=lambda: _kept_bytes(dest),
             )
 
     async def _download_once(self, url: str, dest: Path, refuse_html: bool) -> Downloaded:
@@ -752,6 +772,14 @@ def read_json(path: Path) -> dict | None:
     except (OSError, ValueError):
         return None
     return record if isinstance(record, dict) else None
+
+
+def _kept_bytes(dest: Path) -> int:
+    """What a download of ``dest`` has kept so far: its partial's size, or nothing."""
+    try:
+        return part_of(dest).stat().st_size
+    except FileNotFoundError:
+        return 0
 
 
 def drop_partial(dest: Path) -> None:
