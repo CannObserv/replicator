@@ -5,8 +5,8 @@ Consumes ``content.fetch`` commands from the Redis change bus. See
 
 This module is the composition root: boot order, client lifetime, signal handling
 and supervision. A command kind's own wiring is moving into a module per kind
-(#399; media's is ``src.worker.media_wiring``), which hands ``run()`` a
-``src.worker.wiring.LoopSpec``. The consume path itself lives in
+(#399: ``src.worker.media_wiring``, ``src.worker.capture_wiring``), which hands
+``run()`` a ``src.worker.wiring.LoopSpec``. The consume path itself lives in
 ``src.worker.loop``, and the fetch → fingerprint → temp-store → ``blob_available``
 work behind that module's handler seam lives in ``src.worker.handler``.
 
@@ -45,31 +45,20 @@ from src.core.logging import configure_logging, get_logger
 from src.storage.local_store import SweepSafeLocalBlobStore
 from src.storage.sweeper import BlobUsage
 from src.worker.aliases import AliasTable, load_alias_table
-from src.worker.browser import (
-    SHELL_INSTALL_DOC,
-    BrowserRuntime,
-    PlaywrightRenderer,
-    Renderer,
-    RuntimeUnavailableError,
-)
-from src.worker.browser_cgroup import BrowserCgroup, CgroupUnavailableError, claim_worker_memory_low
-from src.worker.browser_fetch import BrowserFetcher
-from src.worker.capture import build_capture_handler
-from src.worker.capture_reporter import build_capture_reporter, build_captured_publisher
+from src.worker.browser_cgroup import CgroupUnavailableError, claim_worker_memory_low
+from src.worker.capture_wiring import build_capture, capture_consumer, prepare_browser
 from src.worker.checkout import checkout_refusal
 from src.worker.consumers import build_consumer, consumer_name_for
 from src.worker.credentials import load_fetch_credentials
 from src.worker.egress import (
     BodyCeilingTransport,
     CommandScopeTransport,
-    DestinationGuard,
     GuardedTransport,
     blocked_networks,
     never_storing_cookies,
 )
 from src.worker.handler import build_handler
 from src.worker.loop import (
-    CAPTURE_SPEC,
     FETCH_SPEC,
     PERSIST_SPEC,
     REPLICATE_SPEC,
@@ -161,79 +150,6 @@ def build_fetch_client(
         cookies=never_storing_cookies(),
         follow_redirects=True,
     )
-
-
-# Where an operator is sent when the browser cannot start: the delegated cgroup
-# and any launch error. A missing shell goes to SHELL_INSTALL_DOC instead (#240).
-CAPTURE_RUNBOOK = "docs/plans/2026-10-25-viewport-capture-runbook.md"
-# Bounds boot's one launch. The launch itself is bounded inside at 30 s; this
-# covers the driver's start and the close as well.
-PREFLIGHT_TIMEOUT_SECONDS = 60.0
-
-
-def build_renderer(settings: Settings, guard: DestinationGuard) -> PlaywrightRenderer:
-    """The confined renderer capture and a browser fetch share (#138, #63).
-
-    The pinned shell, its cgroup, the egress guard.
-
-    ``BrowserCgroup.prepare`` writes the delegated subtree's limits here, at boot,
-    so an undelegated unit is found before a command is read.
-    ``REPLICATOR_CAPTURE_CGROUP=off`` skips it: the dev escape, never a host's.
-    """
-    cgroup = (
-        BrowserCgroup.prepare(memory_max=settings.capture_memory_max_bytes)
-        if settings.capture_cgroup
-        else None
-    )
-    if cgroup is None:
-        logger.warning(
-            "the browser renders without a cgroup — no memory cap, no group-kill",
-            extra={"detail": "REPLICATOR_CAPTURE_CGROUP=off is for dev runs only"},
-        )
-    return PlaywrightRenderer(BrowserRuntime(settings.playwright_browsers_path, cgroup), guard)
-
-
-async def prepare_renderer(settings: Settings) -> PlaywrightRenderer | None:
-    """Build the renderer and launch it once; ``None`` if the browser cannot start.
-
-    One instance for capture and a browser fetch (#63): its lock is what keeps one
-    browser at a time in the shared cgroup, so two instances would defeat it.
-
-    A failure degrades the browser's users alone (#138 design, operator call 4): the
-    capture group is already ensured, so no command is skipped; a browser fetch is
-    parked, never fetched over HTTP; fetch, replicate and persist keep running. The
-    ``CRITICAL`` line's ``runbook`` names where to look: DEPLOYMENT's shell section
-    for a missing shell, the capture runbook for anything else (#240). Broker's
-    undelivered-age probe is the alarm on a capture backlog.
-    """
-    guard = DestinationGuard(blocked=blocked_networks(settings.blocked_destination_cidrs))
-    try:
-        renderer = build_renderer(settings, guard)
-        async with asyncio.timeout(PREFLIGHT_TIMEOUT_SECONDS):
-            await renderer.preflight()
-    except Exception as exc:
-        logger.critical(
-            "the browser could not start: capture and browser fetch are unavailable",
-            extra={"error": f"{type(exc).__name__}: {exc}", "runbook": _runbook_for(exc)},
-        )
-        return None
-    return renderer
-
-
-def _runbook_for(exc: Exception) -> str:
-    """The doc a failed preflight sends the operator to (#240).
-
-    ``RuntimeUnavailableError`` is raised for one cause, a missing shell, which the
-    deploy installs. The runbook still owns the cgroup and every other launch error.
-    """
-    return SHELL_INSTALL_DOC if isinstance(exc, RuntimeUnavailableError) else CAPTURE_RUNBOOK
-
-
-def _browser_state(enabled: bool, renderer: Renderer | None) -> str:
-    """A browser user's word on the ``worker ready`` line: off, on, or wanted and absent."""
-    if not enabled:
-        return "disabled"
-    return "enabled" if renderer is not None else "unavailable"
 
 
 def warn_if_unreachable(blob_dir: Path) -> None:
@@ -952,14 +868,7 @@ async def run(
         )
         persist_consumer_name = consumer_name_for(settings, settings.persist_consumer_group)
         # The fourth (#138), on the same terms.
-        capture_consumer = (
-            build_consumer(
-                client, settings, topic=capture_topic, group=settings.capture_consumer_group
-            )
-            if settings.capture_enabled
-            else None
-        )
-        capture_consumer_name = consumer_name_for(settings, settings.capture_consumer_group)
+        capture = capture_consumer(client, settings, topic=capture_topic)
         # The fifth (#362), on the same terms: one consumer per media loop (#370).
         media_loop_consumers = (
             () if media_slots is None else media_consumers(media_slots, client, settings)
@@ -1036,7 +945,7 @@ async def run(
             (consumer, settings.consumer_group, settings.consumer_start_id),
             (replicate_consumer, settings.replicate_consumer_group, settings.consumer_start_id),
             (persist_consumer, settings.persist_consumer_group, settings.consumer_start_id),
-            (capture_consumer, settings.capture_consumer_group, "0"),
+            (capture, settings.capture_consumer_group, "0"),
             # Media's at `0` too (#362), and for capture's reason.
             (media_consumer, settings.media_consumer_group, "0"),
         ):
@@ -1077,24 +986,6 @@ async def run(
         # host's tolerance is one number however it is asked, and two instances
         # would each be individually polite while together asking twice as often.
         pacer = HostPacer(settings.min_host_interval_seconds, policy=policies.interval_for)
-        # After the group, so a browser that cannot start skips nothing. One renderer for
-        # capture and a browser fetch (#63): its lock is one browser at a time.
-        renderer = (
-            await prepare_renderer(settings)
-            if capture_consumer is not None or settings.browser_fetch_enabled
-            else None
-        )
-        capture_state = _browser_state(capture_consumer is not None, renderer)
-        browser_fetch_state = _browser_state(settings.browser_fetch_enabled, renderer)
-        browser_fetcher = (
-            BrowserFetcher(
-                renderer,
-                default_wait_seconds=settings.capture_max_wait_seconds,
-                max_bytes=settings.max_blob_bytes,
-            )
-            if settings.browser_fetch_enabled and renderer is not None
-            else None
-        )
         # What every kind may use, one of each (#399).
         shared = Shared(
             settings=settings,
@@ -1103,7 +994,19 @@ async def run(
             pacer=pacer,
             aliases=aliases,
             permanent_stores=permanent_stores,
+            usage=usage,
+            # None where nothing measures the store (#7). The ceiling bounds a shared
+            # disk, and `BlobUsage` only ever falls when a sweep re-measures it — so
+            # passing the number to a backend with no sweep would let the byte path's
+            # own estimate climb to it and park every command there, permanently,
+            # waiting on a sweep that does not exist.
+            ceiling_bytes=None if blob_dir is None else settings.blob_max_total_bytes,
         )
+        # After the group, so a browser that cannot start skips nothing. One renderer for
+        # capture and a browser fetch (#63): its lock is one browser at a time.
+        browser = await prepare_browser(settings, capture=capture is not None)
+        # Never the raw store (#189): the captures temp tier.
+        capture_spec = build_capture(capture, browser, shared, store=captures.writer)
         # The media path (#362), when on. After the renderer, as it always was.
         media_spec = (
             None
@@ -1173,20 +1076,10 @@ async def run(
                         if persist_consumer is not None
                         else {}
                     ),
-                    # Whether this worker renders captures (#138). "unavailable":
-                    # the group exists and nothing consumes it (CRITICAL above).
-                    "capture": capture_state,
-                    # Whether a render="browser" fetch has a browser here (#63).
-                    # Anything but "enabled" parks such a command, never HTTP.
-                    "browser_fetch": browser_fetch_state,
-                    **(
-                        {
-                            "capture_group": settings.capture_consumer_group,
-                            "capture_consumer": capture_consumer_name,
-                        }
-                        if capture_consumer is not None
-                        else {}
-                    ),
+                    # Whether capture and a browser fetch have a browser (#138, #63),
+                    # and the capture group's names when it is on.
+                    **browser.ready,
+                    **({} if capture_spec is None else capture_spec.ready),
                     # Whether this worker fetches media (#362), and its numbers.
                     **(MEDIA_DISABLED if media_spec is None else media_spec.ready),
                 },
@@ -1202,13 +1095,8 @@ async def run(
                 handler=build_handler(
                     fetcher=fetcher,
                     store=store,
-                    # None where nothing measures the store (#7). The ceiling
-                    # bounds a shared disk, and `BlobUsage` only ever falls when
-                    # a sweep re-measures it — so passing the number to a
-                    # backend with no sweep would let the byte path's own
-                    # estimate climb to it and park every command there,
-                    # permanently, waiting on a sweep that does not exist.
-                    ceiling_bytes=(None if blob_dir is None else settings.blob_max_total_bytes),
+                    # None where nothing measures the store (#7): see `shared`.
+                    ceiling_bytes=shared.ceiling_bytes,
                     client=client,
                     settings=settings,
                     usage=usage,
@@ -1223,7 +1111,7 @@ async def run(
                     # SIGTERM for it (#12).
                     stop=stop,
                     # render="browser" (#63). None: parked, never fetched over HTTP.
-                    browser_fetcher=browser_fetcher,
+                    browser_fetcher=browser.fetcher,
                     credentials=fetch_credentials,
                     completer=completer,
                 ),
@@ -1289,37 +1177,10 @@ async def run(
                     )
                 ]
             ),
-            # The fourth command loop (#138), when enabled and the browser
-            # started. Fetch's pacer, usage and ceiling: a capture is an origin
-            # request on the same disk. **Not fetch's store** (#189): every capture
-            # byte lands in the captures bucket, or the local captures root.
+            # The fourth command loop (#138), when enabled and the browser started.
             *(
-                []
-                if capture_consumer is None or renderer is None
-                else [
-                    run_loop(
-                        client=client,
-                        consumer=capture_consumer,
-                        group=settings.capture_consumer_group,
-                        settings=settings,
-                        handler=build_capture_handler(
-                            renderer=renderer,
-                            # Never the raw store (#189): the captures temp tier.
-                            store=captures.writer(),
-                            settings=settings,
-                            pacer=pacer,
-                            usage=usage,
-                            ceiling_bytes=(
-                                None if blob_dir is None else settings.blob_max_total_bytes
-                            ),
-                            complete=build_captured_publisher(client=client),
-                            stop=stop,
-                        ),
-                        reporter=build_capture_reporter(client=client),
-                        spec=CAPTURE_SPEC,
-                        stop=stop,
-                    )
-                ]
+                run_loop(client=client, stop=stop, **loop.kwargs())
+                for loop in (() if capture_spec is None else capture_spec.loops)
             ),
             # The fifth command loop (#362), when enabled, once per slot (#370).
             *(

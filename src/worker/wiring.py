@@ -20,6 +20,7 @@ from co_core_aio.bus import AsyncBusConsumer
 from redis.asyncio import Redis
 
 from src.core.config import Settings
+from src.storage.sweeper import BlobUsage
 from src.worker.aliases import AliasTable
 from src.worker.loop import CommandSpec, FailureReporter, Handler, OwnPending
 from src.worker.pacing import HostPacer
@@ -30,7 +31,8 @@ class Shared:
     """What every kind may use, one of each per worker.
 
     One pacer, because an origin's tolerance is one number however it is asked
-    (#138). One Redis client, because ``run()`` owns its lifetime.
+    (#138). One Redis client, because ``run()`` owns its lifetime. One usage, with
+    its ceiling, because fetch and capture write the same disk the sweep measures.
     """
 
     settings: Settings
@@ -39,6 +41,11 @@ class Shared:
     pacer: HostPacer
     aliases: AliasTable
     permanent_stores: tuple[BlobStore, ...]
+    # One usage for every writer to the temp disk and the sweep that measures it:
+    # wired twice, the ceiling would never fire. ``ceiling_bytes`` is ``None`` where
+    # nothing measures the store (the object-store backend, #7).
+    usage: BlobUsage
+    ceiling_bytes: int | None
 
 
 @dataclass(frozen=True)

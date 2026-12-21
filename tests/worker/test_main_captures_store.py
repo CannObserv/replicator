@@ -13,6 +13,7 @@ import os
 
 import pytest
 
+import src.worker.capture_wiring
 import src.worker.main
 from src.core.config import CAPTURE_KEPT_PREFIX, CAPTURE_TEMP_PREFIX, get_settings
 from src.worker.main import run
@@ -62,15 +63,13 @@ def recorded(monkeypatch):
 
         return build
 
-    for name in (
-        "build_handler",
-        "build_capture_handler",
-        "build_persist_handler",
-        "build_replicate_handler",
+    for module, name in (
+        (src.worker.main, "build_handler"),
+        (src.worker.capture_wiring, "build_capture_handler"),
+        (src.worker.main, "build_persist_handler"),
+        (src.worker.main, "build_replicate_handler"),
     ):
-        monkeypatch.setattr(
-            f"src.worker.main.{name}", recording(name, getattr(src.worker.main, name))
-        )
+        monkeypatch.setattr(module, name, recording(name, getattr(module, name)))
 
     async def stub_run_loop(**kwargs):
         pass
@@ -80,7 +79,9 @@ def recorded(monkeypatch):
 
     monkeypatch.setattr("src.worker.main.run_loop", stub_run_loop)
     monkeypatch.setattr("src.worker.main.run_sweeper", stub_run_sweeper)
-    monkeypatch.setattr("src.worker.main.build_renderer", lambda settings, guard: FakeRenderer())
+    monkeypatch.setattr(
+        "src.worker.capture_wiring.build_renderer", lambda settings, guard: FakeRenderer()
+    )
     return seen
 
 
