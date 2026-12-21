@@ -30,10 +30,10 @@ from co_core_sync.drivers.blobstore import LocalBlobStore
 
 from src.core.config import get_settings
 from src.storage.sweeper import BlobUsage
+from src.worker.consumers import build_consumer
 from src.worker.credentials import FetchCredentialTable
 from src.worker.handler import build_handler
 from src.worker.loop import FETCH_SPEC, FailureReport, process_message, run_loop
-from src.worker.main import build_consumer
 from src.worker.pacing import HostPacer
 
 TOPIC = streams.CONTENT_FETCH

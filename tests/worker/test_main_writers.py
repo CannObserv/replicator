@@ -65,7 +65,7 @@ def _fresh_builds():
 def wired(monkeypatch, fake_redis, tmp_path):
     """``run()`` with a fake broker, a stub driver, and the handler's kwargs captured."""
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
-    monkeypatch.setattr("src.worker.main.Redis.from_url", lambda *a, **kw: fake_redis)
+    monkeypatch.setattr("redis.asyncio.Redis.from_url", lambda *a, **kw: fake_redis)
     monkeypatch.setattr("src.worker.main.AsyncGcsDriver", StubDriver)
 
     captured: dict = {}

@@ -3,10 +3,12 @@
 Consumes ``content.fetch`` commands from the Redis change bus. See
 ``docs/plans/2026-06-25-replicator-mvp-design.md``.
 
-This module is wiring: client lifetime, consumer group, signal handling. The
-consume path itself lives in ``src.worker.loop``, and the fetch → fingerprint →
-temp-store → ``blob_available`` work behind that module's handler seam lives in
-``src.worker.handler``.
+This module is the composition root: boot order, client lifetime, signal handling
+and supervision. A command kind's own wiring is moving into a module per kind
+(#399; media's is ``src.worker.media_wiring``), which hands ``run()`` a
+``src.worker.wiring.LoopSpec``. The consume path itself lives in
+``src.worker.loop``, and the fetch → fingerprint → temp-store → ``blob_available``
+work behind that module's handler seam lives in ``src.worker.handler``.
 
 Bus clients are **injection-only** — the co-core driver never opens or closes the
 ``redis.asyncio.Redis`` client, so this module owns one for the worker lifetime
@@ -14,26 +16,23 @@ and closes it on the way out.
 """
 
 import asyncio
+import contextlib
 import functools
-import shutil
 import signal
 import ssl
 import stat
-import time
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Coroutine
 from pathlib import Path
 from typing import Any, NamedTuple
 
 import httpx
 from co_core.pure.adapters.bus import streams
 from co_core.pure.util.blobstore import BlobStore
-from co_core_aio.bus import AsyncBusConsumer
 from co_core_aio.fetch import AsyncFetchDriver
 from co_core_aio.gcs import AsyncGcsDriver
 from co_core_sync.drivers.blobstore import GcsBlobStore, ensure_directory
 from google.cloud import storage
 from google.oauth2 import service_account
-from redis.asyncio import Redis
 
 from src.core.bus_client import build_bus_client
 from src.core.config import (
@@ -58,6 +57,7 @@ from src.worker.browser_fetch import BrowserFetcher
 from src.worker.capture import build_capture_handler
 from src.worker.capture_reporter import build_capture_reporter, build_captured_publisher
 from src.worker.checkout import checkout_refusal
+from src.worker.consumers import build_consumer, consumer_name_for
 from src.worker.credentials import load_fetch_credentials
 from src.worker.egress import (
     BodyCeilingTransport,
@@ -71,18 +71,13 @@ from src.worker.handler import build_handler
 from src.worker.loop import (
     CAPTURE_SPEC,
     FETCH_SPEC,
-    MEDIA_SPEC,
     PERSIST_SPEC,
     REPLICATE_SPEC,
-    OwnPending,
     retry_at_boot,
     run_loop,
 )
-from src.worker.media import STARTED_MARKER, Analysis, Tools, build_media_handler
-from src.worker.media_fetch import HoldBook, MediaFetcher
-from src.worker.media_reporter import build_media_publisher, build_media_reporter
-from src.worker.media_store import ChunkedWriter, Copier, SeedIndex
-from src.worker.media_tools import tool_versions
+from src.worker.media_store import ChunkedWriter
+from src.worker.media_wiring import MEDIA_DISABLED, build_media, media_consumers, prepare_media
 from src.worker.pacing import HostPacer
 from src.worker.persist import StoreFamily, build_persist_handler
 from src.worker.persist_reporter import build_persist_reporter, build_persisted_publisher
@@ -97,6 +92,7 @@ from src.worker.replicate_reporter import build_completion_publisher, build_repl
 from src.worker.reporter import build_failure_reporter
 from src.worker.retention import run_sweeper
 from src.worker.tls import ChainCompleter, verify_context
+from src.worker.wiring import Shared, close_logged
 
 logger = get_logger(__name__)
 
@@ -164,27 +160,6 @@ def build_fetch_client(
         ),
         cookies=never_storing_cookies(),
         follow_redirects=True,
-    )
-
-
-def build_media_client(
-    settings: Settings, *, verify: ssl.SSLContext | bool = True
-) -> httpx.AsyncClient:
-    """The media fetcher's client: the destination guard, and **no redirect of its own** (#362).
-
-    ``follow_redirects=False`` because the fetcher follows each hop itself, so every
-    hop is paced, checked against the holds, and stopped on a 429/503 like the first
-    one. No body ceiling transport: the fetcher counts against
-    ``REPLICATOR_MEDIA_MAX_BYTES`` while it streams to disk, and fetch's
-    ``REPLICATOR_MAX_BLOB_BYTES`` would refuse every video. No command scope or
-    cookie jar either: a media command carries no credentials.
-    """
-    return httpx.AsyncClient(
-        transport=GuardedTransport(
-            httpx.AsyncHTTPTransport(verify=verify),
-            blocked=blocked_networks(settings.blocked_destination_cidrs),
-        ),
-        follow_redirects=False,
     )
 
 
@@ -498,151 +473,6 @@ def _unreachable_levels(blob_dir: Path) -> list[tuple[Path, int]]:
     return [(level, mode) for level, mode in levels if not mode & 0o011]
 
 
-def resolve_consumer_name(group: str, slot: int = 1) -> str:
-    """Name this worker within ``group`` — the group, dashed, plus a slot ordinal.
-
-    ``replicator.fetch`` -> ``replicator-fetch-1``. **Stable across restarts and
-    across VM moves, on purpose** (#77, archiver#156). The previous spelling was
-    ``replicator@{gethostname()}``, and a consumer registration persists in the
-    group until an explicit ``XGROUP DELCONSUMER`` that nothing calls — so every
-    hostname change minted a fresh registration and abandoned the old one along
-    with whatever sat in its PEL, reclaimable only by an ``XAUTOCLAIM`` at
-    ``min_idle_time``. A stable name makes a restart *reuse* its registration, so
-    the leak cannot recur rather than needing a periodic sweep or a shutdown hook
-    that a ``SIGKILL`` would skip anyway.
-
-    It also fixes a misattribution, and this repo had it worse than archiver did:
-    the shared VM's hostname is literally ``watcher``, so a host-derived name reads
-    as the Watcher service's consumer on a broker all three services share.
-
-    Derived from the group rather than written out per call site so the next group
-    consumer inherits the convention instead of copying a literal — which is also
-    what makes it per-group for free, and replicator runs two.
-
-    The ``-1`` is a slot, not decoration: the unit runs exactly one worker, so a
-    pid would carry no information a log line does not. A multi-consumer
-    deployment assigns ``-2`` upward via ``REPLICATOR_CONSUMER_NAME``. The media
-    loops are the one in-process exception (#370): ``slot`` numbers them, so in the
-    media group ``-1``..``-N`` are this worker's own, and a second worker's
-    ``REPLICATOR_MEDIA_CONSUMER_NAME`` must be none of them or the two share a
-    pending list (CR 5).
-    """
-    return f"{group.replace('.', '-')}-{slot}"
-
-
-def consumer_name_for(settings: Settings, group: str) -> str:
-    """This worker's name in ``group``: its own override, else the derivation.
-
-    **The single site for the precedence rule** (CR round 1). It was written out
-    at each of three call sites — the reader and the two journal lines — which
-    agreed only because their ``group`` arguments were kept in step by hand. A
-    journal line naming a consumer the broker never registered is worse than no
-    line at all: it sends an operator to ``XINFO`` after something that is not
-    there.
-
-    The override is **per group**, keyed off which group was asked for, because a
-    single process-wide name applied to both loops put a ``replicator-fetch-…``
-    consumer inside ``replicator.replicate``. Distinct names, so no shared PEL —
-    but a name that misstates its group is the defect #77 exists to remove, and
-    it arrived through the invocation the docs tell a developer to use.
-    ``_the_command_groups_stay_distinct`` is what makes the group a sound key.
-
-    An empty override (``REPLICATOR_CONSUMER_NAME=``) is falsy and so reads as
-    unset rather than registering a nameless consumer.
-    """
-    overrides = {
-        settings.replicate_consumer_group: settings.replicate_consumer_name,
-        settings.persist_consumer_group: settings.persist_consumer_name,
-        settings.capture_consumer_group: settings.capture_consumer_name,
-        settings.media_consumer_group: settings.media_consumer_name,
-    }
-    override = overrides.get(group, settings.consumer_name)
-    return override or resolve_consumer_name(group)
-
-
-def media_consumer_names(settings: Settings) -> tuple[str, ...]:
-    """The media loops' consumers: the group's slots ``-1``..``-N`` (#370).
-
-    ``-1`` is the name the single loop always had, so its registration and pending
-    list carry over. An override names the one loop the settings allow it.
-    """
-    if settings.media_consumer_name:
-        return (settings.media_consumer_name,)
-    group = settings.media_consumer_group
-    return tuple(
-        resolve_consumer_name(group, slot) for slot in range(1, settings.media_concurrency + 1)
-    )
-
-
-# What one media command holds on scratch, as a multiple of the ceiling: a TVW video and
-# what is derived from it (#362 pre-flight, correction 1). **TVW's figure, kept by choice
-# (CR 2):** a YouTube `full` holds audio, video and the remux at once, ~2x. The boot
-# clamp admits loops on TVW's figure; a YouTube remux short of room is `room`'s transient,
-# and it loses its scratch to the redelivery 4 h 10 m later.
-SCRATCH_PER_COMMAND = 1.07
-
-
-def scratch_free_bytes(scratch: Path) -> int:
-    """What ``room`` measures: the scratch filesystem's free bytes, after root's reserve."""
-    return shutil.disk_usage(scratch).free
-
-
-def media_loops_that_fit(settings: Settings, free_bytes: int) -> int:
-    """``REPLICATOR_MEDIA_CONCURRENCY``, clamped to what the scratch disk holds (#370).
-
-    Each loop may hold ``SCRATCH_PER_COMMAND`` x ``REPLICATOR_MEDIA_MAX_BYTES``, beside
-    one reserve: ``room``'s rule, measured once at boot after the reap. **Never below
-    one**: one loop is what ran before #370, and its shortfall is ``room``'s to wait
-    out. Clamped rather than refused, so a disk that filled doesn't take media down.
-    """
-    per_loop = int(settings.media_max_bytes * SCRATCH_PER_COMMAND)
-    fits = (free_bytes - settings.media_disk_reserve_bytes) // per_loop
-    return max(1, min(settings.media_concurrency, fits))
-
-
-def build_consumer(
-    client: Redis,
-    settings: Settings,
-    *,
-    topic: str = streams.CONTENT_FETCH,
-    group: str | None = None,
-    consumer: str | None = None,
-) -> AsyncBusConsumer:
-    """Wire an ``AsyncBusConsumer`` for the ``content.fetch`` command stream.
-
-    ``content.fetch`` carries command semantics, so there is exactly one group
-    cluster-wide (``replicator.fetch``) whose members compete for messages —
-    unlike a fact stream, where each consuming service gets its own group.
-
-    ``topic`` is a defaulted argument rather than a setting: the only caller that
-    moves it is a live-broker test, which must consume from a scratch stream
-    because a frame added to the real ``content.fetch`` would be fetched for real
-    by the running service. Configuration would make the production stream an
-    operator's typo away, and there is no deployment that wants a different one.
-
-    ``group`` defaults to the fetch group and is passed explicitly by the
-    replicate loop (#29). One group per *stream*, never one shared across both —
-    though **not** for the reason this docstring gave until CR round 2. A group is
-    identified by *(stream key, group name)*, so a shared name is two unrelated
-    groups with separate PELs, and ``claim_stale`` on one provably cannot reach the
-    other's (``test_a_group_name_is_scoped_to_its_stream``). The collision is
-    refused by ``_the_command_groups_stay_distinct`` because the consumer-name
-    override is keyed by group, and because two same-named groups in ``XINFO`` are
-    a misreading waiting to happen on a broker three services share.
-
-    The consumer name comes from whichever group that resolves to, so each loop
-    registers under its own — its group's override if one is set, else the
-    derivation (#77, CR round 1). ``consumer`` names a media loop's slot (#370).
-    """
-    resolved_group = group or settings.consumer_group
-    return AsyncBusConsumer(
-        client,
-        topic=topic,
-        group=resolved_group,
-        consumer=consumer or consumer_name_for(settings, resolved_group),
-    )
-
-
 def load_credentials(path: str) -> object:
     """The service-account identity a binding's ``credentials_file`` names (#114).
 
@@ -782,143 +612,6 @@ def build_media_writers(
                 },
             )
     return writers
-
-
-class MediaAnalysisParts(NamedTuple):
-    """What adopting a Gate B analysis copy needs (#362): a copier into the permanent
-    bucket, a reader of the cached copy's md5, and what to close at shutdown.
-
-    ``copier`` is ``None`` where nothing could be built; the seed index is then left
-    empty and every analysis copy is encoded — slower, never wrong.
-    """
-
-    copier: Copier | None
-    source_md5: Callable[[str, str], Awaitable[str | None]] | None
-    closers: tuple[Callable[[], Awaitable[None]], ...]
-
-
-async def build_media_analysis_parts(
-    settings: Settings, permanent: BlobStore
-) -> MediaAnalysisParts:
-    """The adoption seams, on the worker's own identity (ADC) (#362).
-
-    The copy is server-side (``rewrite``), from the Gate B bucket into the permanent
-    one, so the worker needs read on the cache and create on the permanent bucket —
-    the second it already holds for persist. A failure to build is logged and adopts
-    nothing.
-    """
-    try:
-        copier = AsyncGcsDriver(settings.permanent_bucket)
-        reader = await asyncio.to_thread(storage.Client)
-    except Exception as exc:
-        logger.error(
-            "could not build the Gate B adoption seams — every analysis copy is encoded",
-            extra={"error": f"{type(exc).__name__}: {exc}"},
-        )
-        return MediaAnalysisParts(copier=None, source_md5=None, closers=())
-
-    def _md5(bucket: str, key: str) -> str | None:
-        blob = reader.bucket(bucket).get_blob(key, timeout=settings.blob_timeout_seconds)
-        return None if blob is None else blob.md5_hash
-
-    async def source_md5(bucket: str, key: str) -> str | None:
-        try:
-            return await asyncio.to_thread(_md5, bucket, key)
-        except Exception as exc:
-            # Encode instead: a cache that cannot be read is a cache that is not there.
-            logger.warning(
-                "could not read a cached analysis copy",
-                extra={"bucket": bucket, "key": key, "error": f"{type(exc).__name__}: {exc}"},
-            )
-            return None
-
-    return MediaAnalysisParts(copier=copier, source_md5=source_md5, closers=(copier.aclose,))
-
-
-def load_media_seed(settings: Settings) -> SeedIndex:
-    """The Gate B seed index, or an empty one if it will not load (#362).
-
-    Logged at ERROR and not raised: an unreadable index costs encoding time, never a
-    wrong byte, and must not stop the fetch path. Its size is in ``worker ready``.
-    """
-    try:
-        return SeedIndex.load(settings.media_seed_index_file)
-    except Exception as exc:
-        logger.error(
-            "the media seed index will not load — every analysis copy is encoded",
-            extra={
-                "media_seed_index_file": str(settings.media_seed_index_file),
-                "error": f"{type(exc).__name__}: {exc}",
-            },
-        )
-        return SeedIndex({})
-
-
-def scratch_reap_seconds(settings: Settings) -> float:
-    """How old a command's scratch must be before boot reaps it (#371).
-
-    A delivery runs at most ``REPLICATOR_MEDIA_MAX_SECONDS``, and a command left
-    pending is handed back within ``REPLICATOR_MEDIA_CLAIM_MIN_IDLE_MS`` of its last
-    delivery, so a directory whose last delivery began longer ago than both has no
-    resume coming here: 8 h 10 m by default.
-    """
-    return settings.media_max_seconds + settings.media_claim_min_idle_ms / 1000
-
-
-def _last_started(directory: Path) -> float:
-    """When a command's last delivery began: its marker, else the directory itself."""
-    try:
-        return (directory / STARTED_MARKER).stat().st_mtime
-    except FileNotFoundError:
-        return directory.stat().st_mtime
-
-
-def prepare_media_scratch(
-    settings: Settings, keep: tuple[Path, ...], *, now: Callable[[], float] = time.time
-) -> Path:
-    """Reap the media scratch a crash or a stop left past its bound, and make it (#362, #371).
-
-    A stop keeps its command's directory for a resume (#371), and a SIGKILL or an
-    OOM keeps it too; the media loop's boot pass hands the command back at once. A
-    directory whose last delivery began before ``scratch_reap_seconds`` has no
-    resume coming, and anything that is not a command directory is never one:
-    both are deleted. **Refused if it holds anything ``keep`` names** (the blob
-    tree, the holds): a mis-set ``REPLICATOR_MEDIA_SCRATCH_DIR`` must never become a
-    reap of what the worker keeps.
-    """
-    scratch = settings.media_scratch_dir.resolve()
-    for kept in keep:
-        kept = kept.resolve()
-        if kept == scratch or scratch in kept.parents:
-            raise ValueError(
-                f"REPLICATOR_MEDIA_SCRATCH_DIR={scratch} holds {kept}; "
-                "boot reaps the scratch directory, so it must hold nothing else"
-            )
-    oldest = now() - scratch_reap_seconds(settings)
-    reaped = resumable = 0
-    try:
-        if scratch.exists():
-            for entry in scratch.iterdir():
-                if not entry.is_dir() or entry.is_symlink():
-                    entry.unlink()
-                elif _last_started(entry) < oldest:
-                    shutil.rmtree(entry)
-                    reaped += 1
-                else:
-                    resumable += 1
-        ensure_directory(scratch)
-    except OSError as exc:
-        logger.error(
-            "media scratch directory is not usable",
-            extra={"media_scratch_dir": str(scratch), "errno": exc.errno},
-        )
-        raise
-    if reaped or resumable:
-        logger.info(
-            "reaped the media scratch",
-            extra={"reaped": reaped, "kept_for_a_resume": resumable},
-        )
-    return scratch
 
 
 def install_signal_handlers(stop: asyncio.Event) -> None:
@@ -1187,84 +880,50 @@ async def run(
     store, blob_dir = _prepare_storage(settings)
     permanent_stores = build_permanent_stores(settings)
     captures = build_capture_stores(settings, blob_dir)
-    # Media's scratch, emptied of whatever a killed worker left (#362). Before the
-    # broker, like the blob tree: a path that will not work fails the boot here.
-    media_scratch = (
-        prepare_media_scratch(
-            settings,
-            keep=tuple(
-                path
-                for path in (blob_dir, settings.media_holds_dir, settings.media_seed_index_file)
-                if path is not None
-            ),
-        )
-        if settings.media_enabled
-        else None
-    )
-    # How many media loops (#370): the setting, clamped to the disk after the reap.
-    media_names: tuple[str, ...] = ()
-    if media_scratch is not None:
-        free = scratch_free_bytes(media_scratch)
-        loops = media_loops_that_fit(settings, free)
-        media_names = media_consumer_names(settings)[:loops]
-        if loops < settings.media_concurrency:
-            logger.error(
-                "media concurrency clamped to what the scratch disk holds",
-                extra={
-                    "media_concurrency": settings.media_concurrency,
-                    "media_loops": loops,
-                    "scratch_free_bytes": free,
-                    "bytes_per_loop": int(settings.media_max_bytes * SCRATCH_PER_COMMAND),
-                    "media_disk_reserve_bytes": settings.media_disk_reserve_bytes,
-                    # A dropped slot's pending entries wait out one reclaim idle.
-                    "stranded_until_reclaim": list(media_consumer_names(settings)[loops:]),
-                },
-            )
+    # Media's scratch reaped and its loop count clamped to the disk (#362, #370, #371).
+    # Before the broker, like the blob tree: a path that will not work fails the boot
+    # here. None when media is off.
+    media_slots = prepare_media(settings, blob_dir, topic=media_topic)
 
-    owns_signals = stop is None
-    # Explicit connection policy (CannObserv/broker#1 R7). The bare from_url
-    # this replaces was safe only while the broker was on loopback; see
-    # src/core/bus_client.py for why the socket timeout is a floor derived from
-    # the live read_block_ms rather than a value chosen for tightness.
-    client = build_bus_client(settings)
-    # Constructed inside the try, like the signal handlers: anything opened
-    # between here and the try would leak the Redis client if it raised.
-    fetcher: AsyncFetchDriver | None = None
-    # **Ours to close, and the driver will not do it** (CR 1). ``AsyncFetchDriver``
-    # closes its client only when it built it — ``_owns_client`` is False the
-    # moment one is injected — so ``fetcher.aclose()`` below is a no-op for this
-    # client and the pool would leak. Bound here for the same reason ``fetcher``
-    # is: the finally must be able to name it however the try failed.
-    fetch_client: httpx.AsyncClient | None = None
-    # The AIA completer's issuer client is ours too (#298), for the same reason.
-    completer: ChainCompleter | None = None
-    # Bound before the try for the same reason ``fetcher`` is: the finally block
-    # below iterates it, and a failure between here and its assignment would
-    # raise NameError over the real error.
-    writers: dict[str, AsyncGcsDriver] = {}
-    # Media's own (#362), bound here for the same reason: the finally closes them.
-    media_client: httpx.AsyncClient | None = None
-    media_closers: tuple[Callable[[], Awaitable[None]], ...] = ()
-    try:
+    # **Everything this run opens is closed by one stack, in reverse** (#399). Each
+    # resource goes on it the moment it is opened, so a failure anywhere after closes
+    # exactly what came before it, and a close that raises skips none after it.
+    async with contextlib.AsyncExitStack() as stack:
+        # Explicit connection policy (CannObserv/broker#1 R7). The bare from_url
+        # this replaces was safe only while the broker was on loopback; see
+        # src/core/bus_client.py for why the socket timeout is a floor derived from
+        # the live read_block_ms rather than a value chosen for tightness. Closed
+        # last: everything below may use it until it is closed.
+        client = build_bus_client(settings)
+        stack.push_async_callback(client.aclose)
         # One driver for the worker's lifetime, not one per message: it wraps an
         # httpx.AsyncClient whose connection pool is the point, and a per-message
-        # driver would open and discard a pool per fetch. Closed in the same
-        # finally as the Redis client — both are ours because we opened them.
-        # The *client* is released separately, just below: an injected one is
-        # not the driver's to close (CR 1).
+        # driver would open and discard a pool per fetch.
+        #
+        # **The client is ours to close, and the driver will not do it** (CR 1).
+        # ``AsyncFetchDriver`` closes its client only when it built it —
+        # ``_owns_client`` is False the moment one is injected — so ``fetcher.aclose()``
+        # is a no-op for this client and the pool would leak. Closed after the
+        # driver, not instead of it: aclose() is idempotent and a future co-core
+        # that does own an injected client must not find this one already closed
+        # out from under it.
         fetch_client = build_fetch_client(settings, verify=verify_context())
+        stack.push_async_callback(fetch_client.aclose)
         fetcher = AsyncFetchDriver(fetch_client)
+        stack.push_async_callback(fetcher.aclose)
         # On the *same* context (#298): an intermediate it learns from a leaf's AIA
-        # URL is only useful in the store the fetch transport handshakes with.
+        # URL is only useful in the store the fetch transport handshakes with. Its
+        # issuer client is ours too.
         completer = ChainCompleter(
             verify_context(), blocked=blocked_networks(settings.blocked_destination_cidrs)
         )
-        # Installed inside the try so the handlers are always removed again —
-        # outside it, a failure between install and the try would leak global
+        stack.push_async_callback(completer.aclose)
+        # Removed again by the stack: left installed, a failure would leak global
         # signal state (harmless for a dying process, not for an in-process test).
         if stop is None:
             stop = asyncio.Event()
             install_signal_handlers(stop)
+            stack.callback(remove_signal_handlers)
 
         consumer = build_consumer(client, settings)
         # The second command stream (#29). Its own group, its own PEL, its own
@@ -1301,19 +960,11 @@ async def run(
             else None
         )
         capture_consumer_name = consumer_name_for(settings, settings.capture_consumer_group)
-        # The fifth (#362), on the same terms.
-        # One consumer per media loop (#370), each its own slot in the one group.
-        media_consumers = [
-            build_consumer(
-                client,
-                settings,
-                topic=media_topic,
-                group=settings.media_consumer_group,
-                consumer=name,
-            )
-            for name in media_names
-        ]
-        media_consumer = media_consumers[0] if media_consumers else None
+        # The fifth (#362), on the same terms: one consumer per media loop (#370).
+        media_loop_consumers = (
+            () if media_slots is None else media_consumers(media_slots, client, settings)
+        )
+        media_consumer = media_loop_consumers[0] if media_loop_consumers else None
         # The fetch credential table, the same kind of host state (#216): read once,
         # values included, so a bad value file drops its binding here and not at the
         # first credentialed fetch. Never raises; unset provisions nothing.
@@ -1349,6 +1000,18 @@ async def run(
         # it ever moves out of startup. (The release check beside it, #52, is one
         # `lstat` since #151: the subprocess it replaced was the second call.)
         writers = build_writers(aliases)
+        for alias, writer in writers.items():
+            # Ours because we built them: the driver closes the transport it owns,
+            # and a client left open holds an HTTP session past shutdown. Logged
+            # rather than raised (CR #30): one raising driver must not end the
+            # report of a shutdown whose other closes all ran.
+            stack.push_async_callback(
+                close_logged,
+                writer.aclose,
+                logger=logger,
+                message="failed to close a provider writer",
+                alias=alias,
+            )
         # Default start_id="$" reads only messages added after group creation,
         # and is read only then: ensure_group leaves an existing group alone, so
         # flipping REPLICATOR_CONSUMER_START_ID moves nothing on a broker that has
@@ -1432,50 +1095,27 @@ async def run(
             if settings.browser_fetch_enabled and renderer is not None
             else None
         )
-        # The media path (#362), when on: its own client (no redirects, no body
-        # ceiling), fetch's pacer, holds that outlive a restart, and the Gate B cache.
-        media_handler = None
-        media_seed_entries = 0
-        if media_consumer is not None and media_scratch is not None:
-            media_client = build_media_client(settings, verify=verify_context())
-            media_fetcher = MediaFetcher(
-                client=media_client,
-                # Fetch's, so an origin's tolerance is one number (#138's rule).
-                pacer=pacer,
-                holds=HoldBook(settings.media_holds_dir),
-                guard=DestinationGuard(
-                    blocked=blocked_networks(settings.blocked_destination_cidrs)
-                ),
-                max_bytes=settings.media_max_bytes,
-                disk_reserve_bytes=settings.media_disk_reserve_bytes,
-                stop=stop,
+        # What every kind may use, one of each (#399).
+        shared = Shared(
+            settings=settings,
+            client=client,
+            stop=stop,
+            pacer=pacer,
+            aliases=aliases,
+            permanent_stores=permanent_stores,
+        )
+        # The media path (#362), when on. After the renderer, as it always was.
+        media_spec = (
+            None
+            if media_slots is None
+            else await build_media(
+                media_slots,
+                media_loop_consumers,
+                shared,
+                writers=functools.partial(build_media_writers, aliases, settings, stop),
+                stack=stack,
             )
-            # The settings refuse media without a permanent bucket, so it is there.
-            permanent = permanent_stores[0]
-            parts = await build_media_analysis_parts(settings, permanent)
-            media_closers = parts.closers
-            seed = load_media_seed(settings) if parts.copier is not None else SeedIndex({})
-            media_seed_entries = len(seed)
-            media_handler = build_media_handler(
-                fetcher=media_fetcher,
-                aliases=aliases,
-                writers=build_media_writers(aliases, settings, stop),
-                analysis=Analysis(
-                    store=permanent,
-                    seed=seed,
-                    copier=parts.copier,
-                    source_md5=parts.source_md5,
-                    store_key=permanent.key_for,
-                    timeout_seconds=int(settings.replicate_write_timeout_seconds),
-                ),
-                scratch_dir=media_scratch,
-                deadline_seconds=settings.media_max_seconds,
-                complete=build_media_publisher(client=client),
-                stop=stop,
-                # The versions every fact names (CR 2): the rendition id names the
-                # recipe, and two builds may encode different bytes for it.
-                tools=Tools(versions=tool_versions),
-            )
+        )
         policy_reader = build_policy_reader(client, topic=policy_topic)
         await replay_policies(policy_reader, policies, stop=stop)
         # **After** the replay, not before (#85). "Ready" naming both groups
@@ -1547,25 +1187,8 @@ async def run(
                         if capture_consumer is not None
                         else {}
                     ),
-                    # Whether this worker fetches media (#362); the deadline and the
-                    # idle Archiver and the broker size against (archiver#662,
-                    # broker#185); the ceiling and the reserve the disk is checked by (#372).
-                    "media": "enabled" if media_handler is not None else "disabled",
-                    **(
-                        {
-                            "media_group": settings.media_consumer_group,
-                            "media_consumer": media_names[0],
-                            "media_consumers": list(media_names),
-                            "media_concurrency": settings.media_concurrency,
-                            "media_max_seconds": settings.media_max_seconds,
-                            "media_max_bytes": settings.media_max_bytes,
-                            "media_disk_reserve_bytes": settings.media_disk_reserve_bytes,
-                            "media_claim_min_idle_ms": settings.media_claim_min_idle_ms,
-                            "media_seed_entries": media_seed_entries,
-                        }
-                        if media_handler is not None
-                        else {}
-                    ),
+                    # Whether this worker fetches media (#362), and its numbers.
+                    **(MEDIA_DISABLED if media_spec is None else media_spec.ready),
                 },
             )
         await _run_until_first_exit(
@@ -1698,35 +1321,10 @@ async def run(
                     )
                 ]
             ),
-            # The fifth command loop (#362), when enabled, once per slot (#370). Its own
-            # reclaim idle, longer than its deadline: the ACL grants no XCLAIM, so nothing
-            # heartbeats a running command, and fetch's minute would hand it to a peer
-            # mid-fetch — a sibling loop here included.
+            # The fifth command loop (#362), when enabled, once per slot (#370).
             *(
-                []
-                if media_handler is None
-                else [
-                    run_loop(
-                        client=client,
-                        consumer=media_loop_consumer,
-                        group=settings.media_consumer_group,
-                        settings=settings.model_copy(
-                            update={"claim_min_idle_ms": settings.media_claim_min_idle_ms}
-                        ),
-                        handler=media_handler,
-                        reporter=build_media_reporter(client=client),
-                        spec=MEDIA_SPEC,
-                        stop=stop,
-                        # Its own abandoned command first, with its kept scratch (#371).
-                        own_pending=OwnPending(
-                            client=client,
-                            topic=media_topic,
-                            group=settings.media_consumer_group,
-                            consumer=name,
-                        ),
-                    )
-                    for name, media_loop_consumer in zip(media_names, media_consumers, strict=True)
-                ]
+                run_loop(client=client, stop=stop, **loop.kwargs())
+                for loop in (() if media_spec is None else media_spec.loops)
             ),
             # Retention is a task only over a filesystem. Under the
             # object-store backend the window is a bucket lifecycle rule and
@@ -1756,44 +1354,6 @@ async def run(
             "worker stopped",
             extra={"consumer": fetch_consumer_name, "replicate_consumer": replicate_consumer_name},
         )
-    finally:
-        if owns_signals:
-            remove_signal_handlers()
-        if fetcher is not None:
-            await fetcher.aclose()
-        if fetch_client is not None:
-            # After the driver, not instead of it: aclose() is idempotent and a
-            # future co-core that does own an injected client must not find this
-            # one already closed out from under it.
-            await fetch_client.aclose()
-        if completer is not None:
-            await completer.aclose()
-        if media_client is not None:
-            await media_client.aclose()
-        for close in media_closers:
-            try:
-                await close()
-            except Exception as exc:
-                logger.warning(
-                    "failed to close a media seam",
-                    extra={"error": f"{type(exc).__name__}: {exc}"},
-                )
-        for alias, writer in writers.items():
-            # Ours because we built them: the driver closes the transport it
-            # owns, and a client left open holds an HTTP session past shutdown.
-            #
-            # Guarded per writer (CR #30) because this loop runs *before*
-            # ``client.aclose()``: unguarded, one raising driver skipped every
-            # writer after it and leaked the Redis client too — a shutdown path
-            # where the first failure costs every release that follows it.
-            try:
-                await writer.aclose()
-            except Exception as exc:
-                logger.warning(
-                    "failed to close a provider writer",
-                    extra={"alias": alias, "error": f"{type(exc).__name__}: {exc}"},
-                )
-        await client.aclose()
 
 
 def main() -> None:

@@ -63,6 +63,7 @@ from pydantic import SecretStr
 from scripts.seed_fetch import last_id, publish, resolve_blobs_topic, watch_for_facts
 from src.core.config import get_settings
 from src.core.errors import TransientError
+from src.worker.consumers import build_consumer
 from src.worker.credentials import FetchCredential, FetchCredentialTable
 from src.worker.egress import CommandScopeTransport, never_storing_cookies
 from src.worker.handler import build_handler
@@ -75,7 +76,6 @@ from src.worker.loop import (
     poll_once,
     run_loop,
 )
-from src.worker.main import build_consumer
 from src.worker.reporter import build_failure_reporter
 from tests.worker.conftest import (
     BODY,

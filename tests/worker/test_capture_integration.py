@@ -23,8 +23,8 @@ from src.core.config import get_settings
 from src.storage.sweeper import BlobUsage
 from src.worker.capture import build_capture_handler
 from src.worker.capture_reporter import build_capture_reporter, build_captured_publisher
+from src.worker.consumers import build_consumer
 from src.worker.loop import CAPTURE_SPEC, run_loop
-from src.worker.main import build_consumer
 from src.worker.pacing import HostPacer
 from tests.worker.conftest import capture_command
 from tests.worker.test_capture import PNG, FakeRenderer
