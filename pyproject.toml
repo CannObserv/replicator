@@ -916,7 +916,7 @@ dependencies = [
     # `browser` job proves them.
     # Bundles its own Node (the driver): an outside-apt runtime for patching.
     "playwright==1.66.0",
-    "uvicorn[standard]>=0.56.0,<1",
+    "uvicorn[standard]>=0.58.0,<1",
     # Media preservation's YouTube extractor (#362). A Python package, run as
     # `python -m yt_dlp` in a killable subprocess behind the SOCKS guard, so it rides
     # the release venv instead of apt: Ubuntu 24.04's build dates from 2024, and
