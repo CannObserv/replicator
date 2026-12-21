@@ -285,6 +285,9 @@ def build_media_handler(
         )
         outcome = MediaOutcome(tools=await tool_versions())
         results: dict[str, OutputResult] = {}
+        # Each output's permanent copy, recorded once it exists: the deadline's fill-in
+        # must still report it, copied to the destination or not (#388 decision 2).
+        kept_uris: dict[str, str] = {}
         run = _Run(
             fetcher,
             tools,
@@ -296,6 +299,7 @@ def build_media_handler(
             results,
             originals,
             kept,
+            kept_uris,
         )
         keep = False
         try:
@@ -320,7 +324,9 @@ def build_media_handler(
                 await asyncio.to_thread(shutil.rmtree, workdir, ignore_errors=True)
         detail = f"REPLICATOR_MEDIA_MAX_SECONDS ({deadline_seconds:g} s) passed first"
         outcome.outputs = [
-            results.get(o) or _failed(o, MediaReason.DEADLINE_EXCEEDED, detail) for o in outputs
+            results.get(o)
+            or replace(_failed(o, MediaReason.DEADLINE_EXCEEDED, detail), kept_uri=kept_uris.get(o))
+            for o in outputs
         ]
         await complete(command, outcome)
         logger.info(
@@ -450,9 +456,11 @@ class _Run:
         results: dict[str, OutputResult],
         keep: Keep | None = None,
         kept: Kept | None = None,
+        kept_uris: dict[str, str] | None = None,
     ) -> None:
         self.keep = keep
         self.kept = kept
+        self.kept_uris = {} if kept_uris is None else kept_uris
         self.fetcher = fetcher
         self.tools = tools
         self.analysis = analysis
@@ -703,6 +711,7 @@ class _Run:
             else:
                 # Permanent first, then the destination by server-side copy (decision 3).
                 kept_name, kept_uri = await self._keep_original(path, media_type, digests)
+                self.kept_uris[output] = kept_uri
                 assert self.kept is not None
                 written = await self.destination.writer.copy_if_absent(
                     key,

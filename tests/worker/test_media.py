@@ -991,6 +991,26 @@ async def test_each_kept_output_lands_in_the_permanent_store_then_at_the_destina
     assert out[ANALYSIS].kept_uri is None
 
 
+async def test_a_deadline_during_the_copy_still_reports_what_was_kept(tmp_path):
+    """Review finding 1: the permanent copy exists, so its output says so, copied or not."""
+    h = Harness(tmp_path, deadline=0.3)
+
+    async def hang(*args, **kwargs):
+        await asyncio.sleep(10)
+
+    h.writer.copy_if_absent = hang
+
+    await h.handle(_command(keep=True))
+
+    kept = {f"gs://co-gcs-example-permanent/{name}" for name in h.kept_writer.writes}
+    assert kept, "the permanent write ran before the copy hung"
+    reported = {o.kept_uri for o in h.outcome.outputs if o.output in KEPT_OUTPUTS} - {None}
+    assert reported == kept
+    for o in h.outcome.outputs:
+        if o.kept_uri is not None:
+            assert o.reason == MediaReason.DEADLINE_EXCEEDED
+
+
 async def test_the_class_rides_the_permanent_write_and_the_destination_keeps_its_own(tmp_path):
     h = Harness(tmp_path)
 
