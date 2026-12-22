@@ -1,0 +1,62 @@
+{
+  "errors": {
+    "hasError": false,
+    "message": null
+  },
+  "data": {
+    "eventID": "2023051127",
+    "clientID": "9375922947",
+    "customID": null,
+    "startDateTime": "2023-05-24 10:00:00",
+    "title": "Washington State Liquor and Cannabis Board",
+    "description": "(trimmed)",
+    "eventStatus": "published",
+    "videoThumbnail": null,
+    "private": false,
+    "autoStart": false,
+    "autoStop": false,
+    "preroll": "6",
+    "categories": [
+      "Agencies and Boards",
+      "Washington State Liquor and Cannabis Board"
+    ],
+    "categoriesDetail": [
+      {
+        "ID": "79",
+        "name": "Agencies and Boards",
+        "displayName": "Agencies and Boards",
+        "childOf": null,
+        "isPublic": true
+      },
+      {
+        "ID": "6256",
+        "name": "Washington State Liquor and Cannabis Board",
+        "displayName": "Washington State Liquor and Cannabis Board",
+        "childOf": "79",
+        "isPublic": true
+      }
+    ],
+    "keywords": [
+      "Washington State Liquor and Cannabis Board",
+      "hiring"
+    ],
+    "technicians": [],
+    "locationName": "Washington State Liquor and Cannabis Board",
+    "liveCaptions": null,
+    "liveAiCaptions": null,
+    "facebookLive": false,
+    "transcripts": null,
+    "isChatEnabled": false,
+    "analyticSiteID": "7",
+    "eventNotes": null,
+    "audioDescriptionProjectID": null,
+    "estRuntime": 60,
+    "breakOverride": true,
+    "captionPath": "https://m-download.invintus.com/9375922947/1094b7e0731fa5ac13e4e0022466c6a404184321.vtt",
+    "streamingURIs": {
+      "main": "https://api.v3.invintus.com/StreamURI/hls/9375922947/2023051127/media.m3u8",
+      "backup": null
+    }
+  },
+  "meta": null
+}

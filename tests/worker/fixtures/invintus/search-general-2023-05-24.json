@@ -1,0 +1,224 @@
+{
+  "errors": {
+    "hasError": false,
+    "message": null
+  },
+  "data": [
+    {
+      "audioDownload": "https://m-download.invintus.com/9375922947/59ba3cbfea49f46cc1bd3b3193c3439acaedb032_audio.mp3",
+      "categories": [
+        "General Interest",
+        "The Impact",
+        "AIR-ON-TV",
+        "SERIES"
+      ],
+      "clientID": "9375922947",
+      "description": "(trimmed)",
+      "eventID": "2023051200",
+      "id": "2023051200",
+      "runtimeMinutes": 25,
+      "status": "published",
+      "thumb": "https://invintus-client-images.s3.amazonaws.com/9375922947/59ba3cbfea49f46cc1bd3b3193c3439acaedb032.png",
+      "title": "The Impact - 988 Hotline and Crisis Response ",
+      "videoDownload": "https://m-download.invintus.com/9375922947/59ba3cbfea49f46cc1bd3b3193c3439acaedb032.mp4",
+      "rank": 130816,
+      "startDateTime": "2023-05-24 19:00:00",
+      "highlights": []
+    },
+    {
+      "audioDownload": "https://invintus-audio.global.ssl.fastly.net/9375922947/56b400619dcdfaa357ffe44f1e6789e5be24e5d1_audio.mp3",
+      "categories": [
+        "Agencies and Boards",
+        "Washington State Liquor and Cannabis Board"
+      ],
+      "clientID": "9375922947",
+      "description": "(trimmed)",
+      "eventID": "2023051209",
+      "id": "2023051209",
+      "runtimeMinutes": 5,
+      "status": "published",
+      "thumb": "https://invintus-client-images.s3.amazonaws.com/9375922947/56b400619dcdfaa357ffe44f1e6789e5be24e5d1.jpg",
+      "title": "Washington State Liquor and Cannabis Board",
+      "videoDownload": "https://invintus-client-media.s3.amazonaws.com/9375922947/56b400619dcdfaa357ffe44f1e6789e5be24e5d1.mp4",
+      "rank": 130816,
+      "startDateTime": "2023-05-24 15:30:00",
+      "highlights": []
+    },
+    {
+      "audioDownload": "https://invintus-audio.global.ssl.fastly.net/9375922947/d2aae66446c9efe6646719963e771dfb277b63e4_audio.mp3",
+      "categories": [
+        "General Interest"
+      ],
+      "clientID": "9375922947",
+      "description": "(trimmed)",
+      "eventID": "2023051204",
+      "id": "2023051204",
+      "runtimeMinutes": 49,
+      "status": "published",
+      "thumb": "https://invintus-client-images.s3.amazonaws.com/9375922947/d2aae66446c9efe6646719963e771dfb277b63e4.jpg",
+      "title": "Washington State Patrol Trooper Graduation Ceremony",
+      "videoDownload": "https://invintus-client-media.s3.amazonaws.com/9375922947/d2aae66446c9efe6646719963e771dfb277b63e4.mp4",
+      "rank": 130816,
+      "startDateTime": "2023-05-24 14:00:00",
+      "highlights": []
+    },
+    {
+      "audioDownload": "https://invintus-audio.global.ssl.fastly.net/9375922947/9602bfa75780c21c78dd6836df83f5f853c63ef6_audio.mp3",
+      "categories": [
+        "Supreme Court"
+      ],
+      "clientID": "9375922947",
+      "description": "(trimmed)",
+      "eventID": "2023051110",
+      "id": "2023051110",
+      "runtimeMinutes": 23,
+      "status": "published",
+      "thumb": "https://invintus-client-images.s3.amazonaws.com/9375922947/9602bfa75780c21c78dd6836df83f5f853c63ef6.jpg",
+      "title": "Washington State Supreme Court Commissioner Hearing",
+      "videoDownload": "https://invintus-client-media.s3.amazonaws.com/9375922947/9602bfa75780c21c78dd6836df83f5f853c63ef6.mp4",
+      "rank": 130816,
+      "startDateTime": "2023-05-24 13:30:00",
+      "highlights": []
+    },
+    {
+      "audioDownload": "https://m-download.invintus.com/9375922947/980e4b5ca6afedaffd11dedf661aacb27a4389f9_audio.mp3",
+      "categories": [
+        "Agencies and Boards",
+        "Governor's Results Washington Initiative",
+        "AIR-ON-TV"
+      ],
+      "clientID": "9375922947",
+      "description": "(trimmed)",
+      "eventID": "2023051030",
+      "id": "2023051030",
+      "runtimeMinutes": 73,
+      "status": "published",
+      "thumb": "https://invintus-client-images.s3.amazonaws.com/9375922947/980e4b5ca6afedaffd11dedf661aacb27a4389f9.png",
+      "title": "Governor's Results Washington Initiative",
+      "videoDownload": "https://m-download.invintus.com/9375922947/980e4b5ca6afedaffd11dedf661aacb27a4389f9.mp4",
+      "rank": 130816,
+      "startDateTime": "2023-05-24 10:30:00",
+      "highlights": []
+    },
+    {
+      "audioDownload": "https://invintus-audio.global.ssl.fastly.net/9375922947/7293f7644582b7b13f31480440f81e292a2a653f_audio.mp3",
+      "categories": [
+        "Agencies and Boards",
+        "Washington State Building Code Council"
+      ],
+      "clientID": "9375922947",
+      "description": "(trimmed)",
+      "eventID": "2023051193",
+      "id": "2023051193",
+      "runtimeMinutes": 78,
+      "status": "published",
+      "thumb": "https://invintus-client-images.s3.amazonaws.com/9375922947/7293f7644582b7b13f31480440f81e292a2a653f.jpg",
+      "title": "Washington State Building Code Council",
+      "videoDownload": "https://invintus-client-media.s3.amazonaws.com/9375922947/7293f7644582b7b13f31480440f81e292a2a653f.mp4",
+      "rank": 130816,
+      "startDateTime": "2023-05-24 10:00:00",
+      "highlights": []
+    },
+    {
+      "audioDownload": "https://invintus-audio.global.ssl.fastly.net/9375922947/955c6d5a029e5c042590fa5d35e61d9a3c206faf_audio.mp3",
+      "categories": [
+        "Agencies and Boards",
+        "Washington State Liquor and Cannabis Board"
+      ],
+      "clientID": "9375922947",
+      "description": "(trimmed)",
+      "eventID": "2023051127",
+      "id": "2023051127",
+      "runtimeMinutes": 34,
+      "status": "published",
+      "thumb": "",
+      "title": "Washington State Liquor and Cannabis Board",
+      "videoDownload": "https://invintus-client-media.s3.amazonaws.com/9375922947/955c6d5a029e5c042590fa5d35e61d9a3c206faf.mp4",
+      "rank": 130816,
+      "startDateTime": "2023-05-24 10:00:00",
+      "highlights": []
+    },
+    {
+      "audioDownload": "https://invintus-audio.global.ssl.fastly.net/9375922947/98bbdc9464025fb817baed7f592044cc19c00117_audio.mp3",
+      "categories": [
+        "Division 2 Court of Appeals",
+        "Other Court"
+      ],
+      "clientID": "9375922947",
+      "description": "(trimmed)",
+      "eventID": "2023051121",
+      "id": "2023051121",
+      "runtimeMinutes": 23,
+      "status": "published",
+      "thumb": "",
+      "title": "Division 2 Court of Appeals",
+      "videoDownload": "https://invintus-client-media.s3.amazonaws.com/9375922947/98bbdc9464025fb817baed7f592044cc19c00117.mp4",
+      "rank": 130816,
+      "startDateTime": "2023-05-24 09:30:00",
+      "highlights": []
+    },
+    {
+      "audioDownload": "https://invintus-audio.global.ssl.fastly.net/9375922947/f8cbaef35a5b9b32b01accdef90fe92f4f3fea71_audio.mp3",
+      "categories": [
+        "Agencies and Boards",
+        "Salmon Recovery Funding Board"
+      ],
+      "clientID": "9375922947",
+      "description": "(trimmed)",
+      "eventID": "2023051020",
+      "id": "2023051020",
+      "runtimeMinutes": 360,
+      "status": "published",
+      "thumb": "https://invintus-client-images.s3.amazonaws.com/9375922947/f8cbaef35a5b9b32b01accdef90fe92f4f3fea71.png",
+      "title": "Salmon Recovery Funding Board",
+      "videoDownload": "https://invintus-client-media.s3.amazonaws.com/9375922947/f8cbaef35a5b9b32b01accdef90fe92f4f3fea71.mp4",
+      "rank": 130816,
+      "startDateTime": "2023-05-24 09:00:00",
+      "highlights": []
+    },
+    {
+      "audioDownload": "https://invintus-audio.global.ssl.fastly.net/9375922947/f328bca74d6114b64e7bbea830db45793c6cdaed_audio.mp3",
+      "categories": [
+        "Division 2 Court of Appeals",
+        "Other Court"
+      ],
+      "clientID": "9375922947",
+      "description": "(trimmed)",
+      "eventID": "2023051120",
+      "id": "2023051120",
+      "runtimeMinutes": 23,
+      "status": "published",
+      "thumb": "https://invintus-client-images.s3.amazonaws.com/9375922947/f328bca74d6114b64e7bbea830db45793c6cdaed.png",
+      "title": "Division 2 Court of Appeals",
+      "videoDownload": "https://invintus-client-media.s3.amazonaws.com/9375922947/f328bca74d6114b64e7bbea830db45793c6cdaed.mp4",
+      "rank": 130816,
+      "startDateTime": "2023-05-24 09:00:00",
+      "highlights": []
+    },
+    {
+      "audioDownload": "https://m-download.invintus.com/9375922947/ff37b80b660c0f5422aef3b6666e32fa1521b253_audio.mp3",
+      "categories": [
+        "Agencies and Boards",
+        "Washington State Minority and Justice Commission",
+        "AIR-ON-TV"
+      ],
+      "clientID": "9375922947",
+      "description": "(trimmed)",
+      "eventID": "2023051107",
+      "id": "2023051107",
+      "runtimeMinutes": 102,
+      "status": "published",
+      "thumb": "",
+      "title": "Tribal State Court Consortium",
+      "videoDownload": "https://m-download.invintus.com/9375922947/ff37b80b660c0f5422aef3b6666e32fa1521b253.mp4",
+      "rank": 130816,
+      "startDateTime": "2023-05-24 08:35:00",
+      "highlights": []
+    }
+  ],
+  "meta": {
+    "count": 11,
+    "totalPages": 0,
+    "currentPage": 1
+  }
+}

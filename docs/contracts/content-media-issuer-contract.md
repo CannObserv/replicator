@@ -55,12 +55,14 @@ six extensions (`mp4`, `webm`, `mkv`, `mp3`, `m4a`, `ogg`), are kept. Any other 
    no outputs, and the command is dead-lettered to `content.media.dlq`.
 2. **Fetches only what the outputs need**, into one scratch directory per command:
    - **TVW:** `tvw.org/watch/?eventID=N` or `tvw.org/video/<slug>-N/`, never the page itself (it
-     answers 403 to automation, cli#1557). The video and audio come from one Invintus lookup,
+     answers 403 to automation, cli#1557). The video and audio come from an Invintus lookup,
      sent as Gate B sends it (CannObserv/cli `scripts/gate_b.py`): `POST
      api.v3.invintus.com/v2/Event/getDetailed` with Invintus's public embedder headers. An event
      not `published` fails `extractor_failed`. The audio is the named `audioDownload` if it is `https` on an Invintus host, else
      `m-download.invintus.com/<client>/<hash>_audio.mp3`, and the video `<hash>.mp4`, the hash
-     from `videoThumbnail`. With no hash, the video outputs fail `extractor_failed`. For
+     from `videoThumbnail`. With neither (#395), the hash is read from the event's row on
+     `…/v2/Search/general` for its day: one more API request, paced and held the same; the
+     row's own URLs are never fetched. With no hash, the video outputs fail `extractor_failed`. For
      `analysis-audio/1` alone, only the audio is fetched.
    - **YouTube:** yt-dlp, `bestvideo+bestaudio/best`. Every connection it opens goes through the
      SOCKS destination guard.
@@ -214,7 +216,7 @@ wherever the remedy is fetch's.
 | `not_fetchable` | command / output | Not `http(s)` with a host, a hop that isn't, or more than 10 redirects. |
 | `destination_refused` | output | The URL, a redirect hop, or a connection yt-dlp opened reached loopback, RFC 1918 or the tailnet (#89, #95). |
 | `http_status` | output | A download answered a terminal non-2xx. `status_code` gives it. |
-| `extractor_failed` | output | yt-dlp or the Invintus lookup couldn't name the media (a removed or age-gated video, a lookup with no hash). |
+| `extractor_failed` | output | yt-dlp or the Invintus lookup couldn't name the media (a removed or age-gated video; a TVW event neither Invintus lookup gives a hash for, #395). |
 | `media_unreadable` | output | ffprobe or ffmpeg rejected the bytes, the stream the output needs is absent, or the container isn't one of the seven kept types. |
 | `deadline_exceeded` | output | `REPLICATOR_MEDIA_MAX_SECONDS` passed before the output was stored. |
 | `write_conflict` | output | Different bytes already sit at the output's content-addressed key. |

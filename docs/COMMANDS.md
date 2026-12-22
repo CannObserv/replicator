@@ -184,12 +184,12 @@ See [Redis](#redis) for what to know before asking.
 # Pending entries: id, holder, idle ms, and delivery count — the last field is
 # the times_delivered the DLQ ceiling reads. Add `IDLE <ms>` before the range to
 # filter to entries idle at least that long (what claim_stale would reclaim).
-for s in fetch replicate persist capture; do rcli XPENDING content.$s replicator.$s - + 10; done
+for s in fetch replicate persist capture media; do rcli XPENDING content.$s replicator.$s - + 10; done
 
 # Dead-lettered frames. Reading, triaging and deleting are all granted here.
 # Each entry is the frame plus dlq.reason / dlq.source_id / dlq.group /
 # dlq.consumer (#116); older ones carry dlq_reason / dlq_original_id instead.
-for s in fetch replicate persist capture; do
+for s in fetch replicate persist capture media; do
   rcli XLEN content.$s.dlq; rcli XRANGE content.$s.dlq - + COUNT 5
 done
 
