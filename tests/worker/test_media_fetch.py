@@ -8,6 +8,8 @@ import asyncio
 import hashlib
 import json
 import time
+from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
@@ -18,6 +20,7 @@ from src.worker.egress import DestinationGuard, GuardedTransport, blocked_networ
 from src.worker.media_fetch import (
     INVINTUS_API_URL,
     INVINTUS_EMBEDDER_KEY,
+    INVINTUS_SEARCH_URL,
     USER_AGENT,
     FileFailed,
     HoldBook,
@@ -551,6 +554,314 @@ async def test_a_held_api_host_refuses_the_lookup_without_a_request(tmp_path):
         await _fetcher(tmp_path, handler).resolve_invintus(Invintus(event_id="1", client_id="2"))
 
     assert caught.value.reason == MediaReason.ORIGIN_REFUSED
+
+
+# The Search/general fallback (#395): getDetailed names neither download nor hash.
+#
+# Both fixtures are the live answers for TVW event 2023051127 (WSLCB, 2023-05-24),
+# captured 2026-12-22 with the worker's own request; only ``description``,
+# ``highlights`` and ``technicians`` (a staff member's name) are trimmed.
+# ``totalPages`` is 0 beside ``count: 11`` on the real answer.
+
+FIXTURES = Path(__file__).parent / "fixtures" / "invintus"
+EVENT = Invintus(event_id="2023051127", client_id="9375922947")
+MEDIA_HASH = "955c6d5a029e5c042590fa5d35e61d9a3c206faf"
+SEARCH_PATH = "/v2/Search/general"
+DETAIL_PATH = "/v2/Event/getDetailed"
+
+
+def _fixture(name):
+    return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+
+
+def _detailed():
+    return _fixture("getDetailed-2023051127.json")
+
+
+def _search():
+    return _fixture("search-general-2023-05-24.json")
+
+
+def _row(answer, event_id="2023051127"):
+    return next(row for row in answer["data"] if row["eventID"] == event_id)
+
+
+def _lookups(search_answers, *, detailed=None, seen=None):
+    """getDetailed answers ``detailed``; Search/general answers each of ``search_answers``."""
+    pages = iter(search_answers)
+    calls = seen if seen is not None else []
+
+    def handler(request):
+        calls.append(request)
+        if request.url.host != "api.v3.invintus.com":
+            raise AssertionError(f"only the API host is asked: {request.url}")
+        if request.url.path == DETAIL_PATH:
+            return httpx.Response(200, json=detailed if detailed is not None else _detailed())
+        if request.url.path == SEARCH_PATH:
+            answer = next(pages)
+            return (
+                answer if isinstance(answer, httpx.Response) else httpx.Response(200, json=answer)
+            )
+        raise AssertionError(f"unexpected request: {request.url}")
+
+    return handler
+
+
+def _search_bodies(seen):
+    return [json.loads(r.content) for r in seen if r.url.path == SEARCH_PATH]
+
+
+def test_the_fixtures_carry_no_embedder_key():
+    for path in FIXTURES.iterdir():
+        assert INVINTUS_EMBEDDER_KEY not in path.read_text(encoding="utf-8")
+
+
+async def test_a_lookup_with_no_hash_finds_it_on_the_events_day(tmp_path):
+    seen = []
+    media = await _fetcher(tmp_path, _lookups([_search()], seen=seen)).resolve_invintus(EVENT)
+
+    assert media.video_url == f"https://m-download.invintus.com/9375922947/{MEDIA_HASH}.mp4"
+    assert media.audio_url == f"https://m-download.invintus.com/9375922947/{MEDIA_HASH}_audio.mp3"
+    assert [r.url.path for r in seen] == [DETAIL_PATH, SEARCH_PATH]
+    search = seen[1]
+    assert search.method == "POST"
+    assert str(search.url) == INVINTUS_SEARCH_URL
+    assert search.headers["authorization"] == "embedder"
+    assert search.headers["wsc-api-key"] == INVINTUS_EMBEDDER_KEY
+    assert search.headers["user-agent"] == "co-replicator/1.0"
+    # The event's own day, Pacific as getDetailed gives it, for both bounds.
+    assert json.loads(search.content) == {
+        "clientID": "9375922947",
+        "terms": "*",
+        "startDateTime": "2023-05-24 00:00:00",
+        "stopDateTime": "2023-05-24 23:59:59",
+        "resultMax": 100,
+        "resultPage": 1,
+    }
+
+
+async def test_the_fallback_never_names_the_rows_own_hosts(tmp_path):
+    """S3 is the dead bucket (cli#1576); Fastly would skip the Invintus floor and hold."""
+    media = await _fetcher(tmp_path, _lookups([_search()])).resolve_invintus(EVENT)
+
+    for url in (media.video_url, media.audio_url):
+        assert urlsplit(url).hostname == "m-download.invintus.com"
+    row = _row(_search())
+    assert urlsplit(row["videoDownload"]).hostname == "invintus-client-media.s3.amazonaws.com"
+    assert urlsplit(row["audioDownload"]).hostname == "invintus-audio.global.ssl.fastly.net"
+
+
+async def test_a_row_with_only_an_audio_download_names_the_hash_without_its_suffix(tmp_path):
+    answer = _search()
+    _row(answer)["videoDownload"] = None
+
+    media = await _fetcher(tmp_path, _lookups([answer])).resolve_invintus(EVENT)
+
+    assert media.video_url == f"https://m-download.invintus.com/9375922947/{MEDIA_HASH}.mp4"
+    assert media.audio_url == f"https://m-download.invintus.com/9375922947/{MEDIA_HASH}_audio.mp3"
+
+
+async def test_the_video_leaf_is_preferred_to_the_audio_leaf(tmp_path):
+    answer = _search()
+    _row(answer)["audioDownload"] = "https://x.example/9375922947/other_audio.mp3"
+
+    media = await _fetcher(tmp_path, _lookups([answer])).resolve_invintus(EVENT)
+
+    assert media.video_url.endswith(f"/{MEDIA_HASH}.mp4")
+
+
+@pytest.mark.parametrize(
+    ("video", "audio"),
+    [
+        (None, None),
+        ("", ""),
+        ("https://x.example/9375922947/h.mov", None),
+        (None, "https://x.example/9375922947/h.mp3"),
+        ("https://x.example/9375922947/../h.mp4", None),
+        ("https://x.example/9375922947/a b.mp4", None),
+        (12, ["h_audio.mp3"]),
+    ],
+)
+async def test_a_matched_row_naming_no_usable_leaf_is_extractor_failed(tmp_path, video, audio):
+    answer = _search()
+    _row(answer).update(videoDownload=video, audioDownload=audio)
+
+    with pytest.raises(PermanentMediaError) as caught:
+        await _fetcher(tmp_path, _lookups([answer])).resolve_invintus(EVENT)
+
+    assert caught.value.reason == MediaReason.EXTRACTOR_FAILED
+    assert "Search/general" in str(caught.value)
+
+
+async def test_no_matching_row_is_extractor_failed_naming_both_lookups(tmp_path):
+    answer = _search()
+    answer["data"] = [row for row in answer["data"] if row["eventID"] != "2023051127"]
+    answer["meta"]["count"] = len(answer["data"])
+
+    with pytest.raises(PermanentMediaError) as caught:
+        await _fetcher(tmp_path, _lookups([answer])).resolve_invintus(EVENT)
+
+    assert caught.value.reason == MediaReason.EXTRACTOR_FAILED
+    message = str(caught.value)
+    assert "getDetailed" in message and "Search/general" in message
+    assert "2023-05-24" in message
+
+
+async def test_a_row_of_another_client_is_not_a_match(tmp_path):
+    answer = _search()
+    _row(answer)["clientID"] = "1"
+
+    with pytest.raises(PermanentMediaError) as caught:
+        await _fetcher(tmp_path, _lookups([answer])).resolve_invintus(EVENT)
+
+    assert caught.value.reason == MediaReason.EXTRACTOR_FAILED
+
+
+async def test_the_caption_hash_is_never_taken_for_the_media(tmp_path):
+    """getDetailed's ``captionPath`` is on m-download too, under another hash."""
+    assert "m-download.invintus.com" in _detailed()["data"]["captionPath"]
+    empty = {"errors": [], "data": [], "meta": {"count": 0, "totalPages": 0, "currentPage": 1}}
+
+    with pytest.raises(PermanentMediaError) as caught:
+        await _fetcher(tmp_path, _lookups([empty])).resolve_invintus(EVENT)
+
+    assert caught.value.reason == MediaReason.EXTRACTOR_FAILED
+
+
+def _paged(rows, *, count, page):
+    return {
+        "errors": [],
+        "data": rows,
+        "meta": {"count": count, "totalPages": 0, "currentPage": page},
+    }
+
+
+async def test_a_match_on_the_second_page_is_found(tmp_path):
+    whole = _search()
+    target = _row(whole)
+    others = [row for row in whole["data"] if row is not target]
+    seen = []
+    handler = _lookups(
+        [_paged(others, count=101, page=1), _paged([target], count=101, page=2)], seen=seen
+    )
+
+    media = await _fetcher(tmp_path, handler).resolve_invintus(EVENT)
+
+    assert media.video_url.endswith(f"/{MEDIA_HASH}.mp4")
+    assert [body["resultPage"] for body in _search_bodies(seen)] == [1, 2]
+
+
+async def test_paging_stops_at_the_count_not_at_an_empty_page(tmp_path):
+    """Observo: a ``resultPage`` past the last clamps to page 1, never an empty list."""
+    answer = _search()
+    _row(answer)["eventID"] = "elsewhere"
+    seen = []
+
+    with pytest.raises(PermanentMediaError):
+        await _fetcher(tmp_path, _lookups([answer], seen=seen)).resolve_invintus(EVENT)
+
+    assert [body["resultPage"] for body in _search_bodies(seen)] == [1]
+
+
+async def test_paging_is_bounded(tmp_path):
+    seen = []
+    pages = [_paged([], count=1_000_000, page=n) for n in range(1, 100)]
+
+    with pytest.raises(PermanentMediaError) as caught:
+        await _fetcher(tmp_path, _lookups(pages, seen=seen)).resolve_invintus(EVENT)
+
+    assert caught.value.reason == MediaReason.EXTRACTOR_FAILED
+    assert len(_search_bodies(seen)) == media_fetch.INVINTUS_SEARCH_MAX_PAGES
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"errors": [], "data": None, "meta": "0 records found based on criteria."},
+        {"data": "nope"},
+        [],
+        {"data": [None, 3, "x"], "meta": {"count": 3}},
+    ],
+)
+async def test_a_search_answer_of_another_shape_is_extractor_failed(tmp_path, answer):
+    with pytest.raises(PermanentMediaError) as caught:
+        await _fetcher(tmp_path, _lookups([answer])).resolve_invintus(EVENT)
+
+    assert caught.value.reason == MediaReason.EXTRACTOR_FAILED
+
+
+async def test_a_search_answer_that_is_not_json_is_extractor_failed(tmp_path):
+    handler = _lookups([httpx.Response(200, content=b"<html>")])
+
+    with pytest.raises(PermanentMediaError) as caught:
+        await _fetcher(tmp_path, handler).resolve_invintus(EVENT)
+
+    assert caught.value.reason == MediaReason.EXTRACTOR_FAILED
+
+
+async def test_an_api_403_on_the_search_holds_the_api_host(tmp_path):
+    with pytest.raises(PermanentMediaError) as caught:
+        await _fetcher(tmp_path, _lookups([httpx.Response(403)])).resolve_invintus(EVENT)
+
+    assert caught.value.reason == MediaReason.ORIGIN_REFUSED
+    assert caught.value.status_code == 403
+    assert HoldBook(tmp_path / "holds").held("api.v3.invintus.com").status == 403
+
+
+async def test_a_429_on_the_search_holds_the_api_host_without_a_retry(tmp_path):
+    seen = []
+
+    with pytest.raises(PermanentMediaError) as caught:
+        await _fetcher(tmp_path, _lookups([httpx.Response(429)], seen=seen)).resolve_invintus(EVENT)
+
+    assert caught.value.reason == MediaReason.ORIGIN_REFUSED
+    assert len(_search_bodies(seen)) == 1
+
+
+async def test_a_5xx_on_the_search_is_retried(tmp_path):
+    handler = _lookups([httpx.Response(502), _search()])
+
+    media = await _fetcher(tmp_path, handler).resolve_invintus(EVENT)
+
+    assert media.video_url.endswith(f"/{MEDIA_HASH}.mp4")
+
+
+async def test_the_search_waits_a_second_after_the_lookup(tmp_path):
+    sleeps = []
+
+    await _fetcher(tmp_path, _lookups([_search()]), sleeps=sleeps).resolve_invintus(EVENT)
+
+    assert sleeps and 0.9 < sum(sleeps) <= 1.0
+
+
+@pytest.mark.parametrize("start", [None, "", "yesterday", 20230524, "2023-13-45 10:00:00"])
+async def test_a_lookup_with_no_day_asks_no_search(tmp_path, start):
+    detailed = _detailed()
+    detailed["data"]["startDateTime"] = start
+    seen = []
+
+    with pytest.raises(PermanentMediaError) as caught:
+        await _fetcher(tmp_path, _lookups([], detailed=detailed, seen=seen)).resolve_invintus(EVENT)
+
+    assert caught.value.reason == MediaReason.EXTRACTOR_FAILED
+    assert [r.url.path for r in seen] == [DETAIL_PATH]
+
+
+@pytest.mark.parametrize(
+    "named",
+    [
+        {"videoThumbnail": "https://cdn.invintus.com/1/h4sh.jpg"},
+        {"audioDownload": "https://m-download.invintus.com/9375922947/a_audio.mp3"},
+    ],
+)
+async def test_a_lookup_naming_a_hash_or_an_audio_download_asks_no_search(tmp_path, named):
+    detailed = _detailed()
+    detailed["data"].update(named)
+    seen = []
+
+    await _fetcher(tmp_path, _lookups([], detailed=detailed, seen=seen)).resolve_invintus(EVENT)
+
+    assert [r.url.path for r in seen] == [DETAIL_PATH]
 
 
 # Resuming a download (#371, Findings 3 and 4).

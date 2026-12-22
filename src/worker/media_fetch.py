@@ -58,7 +58,7 @@ import time
 import weakref
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
@@ -84,6 +84,13 @@ USER_AGENT = "co-replicator/1.0"
 
 INVINTUS_API_HOST = "api.v3.invintus.com"
 INVINTUS_API_URL = f"https://{INVINTUS_API_HOST}/v2/Event/getDetailed"
+# The fallback when getDetailed names no hash (#395): the event's day, matched by eventID.
+# Observo's TVW research found the rows' downloads and the paging names
+# (``resultMax``/``resultPage``); the endpoint has no event filter.
+INVINTUS_SEARCH_URL = f"https://{INVINTUS_API_HOST}/v2/Search/general"
+INVINTUS_SEARCH_PAGE_SIZE = 100
+# Pages of one day asked at most: 500 events, against 11 on 2023-05-24.
+INVINTUS_SEARCH_MAX_PAGES = 5
 INVINTUS_DOWNLOAD_ROOT = "https://m-download.invintus.com"
 # Invintus's public embedder credentials, as its web player sends them and as Gate B
 # and Observo do (CannObserv/cli scripts/gate_b.py; observo docs/providers/tvw.md).
@@ -258,6 +265,54 @@ def hash_of_thumbnail(thumbnail: object) -> str | None:
     leaf = path.rsplit("/", 1)[-1]
     stem = leaf.split(".", 1)[0]
     return stem if _HASH.fullmatch(stem) else None
+
+
+def hash_of_download(named: object, suffix: str) -> str | None:
+    """The media hash a ``<hash><suffix>`` download URL names, whatever its host (#395).
+
+    Only the leaf is read: a ``Search/general`` row's own URLs are the dead S3 bucket
+    (cli#1576) or a Fastly host that skips the Invintus floor, and are never fetched.
+    """
+    if not isinstance(named, str) or not named:
+        return None
+    try:
+        path = urlsplit(named).path
+    except ValueError:
+        return None
+    if ".." in path:
+        return None
+    leaf = path.rsplit("/", 1)[-1]
+    if not leaf.endswith(suffix):
+        return None
+    stem = leaf[: -len(suffix)]
+    return stem if _HASH.fullmatch(stem) else None
+
+
+def _event_day(start: object) -> str | None:
+    """``YYYY-MM-DD`` of getDetailed's ``startDateTime`` (Pacific, no zone marker), or None."""
+    if not isinstance(start, str):
+        return None
+    match = re.match(r"(\d{4}-\d{2}-\d{2})(?:[ T]|\Z)", start)
+    if match is None:
+        return None
+    try:
+        date.fromisoformat(match.group(1))
+    except ValueError:
+        return None
+    return match.group(1)
+
+
+def _event_row(answer: object, source: Invintus) -> dict | None:
+    """The ``Search/general`` row of ``source``'s event, by ``eventID`` and ``clientID``."""
+    rows = answer.get("data") if isinstance(answer, dict) else None
+    for row in rows if isinstance(rows, list) else ():
+        if (
+            isinstance(row, dict)
+            and row.get("eventID") == source.event_id
+            and row.get("clientID") == source.client_id
+        ):
+            return row
+    return None
 
 
 class Room:
@@ -679,20 +734,17 @@ class MediaFetcher:
             raise
         return digest.hexdigest(), size
 
-    async def resolve_invintus(self, source: Invintus) -> InvintusMedia:
-        """``getDetailed`` for the event; its ``videoThumbnail`` hash names both downloads.
+    async def _invintus_api(self, url: str, body: Mapping[str, object], what: str) -> object:
+        """One Invintus API answer as JSON: getDetailed's, or a Search/general page's (#395).
 
-        The request is Gate B's (CannObserv/cli ``scripts/gate_b.py``, CR 15): the public
-        embedder headers, ``eventID`` as a string, the detail under ``data`` or at the
-        top. An event that is not ``published`` has no archive yet. A named
-        ``audioDownload`` is preferred to the hash-derived MP3, as Gate B does. A
-        different shape fails ``extractor_failed``, and a 403 holds the API host.
+        Retried in-handler as any media request is (408, 5xx). A refusal that holds the
+        API host (403, 429, 503) or an answer that is not JSON closes the command:
+        ``PermanentMediaError``.
         """
-        body = {"clientID": source.client_id, "eventID": source.event_id, "showStreams": True}
 
         async def attempt() -> object:
             final, response = await self._open(
-                "POST", INVINTUS_API_URL, first_hop_headers=_INVINTUS_HEADERS, json=body
+                "POST", url, first_hop_headers=_INVINTUS_HEADERS, json=body
             )
             try:
                 self._classify_status(final, response)
@@ -703,16 +755,34 @@ class MediaFetcher:
                 return json.loads(raw)
             except ValueError as exc:
                 raise FileFailed(
-                    "the Invintus lookup answered something that is not JSON",
+                    f"{what} answered something that is not JSON",
                     reason=MediaReason.EXTRACTOR_FAILED,
                 ) from exc
 
         try:
-            answer = await self._retrying(attempt, f"Invintus event {source.event_id}")
+            return await self._retrying(attempt, what)
         except FileFailed as exc:
             raise PermanentMediaError(
                 str(exc), reason=exc.reason, status_code=exc.status_code
             ) from exc
+
+    async def resolve_invintus(self, source: Invintus) -> InvintusMedia:
+        """``getDetailed`` for the event; its ``videoThumbnail`` hash names both downloads.
+
+        The request is Gate B's (CannObserv/cli ``scripts/gate_b.py``, CR 15): the public
+        embedder headers, ``eventID`` as a string, the detail under ``data`` or at the
+        top. An event that is not ``published`` has no archive yet. A named
+        ``audioDownload`` is preferred to the hash-derived MP3, as Gate B does. A
+        different shape fails ``extractor_failed``, and a 403 holds the API host.
+
+        **Neither one named** (#395, a 2023 event): the hash is looked for on the
+        event's ``Search/general`` row (``_search_hash``). Only the hash is taken from
+        it; both URLs are built on ``m-download``, as for a thumbnail's.
+        """
+        body = {"clientID": source.client_id, "eventID": source.event_id, "showStreams": True}
+        answer = await self._invintus_api(
+            INVINTUS_API_URL, body, f"the Invintus lookup (getDetailed) for event {source.event_id}"
+        )
         detail = answer.get("data") if isinstance(answer, dict) else None
         if not isinstance(detail, dict):
             detail = answer if isinstance(answer, dict) else {}
@@ -723,21 +793,87 @@ class MediaFetcher:
                 reason=MediaReason.EXTRACTOR_FAILED,
             )
         media_hash = hash_of_thumbnail(detail.get("videoThumbnail"))
+        audio_url = _invintus_https(detail.get("audioDownload"))
+        if media_hash is None and audio_url is None:
+            media_hash = await self._search_hash(source, detail.get("startDateTime"))
         root = (
             None
             if media_hash is None
             else f"{INVINTUS_DOWNLOAD_ROOT}/{source.client_id}/{media_hash}"
         )
-        audio_url = _invintus_https(detail.get("audioDownload"))
         if audio_url is None and root is not None:
             audio_url = f"{root}_audio.mp3"
-        if audio_url is None:
+        if audio_url is None:  # pragma: no cover - _search_hash names a hash or raises
             raise PermanentMediaError(
-                f"the Invintus lookup for event {source.event_id} names no audioDownload "
-                "and no videoThumbnail hash",
+                f"the Invintus lookup for event {source.event_id} names no download",
                 reason=MediaReason.EXTRACTOR_FAILED,
             )
         return InvintusMedia(video_url=None if root is None else f"{root}.mp4", audio_url=audio_url)
+
+    async def _search_hash(self, source: Invintus, start: object) -> str:
+        """The event's hash from its ``Search/general`` row, on its own day (#395).
+
+        Pacific day, as ``startDateTime`` gives it, for both bounds; matched on
+        ``eventID`` and ``clientID``. The hash is the row's ``videoDownload`` leaf
+        (``<hash>.mp4``), else its ``audioDownload`` leaf (``<hash>_audio.mp3``).
+        Paged by ``meta.count``, never ``totalPages`` (0 beside ``count: 11`` live) and
+        never until an empty page (a page past the last clamps to page 1, per Observo),
+        at most ``INVINTUS_SEARCH_MAX_PAGES``. Nothing found fails ``extractor_failed``.
+        """
+        missing = (
+            f"the Invintus lookup (getDetailed) for event {source.event_id} names no "
+            "audioDownload and no videoThumbnail hash"
+        )
+        day = _event_day(start)
+        if day is None:
+            raise PermanentMediaError(
+                f"{missing}, and no startDateTime ({str(start)[:40]!r}) to search its day by",
+                reason=MediaReason.EXTRACTOR_FAILED,
+            )
+        what = f"Search/general for {day}"
+        page = 1
+        while True:
+            answer = await self._invintus_api(
+                INVINTUS_SEARCH_URL,
+                {
+                    "clientID": source.client_id,
+                    "terms": "*",
+                    "startDateTime": f"{day} 00:00:00",
+                    "stopDateTime": f"{day} 23:59:59",
+                    "resultMax": INVINTUS_SEARCH_PAGE_SIZE,
+                    "resultPage": page,
+                },
+                f"{what}, page {page}",
+            )
+            row = _event_row(answer, source)
+            if row is not None:
+                found = hash_of_download(row.get("videoDownload"), ".mp4") or (
+                    hash_of_download(row.get("audioDownload"), "_audio.mp3")
+                )
+                if found is None:
+                    raise PermanentMediaError(
+                        f"{missing}, and its {what} row names no download hash",
+                        reason=MediaReason.EXTRACTOR_FAILED,
+                    )
+                logger.info(
+                    "found an Invintus hash on the event's Search/general row",
+                    extra={"event_id": source.event_id, "day": day, "page": page},
+                )
+                return found
+            meta = answer.get("meta") if isinstance(answer, dict) else None
+            count = meta.get("count") if isinstance(meta, dict) else None
+            pages = (
+                -(-count // INVINTUS_SEARCH_PAGE_SIZE)
+                if isinstance(count, int) and not isinstance(count, bool)
+                else 1
+            )
+            if page >= min(pages, INVINTUS_SEARCH_MAX_PAGES):
+                raise PermanentMediaError(
+                    f"{missing}, and {what} has no row for it "
+                    f"({count if isinstance(count, int) else '?'} rows, {page} page(s) read)",
+                    reason=MediaReason.EXTRACTOR_FAILED,
+                )
+            page += 1
 
 
 # Scratch files (#371): where a download's partial, its record and a whole file's record live.
