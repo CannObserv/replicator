@@ -826,6 +826,14 @@ async def test_a_5xx_on_the_search_is_retried(tmp_path):
     assert media.video_url.endswith(f"/{MEDIA_HASH}.mp4")
 
 
+async def test_a_search_out_of_retries_names_its_event(tmp_path):
+    """CR 4: many commands can share one day; the transient error says whose search it was."""
+    handler = _lookups([httpx.Response(502)] * 3)
+
+    with pytest.raises(TransientMediaError, match="2023051127"):
+        await _fetcher(tmp_path, handler).resolve_invintus(EVENT)
+
+
 async def test_the_search_waits_a_second_after_the_lookup(tmp_path):
     sleeps = []
 
