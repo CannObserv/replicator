@@ -19,6 +19,8 @@ import json
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 KNOB = ROOT / ".skills" / "patching-hosts"
 READ_KNOB = (
@@ -68,20 +70,22 @@ def test_the_committed_knob_patches_and_reports() -> None:
     assert knob["report"]["at"] == "11:40"
 
 
-def test_the_tuesday_window_fits_the_operators_cycle() -> None:
-    """Provisioner's operator plans this host on Tuesdays only in a window it can fit (#271).
+@pytest.mark.parametrize("weekday", ["Tue", "Fri"])
+def test_the_cycle_days_window_fits_the_operators_cycle(weekday: str) -> None:
+    """Provisioner's operator plans this host on a cycle day only in a window it can fit.
 
-    The cycle launches at 12:00 UTC, fixed in UTC since 2026-12-08 (#277;
-    before that, 03:00 Pacific), and counts a window only if it opens at or
-    after the launch and closes within 24 hours of it; one that fits is
-    enough. The ``00:00-23:59`` that the other days carry opens before it, so
-    the cycle left this host out with ``no window this day``.
+    The cycles are Tuesday's (#271) and, from 2026-12-25, Friday's (#367).
+    Each launches at 12:00 UTC, fixed in UTC since 2026-12-08 (#277; before
+    that, 03:00 Pacific), and counts a window only if it opens at or after the
+    launch and closes within 24 hours of it; one that fits is enough. The
+    ``00:00-23:59`` that the other days carry opens before it, so the cycle
+    would leave this host out with ``no window this day``.
     """
-    tuesday = [w for w in _read_knob()["window"] if w["weekday"] == "Tue" and w["date"] is None]
-    assert any(_fits(w, _LAUNCH) for w in tuesday), (
-        "no Tuesday window fits the operator's cycle, which plans a window only if it "
-        "opens at or after the 12:00Z launch (#277) and closes within 24 h of it (#271): "
-        + (", ".join(f"line {w['line']} {w['start']}-{w['end']}" for w in tuesday) or "none")
+    windows = [w for w in _read_knob()["window"] if w["weekday"] == weekday and w["date"] is None]
+    assert any(_fits(w, _LAUNCH) for w in windows), (
+        f"no {weekday} window fits the operator's cycle, which plans a window only if it "
+        "opens at or after the 12:00Z launch (#277) and closes within 24 h of it (#271, #367): "
+        + (", ".join(f"line {w['line']} {w['start']}-{w['end']}" for w in windows) or "none")
     )
 
 

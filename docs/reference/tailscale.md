@@ -36,7 +36,7 @@ which doesn't depend on the tailnet.
 | `tag:replicator → tag:status:9000` | Three host units check in with co-status, never the worker: the disk-headroom sensor (#148, status#67, [INFRASTRUCTURE.md](../INFRASTRUCTURE.md#the-hosts-disk-gc-is-the-cohorts-148)), the hourly drift check ([#288](../DEPLOYMENT.md#the-drift-check-288)) and the hourly patch-due check ([below](#the-hourly-patch-due-check-339)) |
 | `tag:replicator → tag:provisioner:9000` | The host's daily inventory reading to Provisioner's service (#267, [skills#486](https://github.com/gregoryfoster/skills/issues/486)). A host unit, not the worker: [below](#the-daily-inventory-report-267) |
 | The tailnet's `autogroup:member → *:*` | Network reach from members' own devices (watcher#296 D3). Its `ssh` half, admitting `autogroup:member` as `exedev` or `root`, was removed by the owner on 2026-12-04 [stated by the owner] (#284): a member device gets no Tailscale SSH here |
-| `tag:co-fleet-operator → tag:replicator:22`, plus an `ssh` accept as `exedev` | The cohort's Tuesday patch cycle (#271), the one tag that reaches this node. Its operator VM is ephemeral: it joins at launch, once the owner approves it, runs each step as `tailscale ssh exedev@replicator.taild0fb76.ts.net` with `sudo -n`, and is deleted after. Applied 2026-12-01; read from the live policy by Provisioner 2026-12-03, and in this node's netmap 2026-12-15 while the operator VM was joined: one `tcp:22` filter rule and one `ssh` rule accepting `exedev`, both from that VM's addresses alone [measured] (#277). Nothing listens on `tcp:22` here (sshd inactive), so Tailscale SSH is the only way in |
+| `tag:co-fleet-operator → tag:replicator:22`, plus an `ssh` accept as `exedev` | The cohort's Tuesday and Friday patch cycles (#271, #367), the one tag that reaches this node. Its operator VM is ephemeral: it joins at launch, once the owner approves it, runs each step as `tailscale ssh exedev@replicator.taild0fb76.ts.net` with `sudo -n`, and is deleted after. Applied 2026-12-01; read from the live policy by Provisioner 2026-12-03, and in this node's netmap 2026-12-15 while the operator VM was joined: one `tcp:22` filter rule and one `ssh` rule accepting `exedev`, both from that VM's addresses alone [measured] (#277). Nothing listens on `tcp:22` here (sshd inactive), so Tailscale SSH is the only way in |
 
 Tailscale SSH needs **both** halves. Peer visibility follows `acls` rules, not
 `ssh` rules: without the network rule the node is absent from the peer's netmap,
@@ -51,8 +51,8 @@ exists, and no `autogroup:member` device is a peer — neither rule has a source
 device — so `PacketFilter` is `[]`, `SSHPolicy.rules` is `[]` and `tailscale status`
 warns that access controls let nobody in (measured 2026-12-03, #271). That is
 expected, not a lost grant. While an
-operator VM is joined (a cycle Tuesday, from the owner-approved 12:00 UTC launch
-until the run ends), expect a `tcp:22` entry and one SSH rule, sourced only from
+operator VM is joined (a cycle Tuesday or Friday, from the owner-approved 12:00 UTC
+launch until the run ends), expect a `tcp:22` entry and one SSH rule, sourced only from
 `tag:co-fleet-operator`, accepting `exedev`: since #284 it is the only SSH rule this
 node can receive. **After a policy edit that touches `ssh`, read
 `SSHPolicy.rules` with a source device joined:** the first edit here left it empty,
