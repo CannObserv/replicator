@@ -88,6 +88,7 @@ scripts/notify_failure.sh — the OnFailure= handler's body: records the inciden
 scripts/refresh_intermediates.py — rewrites `src/worker/certs/mozilla-intermediates.pem` from the CCADB; run by hand, reviewed as a PR (#298)
 scripts/seed_fetch.py — the seed harness; publishes content.fetch to scratch streams, --watch tails the facts
 scripts/import_gate_b.py — builds the media seed index from the staged Gate B cache, read-only; operator-run (#362)
+scripts/backfill_kept_originals.py — copies media originals filed before #388 from the publication bucket into the permanent store, server-side, and writes Archiver's `kept_uri` manifest; dry run by default, operator-run (#406)
 tests/          — Mirrors src/ structure; integration tests in `@pytest.mark.integration`
 tests/ci/       — pins .github/: the Dependabot config, the action SHA pins, the runner, the uv cache prune, `--locked` (#76), the timeouts (#180), the per-commit concurrency group (#44), the OOM-suite step (#83), the browser job (#138)
 docs/           — Reference docs; the Detail Docs index in AGENTS.md is the roster
