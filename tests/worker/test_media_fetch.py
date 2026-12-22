@@ -864,6 +864,21 @@ async def test_a_lookup_naming_a_hash_or_an_audio_download_asks_no_search(tmp_pa
     assert [r.url.path for r in seen] == [DETAIL_PATH]
 
 
+async def test_an_audio_download_off_invintus_still_asks_the_search(tmp_path):
+    """CR 2: an ignored Fastly ``audioDownload`` (CR 16) names nothing, so the search runs."""
+    detailed = _detailed()
+    detailed["data"]["audioDownload"] = _row(_search())["audioDownload"]
+    seen = []
+
+    media = await _fetcher(
+        tmp_path, _lookups([_search()], detailed=detailed, seen=seen)
+    ).resolve_invintus(EVENT)
+
+    assert [r.url.path for r in seen] == [DETAIL_PATH, SEARCH_PATH]
+    assert media.video_url == f"https://m-download.invintus.com/9375922947/{MEDIA_HASH}.mp4"
+    assert media.audio_url == f"https://m-download.invintus.com/9375922947/{MEDIA_HASH}_audio.mp3"
+
+
 # Resuming a download (#371, Findings 3 and 4).
 
 BODY = bytes(range(256)) * 40  # 10,240 bytes, every prefix distinct
