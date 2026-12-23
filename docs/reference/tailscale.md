@@ -128,11 +128,12 @@ relay is in the way.
 100.97.91.19  broker  tagged-devices  linux  active; relay "sfo"
 ```
 
-- **Why:** since the 2026-12-18 restart moved these VMs, `co-broker`, this node and
+- **Why:** since the 2026-12-18 restart, which probably moved these VMs [derived], `co-broker`, this node and
   `co-processor` share one public address
   ([broker#219](https://github.com/CannObserv/broker/issues/219)), and the NAT there
   doesn't hairpin: two UDP sockets on this host couldn't reach each other's public
-  mapping (measured 2026-12-23). The old site's shared address did hairpin, which is
+  mapping (measured 2026-12-23; one VM, so a NAT could still treat two differently).
+  The old site's shared address did hairpin, which is
   what `direct` was until then. No Tailscale setting on this node brings it back.
 - **UDP isn't blocked.** `status`, behind another address, went direct on 2026-12-23.
   A first `tailscale ping` can still answer over DERP before the direct path forms.
