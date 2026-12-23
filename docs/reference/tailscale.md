@@ -10,7 +10,7 @@ on 2026-09-11; the move's design is
 
 | | |
 |---|---|
-| exe.dev VM | `co-replicator` / `co-replicator.exe.xyz`, region `pdx`, 2 vCPU / 8 GiB / 60 GiB (20 until #204, 30 until #372), proxy `private` (port 8000) |
+| exe.dev VM | `co-replicator` / `co-replicator.exe.xyz`, region `sjc` (`pdx` until the 2026-12-18 restart), 2 vCPU / 8 GiB / 60 GiB (20 until #204, 30 until #372), proxy `private` (port 8000) |
 | Tailnet | `cannobserv.org.github`, hostname **`replicator`** |
 | Addresses | `100.114.136.20`, `fd7a:115c:a1e0::d430:8815` |
 | Node ID | `ndzdyptvG421CNTRL` |
@@ -120,32 +120,59 @@ host, so `enable --now` checks in a second time, straight after the hand start
 
 ## The path to the broker, measured
 
-`tailscale status` names the path — `direct` is the word to look for; `relay`
-means DERP:
+**Relayed through DERP(sfo), and accepted as the steady state** (#416, operator,
+2026-12-23). `tailscale status` names the path: `relay` means DERP, `direct` that no
+relay is in the way.
 
 ```
-100.97.91.19  broker  tagged-devices  linux  active; direct 16.145.19.221:13218
+100.97.91.19  broker  tagged-devices  linux  active; relay "sfo"
 ```
 
-Measured from this node with the service live, 2026-09-11, as the `replicator`
-ACL user:
+- **Why:** since the 2026-12-18 restart, which probably moved these VMs [derived],
+  `co-broker`, this node and `co-processor` share one public address
+  ([broker#219](https://github.com/CannObserv/broker/issues/219)), and the NAT there
+  doesn't hairpin: two UDP sockets on this host couldn't reach each other's public
+  mapping (measured 2026-12-23; one VM, so a NAT could still treat two differently).
+  The old site's shared address did hairpin, which is what `direct` was until then.
+  No Tailscale setting on this node brings it back.
+- **UDP isn't blocked.** `status`, behind another address, went direct on 2026-12-23.
+  A first `tailscale ping` can still answer over DERP before the direct path forms.
+- **The risk is a stall, not the latency.** `tailscale ping` reads 1–2 ms through
+  DERP(sfo). At the old site it read 17–18 ms through DERP(sea), then 1 ms direct.
+  On 2026-12-22 the worker lost the broker for about a minute: first failure
+  12:43:48Z, every loop recovered by 12:44:48Z, through its own backoff and with no
+  restart.
+- **No alert on a relayed path:** it would fire permanently. A second stall traced to
+  the relay reopens the question; a
+  [Tailscale peer relay](https://tailscale.com/docs/features/peer-relay) is the option
+  held in reserve, untested here.
 
-| | n | min | p50 | max |
-|---|---|---|---|---|
-| Cold — fresh TCP + `AUTH` + `PING` | 6 | 3.96 | **4.05** | 10.48 ms |
-| Warm `PING` | 30 | 0.44 | **0.47** | 0.56 ms |
+Measured from this node with the service live, as the `replicator` ACL user:
 
-A first `tailscale ping` after boot went **DERP(sea) at 17–18 ms** before the
-direct path formed at 1 ms. From the watcher VM (`lax`) the same hop never left
-DERP(sea), at 36–40 ms. The difference is visible in the worker's own boot line:
-the `content.fetch-policy` replay took **333 ms** there and **39 ms** here.
+| Date, path | Client | | n | min | p50 | max |
+|---|---|---|---|---|---|---|
+| 2026-12-23, DERP(sfo) | raw socket | Cold: fresh TCP + `AUTH` + `PING` | 30 | 3.16 | **4.26** | 12.38 ms |
+| | | Warm `PING` | 100 | 0.93 | **1.41** | 4.08 ms |
+| | redis-py | Cold, name lookup included | 30 | 5.40 | **7.50** | 19.09 ms |
+| | | Warm `PING` | 100 | 0.99 | **2.01** | 9.78 ms |
+| 2026-09-11, direct | not recorded | Cold: fresh TCP + `AUTH` + `PING` | 6 | 3.96 | **4.05** | 10.48 ms |
+| | | Warm `PING` | 30 | 0.44 | **0.47** | 0.56 ms |
+
+Warm, the relay costs 3 to 4 times the direct figure with either client measured. The
+cold rows depend too much on the client to compare.
+
+The worker's own boot line shows the same difference. The `content.fetch-policy` replay,
+for 500 to 512 messages, took a median **46 ms** over 97 direct starts (2026-09-11 to
+2026-12-18) and **70 ms** over the 21 relayed ones since. From the old watcher VM
+(`lax`), over DERP(sea) at 36–40 ms, it took 333 ms.
 
 ## Identity survives a reboot — and what the boot taught the floor check
 
 Rebooted four times on 2026-09-11, once before any traffic and three times with
 the service enabled. Every time: the same node ID, addresses and tag;
 `replicator` back and active with `NRestarts=0` within ~4 s; the path to
-`broker` direct again.
+`broker` direct again. The path held through every boot up to 2026-12-15; since the
+2026-12-18 restart it comes back [relayed](#the-path-to-the-broker-measured).
 
 The three service boots measured what `After=tailscaled.service` does and does
 not buy the floor check. Offsets are from tailscaled starting:
