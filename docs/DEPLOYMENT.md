@@ -88,10 +88,11 @@ shipped code changed), then the issues it held open with `Refs #<n>`. A no-bypas
 - **Two bots open PRs too:**
   - **The skills refresh hook** keeps one PR from `skills/submodule-refresh`
     ([SKILLS.md](SKILLS.md#maintenance)).
-  - **The weekly cadence** keeps one from `context/weekly-measurement`. It opens that PR with
-    `GITHUB_TOKEN`, so a bot head's checks never report: before merging, close and reopen
-    the PR. On a conflict, `gh workflow run context-cadence.yml` (its merge runs the
-    `context-counts` driver; GitHub's button can't), then start the checks again.
+  - **The weekly cadence** keeps one from `context/weekly-measurement`. GitHub holds the CI of
+    a `GITHUB_TOKEN` push; the workflow's `start-checks` job approves it (#421). If a check
+    still waits, approve the held run by hand, or close and reopen the PR. On a conflict,
+    `gh workflow run context-cadence.yml`: its merge runs the `context-counts` driver, which
+    GitHub's button can't.
     It needs *Allow GitHub Actions to create and approve pull requests* (Settings → Actions →
     General), on since 2026-11-17 (operator).
 
