@@ -155,8 +155,8 @@ Measured from this node with the service live, as the `replicator` ACL user:
 | 2026-09-11, direct | not recorded | Cold: fresh TCP + `AUTH` + `PING` | 6 | 3.96 | **4.05** | 10.48 ms |
 | | | Warm `PING` | 30 | 0.44 | **0.47** | 0.56 ms |
 
-Compare the warm rows. The cold ones depend on the client, and the 2026-09-11 run didn't
-record its own.
+Warm, the relay costs 3 to 4 times the direct figure, whichever client the 2026-09-11 run
+used. The cold rows depend too much on the client to compare.
 
 The worker's own boot line shows the same difference. The `content.fetch-policy` replay,
 for 500 to 512 messages, took a median **46 ms** over 97 direct starts (2026-09-11 to
