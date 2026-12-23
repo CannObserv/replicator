@@ -128,19 +128,20 @@ relay is in the way.
 100.97.91.19  broker  tagged-devices  linux  active; relay "sfo"
 ```
 
-- **Why:** since the 2026-12-18 restart, which probably moved these VMs [derived], `co-broker`, this node and
-  `co-processor` share one public address
+- **Why:** since the 2026-12-18 restart, which probably moved these VMs [derived],
+  `co-broker`, this node and `co-processor` share one public address
   ([broker#219](https://github.com/CannObserv/broker/issues/219)), and the NAT there
   doesn't hairpin: two UDP sockets on this host couldn't reach each other's public
   mapping (measured 2026-12-23; one VM, so a NAT could still treat two differently).
-  The old site's shared address did hairpin, which is
-  what `direct` was until then. No Tailscale setting on this node brings it back.
+  The old site's shared address did hairpin, which is what `direct` was until then.
+  No Tailscale setting on this node brings it back.
 - **UDP isn't blocked.** `status`, behind another address, went direct on 2026-12-23.
   A first `tailscale ping` can still answer over DERP before the direct path forms.
 - **The risk is a stall, not the latency.** `tailscale ping` reads 1–2 ms through
-  DERP(sfo). At the old site it read 17–18 ms through DERP(sea), then 1 ms direct. On 2026-12-22 the worker lost the
-  broker for about a minute: first failure 12:43:48Z, every loop recovered by 12:44:48Z,
-  through its own backoff and with no restart.
+  DERP(sfo). At the old site it read 17–18 ms through DERP(sea), then 1 ms direct.
+  On 2026-12-22 the worker lost the broker for about a minute: first failure
+  12:43:48Z, every loop recovered by 12:44:48Z, through its own backoff and with no
+  restart.
 - **No alert on a relayed path:** it would fire permanently. A second stall traced to
   the relay reopens the question; a
   [Tailscale peer relay](https://tailscale.com/docs/features/peer-relay) is the option
@@ -157,8 +158,8 @@ Measured from this node with the service live, as the `replicator` ACL user:
 | 2026-09-11, direct | not recorded | Cold: fresh TCP + `AUTH` + `PING` | 6 | 3.96 | **4.05** | 10.48 ms |
 | | | Warm `PING` | 30 | 0.44 | **0.47** | 0.56 ms |
 
-Warm, the relay costs 3 to 4 times the direct figure, whichever client the 2026-09-11 run
-used. The cold rows depend too much on the client to compare.
+Warm, the relay costs 3 to 4 times the direct figure with either client measured. The
+cold rows depend too much on the client to compare.
 
 The worker's own boot line shows the same difference. The `content.fetch-policy` replay,
 for 500 to 512 messages, took a median **46 ms** over 97 direct starts (2026-09-11 to
