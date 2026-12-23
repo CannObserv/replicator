@@ -137,7 +137,8 @@ relay is in the way.
   what `direct` was until then. No Tailscale setting on this node brings it back.
 - **UDP isn't blocked.** `status`, behind another address, went direct on 2026-12-23.
   A first `tailscale ping` can still answer over DERP before the direct path forms.
-- **The risk is a stall, not the latency.** On 2026-12-22 the worker lost the
+- **The risk is a stall, not the latency.** `tailscale ping` reads 1–2 ms through
+  DERP(sfo). At the old site it read 17–18 ms through DERP(sea), then 1 ms direct. On 2026-12-22 the worker lost the
   broker for about a minute: first failure 12:43:48Z, every loop recovered by 12:44:48Z,
   through its own backoff and with no restart.
 - **No alert on a relayed path:** it would fire permanently. A second stall traced to
