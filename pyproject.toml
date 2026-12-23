@@ -7,7 +7,50 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
-    # Floor is 0.54.12 (#388), for cannobserv#884: `ContentMediaCommand`'s
+    # Floor is 0.57.0 (#418), and it carries no new feature: a three-minor catch-up.
+    # The lock takes 0.57.0, the index's newest with the bound opened to `<1`
+    # [measured 2026-12-23]. `co-core-aio` and `co-core-sync` 0.57.0 require
+    # `co-core>=0.57.0,<0.58`, so the three move together. 0.54.12's cannobserv#884
+    # and 0.54.2's cannobserv#820 (below) are still what the code depends on, both
+    # silent floors.
+    #
+    # **`scripts/co_pypi_closure_diff.py 0.54.13 0.57.0`** (#145), verbatim but for
+    # its roots line and its last two sections, from the wheels
+    # `scripts/co_pypi_wheels.py` fetched:
+    #
+    # ## Import closure, 0.54.13 → 0.57.0
+    #
+    # 67 files at 0.54.13, 67 at 0.57.0. 4 not identical:
+    #
+    # - `version-only` co_core/__init__.py
+    # - `changed` co_core/pure/align/spec.py
+    # - `version-only` co_core_aio/__init__.py
+    # - `version-only` co_core_sync/__init__.py
+    #
+    # **Requires-Dist:**
+    #
+    # - co-core: unchanged
+    # - co-core-aio: removed `co-core<0.55,>=0.54.13`; added `co-core<0.58,>=0.57.0`
+    # - co-core-sync: removed `co-core<0.55,>=0.54.13`; added `co-core<0.58,>=0.57.0`
+    #
+    # **Third-party imports** (at 0.57.0): `google`, `google_auth_oauthlib`, `googleapiclient`, `httpx`, `pydantic`, `redis`, `requests`, `urllib3`.
+    #
+    # Read by hand. `spec.py` (0.55.0, cannobserv#894): `ALIGN_ALGORITHM_VERSION`
+    # 1 → 2, `AlignSpec`'s default. It is in the closure only because `changes.py`
+    # checks a `content.process` command's spec with it, and Replicator neither
+    # builds nor reads one. Importing the worker doesn't load the algorithm itself,
+    # `align/alignment.py` [measured].
+    # `changes.py`, `streams.py`, the envelope and the blob stores are identical.
+    #
+    # Outside the closure [whole-wheel diff]: 0.55.0 changes `alignment.py`; 0.56.0
+    # the co/v1 observation code and storage paths; 0.57.0 those paths again, the
+    # wordpress transcript adapter and the term code, and it removes
+    # `pure/models/observation_type.py` and `information_type.py`. Nothing in `src/`,
+    # `scripts/` or `tests/` imports any of them.
+    #
+    # Previously:
+    #
+    # Floor was 0.54.12 (#388), for cannobserv#884: `ContentMediaCommand`'s
     # `keep_originals` and `kept_storage_class`, `MediaOutputResult.kept_uri`, and the
     # Emit twins' rules for them. **A silent floor**, like 0.54.2's: under
     # `extra="ignore"` an older wheel decodes the opt-in away, so nothing is kept, and
@@ -892,9 +935,9 @@ dependencies = [
     # at module load, so a skew cannot reach a running worker at all. Additive over
     # 0.8.0 for everything the fetch path uses — no field on ContentFetchCommand,
     # BlobAvailableEvent or FetchFailedEvent moved between the two.
-    "co-core>=0.54.12,<0.55",
-    "co-core-aio[bus,gcs]>=0.54.12,<0.55",
-    "co-core-sync[gcs]>=0.54.12,<0.55",
+    "co-core>=0.57.0,<0.58",
+    "co-core-aio[bus,gcs]>=0.57.0,<0.58",
+    "co-core-sync[gcs]>=0.57.0,<0.58",
     # The fetch client's trust store (#298): certifi's roots, the anchors, plus
     # the vendored Mozilla intermediates. Direct because src/worker/tls.py
     # imports both; certifi was httpx's, cryptography google-auth's. Capped at the
