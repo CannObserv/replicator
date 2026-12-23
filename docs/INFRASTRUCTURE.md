@@ -6,7 +6,7 @@ The unit's own lifecycle — how it starts and what guards it — is in
 [DEPLOYMENT.md](DEPLOYMENT.md); what it reports when it fails is in
 [FAILURE-NOTIFICATION.md](FAILURE-NOTIFICATION.md).
 
-Own exe.dev VM, **`co-replicator`** (`pdx`), tailnet **`replicator`** — off the shared
+Own exe.dev VM, **`co-replicator`** (`sjc`), tailnet **`replicator`** — off the shared
 `watcher` VM since 2026-09-11 (#88), and also the dev workspace. The node:
 [reference/tailscale.md](reference/tailscale.md).
 
