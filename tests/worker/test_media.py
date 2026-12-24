@@ -112,7 +112,7 @@ class FakeTools:
     async def run(self, argv, **kwargs):
         self.argvs.append(argv)
         if self.hang:
-            await asyncio.sleep(3600)
+            await self.hung()
         if any("yt_dlp" in a for a in argv):
             if self.yt_error is not None:
                 raise ToolError(self.yt_error)
@@ -126,6 +126,10 @@ class FakeTools:
             raise ToolError(f"ffmpeg exited 1: cannot make {out.name}")
         out.write_bytes(f"derived:{out.name}".encode())
         return b""
+
+    async def hung(self):
+        """A tool that never finishes; a subclass says how it takes its cancel."""
+        await asyncio.sleep(3600)
 
     async def versions(self):
         return {"ffmpeg": "6.1.1-3ubuntu5", "libopus": "libopus 1.4", "yt-dlp": "2026.12.12"}
@@ -715,17 +719,34 @@ async def test_the_deadline_closes_the_command_with_what_it_has(tmp_path):
     assert not (h.scratch / "01JMEDIA").exists()
 
 
+async def _hung_in_encode(h, *commands):
+    """Start each command and return its task once all are past the download, in the encode.
+
+    Waits on that state, never a fixed time: a GC pause outlasts any short sleep (#431).
+    A handler that ends early ends the wait, so its own error is the one the test shows.
+    """
+    handling = [asyncio.create_task(h.handle(c)) for c in commands]
+
+    def encoding():
+        return sum(argv[-1].endswith("analysis.ogg") for argv in h.tools.argvs)
+
+    async with asyncio.timeout(5):
+        while encoding() < len(commands) and not any(t.done() for t in handling):  # noqa: ASYNC110
+            await asyncio.sleep(0.01)
+    return handling
+
+
+async def _stopped_mid_encode(h, command):
+    (task,) = await _hung_in_encode(h, command)
+    h.stop.set()
+    with pytest.raises(TransientMediaError, match="stopping"):
+        await task
+
+
 async def test_a_stop_leaves_the_command_pending_with_no_fact(tmp_path):
     h = Harness(tmp_path, tools=FakeTools(hang=True))
 
-    async def stop_soon():
-        await asyncio.sleep(0.1)
-        h.stop.set()
-
-    stopper = asyncio.create_task(stop_soon())
-    with pytest.raises(TransientMediaError, match="stopping"):
-        await h.handle(_command())
-    await stopper
+    await _stopped_mid_encode(h, _command())
 
     assert h.published == []
     # Kept for the resume (#371): the boot pass hands the command back at once.
@@ -733,27 +754,12 @@ async def test_a_stop_leaves_the_command_pending_with_no_fact(tmp_path):
     assert (workdir / "rendition.mp3").read_bytes() == MP3
 
 
-async def _stopped_mid_encode(h, command):
-    async def stop_soon():
-        await asyncio.sleep(0.1)
-        h.stop.set()
-
-    stopper = asyncio.create_task(stop_soon())
-    with pytest.raises(TransientMediaError, match="stopping"):
-        await h.handle(command)
-    await stopper
-
-
 async def test_a_stop_with_n_commands_in_flight_keeps_each_scratch_inside_the_grace(tmp_path):
     """#370: one stop, N loops' commands; each stays pending with its own kept scratch."""
     h = Harness(tmp_path, tools=FakeTools(hang=True))
     ids = ["01JMEDIA-A", "01JMEDIA-B", "01JMEDIA-C"]
     commands = [_command().model_copy(update={"command_id": i}) for i in ids]
-    handling = [asyncio.ensure_future(h.handle(c)) for c in commands]
-    # Every command past its download and hung in its encode.
-    async with asyncio.timeout(5):
-        while sum(1 for a in h.tools.argvs if a[-1].endswith("analysis.ogg")) < len(ids):  # noqa: ASYNC110
-            await asyncio.sleep(0.01)
+    handling = await _hung_in_encode(h, *commands)
     loop = asyncio.get_running_loop()
     stopped_at = loop.time()
     h.stop.set()
@@ -789,8 +795,7 @@ async def test_a_redelivery_resumes_from_what_the_stop_kept(tmp_path):
 
 async def test_a_cancelled_handler_keeps_its_scratch(tmp_path):
     h = Harness(tmp_path, tools=FakeTools(hang=True))
-    task = asyncio.create_task(h.handle(_command()))
-    await asyncio.sleep(0.1)
+    (task,) = await _hung_in_encode(h, _command())
     task.cancel()
 
     with pytest.raises(asyncio.CancelledError):
@@ -893,31 +898,25 @@ async def test_a_stop_returns_even_when_the_work_ignores_its_cancel(tmp_path, mo
     monkeypatch.setattr("src.worker.media.CANCEL_GRACE_SECONDS", 0.2)
 
     class Stubborn(FakeTools):
-        async def run(self, argv, **kwargs):
+        async def hung(self):
             try:
-                await asyncio.sleep(3600)
+                await super().hung()
             except asyncio.CancelledError:
-                await asyncio.sleep(1.0)  # unwinds, but long past the grace
-                raise
+                await super().hung()  # so a wait with no grace meets the timeout below
 
-    h = Harness(tmp_path, tools=Stubborn())
+    h = Harness(tmp_path, tools=Stubborn(hang=True))
+    (task,) = await _hung_in_encode(h, _command(outputs=[ANALYSIS]))
+    h.stop.set()
 
-    async def stop_soon():
-        await asyncio.sleep(0.1)
-        h.stop.set()
-
-    stopper = asyncio.create_task(stop_soon())
     with pytest.raises(TransientMediaError, match="stopping"):
-        await asyncio.wait_for(h.handle(_command(outputs=[ANALYSIS])), timeout=5)
-    await stopper
+        await asyncio.wait_for(task, timeout=5)
     assert h.published == []
 
 
 async def test_the_handler_itself_cancelled_is_not_swallowed(tmp_path):
     """CR 3: cancelling the handler (the loop's shutdown) propagates out of it."""
     h = Harness(tmp_path, tools=FakeTools(hang=True))
-    task = asyncio.create_task(h.handle(_command(outputs=[ANALYSIS])))
-    await asyncio.sleep(0.1)
+    (task,) = await _hung_in_encode(h, _command(outputs=[ANALYSIS]))
     task.cancel()
 
     with pytest.raises(asyncio.CancelledError):
@@ -930,17 +929,16 @@ async def test_a_cancelled_handler_waits_for_the_work_before_returning(tmp_path)
     unwound = []
 
     class Slow(FakeTools):
-        async def run(self, argv, **kwargs):
+        async def hung(self):
             try:
-                await asyncio.sleep(3600)
+                await super().hung()
             except asyncio.CancelledError:
                 await asyncio.sleep(0.2)  # a subprocess being killed and reaped
                 unwound.append(True)
                 raise
 
-    h = Harness(tmp_path, tools=Slow())
-    task = asyncio.create_task(h.handle(_command(outputs=[ANALYSIS])))
-    await asyncio.sleep(0.1)
+    h = Harness(tmp_path, tools=Slow(hang=True))
+    (task,) = await _hung_in_encode(h, _command(outputs=[ANALYSIS]))
     task.cancel()
 
     with pytest.raises(asyncio.CancelledError):
