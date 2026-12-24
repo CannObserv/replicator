@@ -341,7 +341,7 @@ token on the failure fact. Following the precedent in
 `invalid_destination` covers all three guards, as `invalid_request_options` covers two fields on
 the fetch side: the remedy is identical — fix the spec and re-issue under a fresh `command_id` —
 and `detail` names the guard. `alias_unknown` and `provider_disabled` stay separate because their
-remedies are not the same one (fix the spec; act on the host).
+remedies differ (fix the spec; act on the host).
 
 **A provider 4xx closes the command, and it mostly lands on `provider_disabled`.** The write itself
 can fail in ways no pre-flight guard can see — the host's credential lacks create permission on the
