@@ -736,6 +736,13 @@ async def _hung_in_encode(h, *commands):
     return handling
 
 
+async def _stopped_mid_encode(h, command):
+    (task,) = await _hung_in_encode(h, command)
+    h.stop.set()
+    with pytest.raises(TransientMediaError, match="stopping"):
+        await task
+
+
 async def test_a_stop_leaves_the_command_pending_with_no_fact(tmp_path):
     h = Harness(tmp_path, tools=FakeTools(hang=True))
 
@@ -745,13 +752,6 @@ async def test_a_stop_leaves_the_command_pending_with_no_fact(tmp_path):
     # Kept for the resume (#371): the boot pass hands the command back at once.
     workdir = h.scratch / "01JMEDIA"
     assert (workdir / "rendition.mp3").read_bytes() == MP3
-
-
-async def _stopped_mid_encode(h, command):
-    (task,) = await _hung_in_encode(h, command)
-    h.stop.set()
-    with pytest.raises(TransientMediaError, match="stopping"):
-        await task
 
 
 async def test_a_stop_with_n_commands_in_flight_keeps_each_scratch_inside_the_grace(tmp_path):
