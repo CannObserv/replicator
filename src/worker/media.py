@@ -5,7 +5,7 @@ The shape is archiver#410's decision (§§2–7), as co-core 0.54.10 built it (#
 
 1. **Refuse before anything is fetched**: the outputs (``check_outputs``), the
    keep-originals opt-in (``check_keep``), then the destination's alias, provider,
-   writer and stems, then the source
+   writer, stems and ``object_options``, then the source
    (``classify_source``). Each is decided against host config or the message alone,
    so a refused command costs no request. Order is replicate's.
 2. **Fetch only what the outputs need**, into one scratch directory per command,
