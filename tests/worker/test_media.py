@@ -902,8 +902,7 @@ async def test_a_stop_returns_even_when_the_work_ignores_its_cancel(tmp_path, mo
             try:
                 await super().hung()
             except asyncio.CancelledError:
-                await asyncio.sleep(1.0)  # unwinds, but long past the grace
-                raise
+                await super().hung()  # so a wait with no grace meets the timeout below
 
     h = Harness(tmp_path, tools=Stubborn(hang=True))
     (task,) = await _hung_in_encode(h, _command(outputs=[ANALYSIS]))
