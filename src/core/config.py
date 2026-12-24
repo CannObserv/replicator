@@ -396,8 +396,9 @@ class Settings(BaseSettings):
         default=1, ge=1, le=8, validation_alias="REPLICATOR_MEDIA_CONCURRENCY"
     )
     # The per-command deadline, claim to fact (#362 pre-flight). broker#185's undelivered
-    # threshold (> 2x this) and archiver#662's reaper horizon (> 3x this, plus the idle
-    # below) are sized from it: moving it is a message to both.
+    # threshold (2x this, plus an hour), its pending-age one (that, plus the idle below
+    # and 2x this) and archiver#662's reaper horizon (> 3x this, plus the idle) are sized
+    # from it: moving it is a message to both.
     media_max_seconds: float = Field(
         default=14_400.0,
         gt=0,
@@ -408,6 +409,7 @@ class Settings(BaseSettings):
     # running entry, so the idle has to outlast the deadline or a second consumer would
     # take a command still being worked. A restart doesn't wait it out: the media loop
     # reads its own pending entries at boot (#371). Another worker's crash still does.
+    # Moving it is a message to broker and Archiver too, as the deadline's is.
     media_claim_min_idle_ms: int = Field(
         default=15_000_000, gt=0, validation_alias="REPLICATOR_MEDIA_CLAIM_MIN_IDLE_MS"
     )
