@@ -66,10 +66,20 @@ redirects only: the index answers a file with a 307.
 
 ## Moving the pin
 
-1. Edit the three specifiers in `pyproject.toml`.
-2. `bash scripts/co-pypi.sh uv lock`, and sync through it into a worktree's own
+1. Ask the index for its newest with the upper bound opened, in a copy. `uv lock` can't
+   see past the pin, and a target can be stale within hours (#424). An `Updated` line
+   names a newer version; none means the lock already has the newest.
+
+   ```bash
+   d=$(mktemp -d) && cp uv.lock "$d"
+   sed -E '/^    "co-core/s/,<0\.[0-9]+"/,<1"/' pyproject.toml >"$d/pyproject.toml"
+   bash scripts/co-pypi.sh uv lock --directory "$d" -P co-core -P co-core-aio -P co-core-sync
+   ```
+
+2. Edit the three specifiers in `pyproject.toml`.
+3. `bash scripts/co-pypi.sh uv lock`, and sync through it into a worktree's own
    venv, never the main checkout's dev venv, which other sessions share (#114).
-3. Diff the import closure ([below](#the-co-core-pin-and-why-the-patch-floor-is-load-bearing)):
+4. Diff the import closure ([below](#the-co-core-pin-and-why-the-patch-floor-is-load-bearing)):
 
    ```bash
    bash scripts/co-pypi.sh uv run --no-project python scripts/co_pypi_wheels.py \
@@ -77,7 +87,11 @@ redirects only: the index answers a file with a 307.
    uv run --no-project python scripts/co_pypi_closure_diff.py OLD NEW --wheels /tmp/co-core-wheels
    ```
 
-4. Paste the report into the pin comment and raise the floor by the rules below.
+5. Paste the report into the pin comment and raise the floor by the rules below.
+6. Move the pin's other mentions. `tests/test_co_core_pin.py` fails on `AGENTS.md`, this
+   doc and the SocratiCode manifest. Nothing guards the version that dates the
+   dynamic-import list below. Run `codebase_update` after the merge: the index reads the
+   main checkout.
 
 **The fetcher** (#201) exists because uv has no download command and leaves no `.whl`
 behind [measured, uv 0.13.5]. It runs under the wrapper and reads the pair the wrapper
