@@ -230,6 +230,31 @@ def _command(
     )
 
 
+class Deadline:
+    """The handler's own deadline, expired by the test once the work it waits for is done.
+
+    A short real one can pass before that work: a GC pause outlasts it (#434).
+    """
+
+    SECONDS = 1234.5  # far past any test, and how the handler's timeout is told from others
+
+    def __init__(self, monkeypatch):
+        self.scopes = []
+        real = asyncio.timeout
+
+        def timeout(delay):
+            scope = real(delay)
+            if delay == self.SECONDS:
+                self.scopes.append(scope)
+            return scope
+
+        monkeypatch.setattr(asyncio, "timeout", timeout)
+
+    def expire(self):
+        assert len(self.scopes) == 1, f"the handler set its deadline {len(self.scopes)} times"
+        self.scopes[0].reschedule(asyncio.get_running_loop().time())
+
+
 class Harness:
     def __init__(
         self,
@@ -704,31 +729,6 @@ async def test_an_alias_with_no_writer_is_provider_disabled(tmp_path):
 
 
 # The deadline and the stop.
-
-
-class Deadline:
-    """The handler's own deadline, expired by the test once the work it waits for is done.
-
-    A short real one can pass before that work: a GC pause outlasts it (#434).
-    """
-
-    SECONDS = 1234.5  # far past any test, and how the handler's timeout is told from others
-
-    def __init__(self, monkeypatch):
-        self.scopes = []
-        real = asyncio.timeout
-
-        def timeout(delay):
-            scope = real(delay)
-            if delay == self.SECONDS:
-                self.scopes.append(scope)
-            return scope
-
-        monkeypatch.setattr(asyncio, "timeout", timeout)
-
-    def expire(self):
-        assert len(self.scopes) == 1, f"the handler set its deadline {len(self.scopes)} times"
-        self.scopes[0].reschedule(asyncio.get_running_loop().time())
 
 
 async def test_the_deadline_closes_the_command_with_what_it_has(tmp_path, monkeypatch):
