@@ -68,7 +68,7 @@ redirects only: the index answers a file with a 307.
 
 1. Edit the three specifiers in `pyproject.toml`.
 2. `bash scripts/co-pypi.sh uv lock`, and sync through it into a worktree's own
-   venv, never the shared one the service imports (#114).
+   venv, never the main checkout's dev venv, which other sessions share (#114).
 3. Diff the import closure ([below](#the-co-core-pin-and-why-the-patch-floor-is-load-bearing)):
 
    ```bash
