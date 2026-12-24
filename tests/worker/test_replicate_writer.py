@@ -288,6 +288,32 @@ async def test_an_unknown_object_option_is_ignored_rather_than_passed(store, blo
     assert not hasattr(effect, "folder_id")
 
 
+@pytest.mark.parametrize(
+    "object_options",
+    [None, {}, dict.fromkeys(("cache_control", "content_disposition", "storage_class"))],
+    ids=["no-dict", "absent", "null"],
+)
+async def test_an_absent_or_null_object_option_takes_the_buckets_default(
+    store, blob_uri, object_options
+):
+    """``null`` means absent: only a value that is neither it nor a string is refused (#380)."""
+    writer = FakeGcs(result(GcsCreateOutcome.WROTE, public_url=PUBLIC_URL))
+    await handler_for(store, writer)(command(blob_uri, object_options=object_options))
+
+    (effect,) = writer.effects
+    assert effect.storage_class is None
+    assert effect.cache_control is None
+    assert effect.content_disposition is None
+
+
+async def test_an_unknown_object_option_is_ignored_whatever_its_type(store, blob_uri):
+    """The type check reads the three options and nothing else (#380)."""
+    writer = FakeGcs(result(GcsCreateOutcome.WROTE, public_url=PUBLIC_URL))
+    await handler_for(store, writer)(command(blob_uri, object_options={"folder_id": ["x"]}))
+
+    assert len(writer.effects) == 1
+
+
 async def test_the_destination_written_is_the_guarded_key(store, blob_uri):
     """The blob name comes from ``validate_destination``, not from the raw
     command — so the alias root is applied exactly once, by the guard."""

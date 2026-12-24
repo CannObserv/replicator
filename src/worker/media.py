@@ -5,7 +5,7 @@ The shape is archiver#410's decision (§§2–7), as co-core 0.54.10 built it (#
 
 1. **Refuse before anything is fetched**: the outputs (``check_outputs``), the
    keep-originals opt-in (``check_keep``), then the destination's alias, provider,
-   writer and stems, then the source
+   writer, stems and ``object_options``, then the source
    (``classify_source``). Each is decided against host config or the message alone,
    so a refused command costs no request. Order is replicate's.
 2. **Fetch only what the outputs need**, into one scratch directory per command,
@@ -407,7 +407,7 @@ async def _abandon(task: asyncio.Future, why: str) -> None:
 def _resolve_destination(
     command: ContentMediaCommand, aliases: AliasTable, writers: Mapping[str, ChunkedWriter]
 ) -> Destination | None:
-    """replicate's refusal order: alias, provider, writer, then every stem."""
+    """replicate's refusal order: alias, provider, writer, every stem, then the options."""
     destination = command.destination
     if destination is None:
         return None
@@ -436,9 +436,11 @@ def _resolve_destination(
             raise PermanentMediaError(
                 f"the {output} stem: {exc}", reason=MediaReason.INVALID_DESTINATION
             ) from exc
-    return Destination(
-        writer=writer, keys=keys, options=gcs_object_options(destination.object_options)
-    )
+    try:
+        options = gcs_object_options(destination.object_options)
+    except PermanentReplicateError as exc:
+        raise PermanentMediaError(str(exc), reason=MediaReason.INVALID_DESTINATION) from exc
+    return Destination(writer=writer, keys=keys, options=options)
 
 
 class _Run:
