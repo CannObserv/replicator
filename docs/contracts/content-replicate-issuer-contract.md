@@ -333,21 +333,20 @@ token on the failure fact. Following the precedent in
 |---|---|
 | the alias is not provisioned on this host | `alias_unknown` |
 | the provider is not enabled on this host (T5), or the host's credential cannot write there | `provider_disabled` |
-| the rendered path escapes the alias root, or `object_options` names a container the alias does not allow | `invalid_destination` |
+| the rendered path escapes the alias root, or `object_options` names a container the alias does not allow or gives a `gcs` option a non-string (#380) | `invalid_destination` |
 | the destination exists with different bytes | `destination_conflict` |
 | the blob is gone — a temp blob past its window, or a permanent URI with nothing behind it (never persisted, or deleted) | `blob_expired` |
 | `blob_uri` is not a reference any store this host reads minted (T3a): the temp store, or the permanent store if configured; a capture's, always (#189) | `invalid_source` |
 
-`invalid_destination` covers both the path guard and the container guard for the reason
-`invalid_request_options` covers two fields on the fetch side: the issuer's remedy is identical
-either way — fix the spec and re-issue under a fresh `command_id` — and `detail` carries which guard
-refused it. `alias_unknown` and `provider_disabled` stay separate because their remedies are not the
-same one (fix the spec; act on the host).
+`invalid_destination` covers all three guards, as `invalid_request_options` covers two fields on
+the fetch side: the remedy is identical — fix the spec and re-issue under a fresh `command_id` —
+and `detail` names the guard. `alias_unknown` and `provider_disabled` stay separate because their
+remedies are not the same one (fix the spec; act on the host).
 
 **A provider 4xx closes the command, and it mostly lands on `provider_disabled`.** The write itself
 can fail in ways no pre-flight guard can see — the host's credential lacks create permission on the
 bound bucket (403), the bucket named by the binding no longer exists (404), the provider rejects an
-`object_options` value outright (400). The first two are refused `provider_disabled`, which widens
+`object_options` string (400). The first two are refused `provider_disabled`, which widens
 that row past its original T5 reading of "nobody turned it on": the observable state is now "this
 host cannot write there", and the remedy is the same operator act either way. A 400 is
 `invalid_destination`, because what the provider rejected came off the command. **Everything else —

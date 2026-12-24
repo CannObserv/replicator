@@ -33,7 +33,7 @@ and the `reason` registry. Why Replicator may make a rendition at all:
 | `outputs` | One or more of `full`, `audio_track`, `audio_rendition`, `analysis-audio/1`, with no repeats. |
 | `keep_originals` | `false` by default. `true` keeps each kept output in the permanent store as well as at the destination (#388, [below](#keeping-the-originals-388)). Retention is the issuer's policy, so it is a field, never a setting. |
 | `kept_storage_class` | With `keep_originals` only: `STANDARD`, `NEARLINE`, `COLDLINE` or `ARCHIVE`, set on the permanent copy alone. `null` takes the bucket's default. Any other value, or a class without the opt-in, is refused `invalid_request_options`. |
-| `destination` | Needed whenever a kept output (the first three) is asked for. `provider` must be `gcs`. `credentials_alias` must be provisioned here. `stems` must hold exactly one stem per kept output. `object_options`' `storage_class`, `cache_control` and `content_disposition` are set on each kept output Replicator creates, as `content.replicate` sets them; other keys are never sent, and a value the provider refuses (400) closes the output `invalid_destination`. Unset, an output takes the bucket's defaults. An object already at its key keeps its own: nothing is back-filled. `info_item_rep_spec_id` is echoed, never read. |
+| `destination` | Needed whenever a kept output (the first three) is asked for. `provider` must be `gcs`. `credentials_alias` must be provisioned here. `stems` must hold exactly one stem per kept output. `object_options`' `storage_class`, `cache_control` and `content_disposition` are set on each kept output Replicator creates, as `content.replicate` sets them; other keys are never sent. A value that is neither a string nor `null` refuses the command `invalid_destination` (#380), and a string the provider refuses (400) closes the output with it. Unset, an output takes the bucket's defaults. An object already at its key keeps its own: nothing is back-filled. `info_item_rep_spec_id` is echoed, never read. |
 
 **The outputs:**
 
@@ -51,8 +51,9 @@ six extensions (`mp4`, `webm`, `mkv`, `mp3`, `m4a`, `ogg`), are kept. Any other 
 ## What Replicator does
 
 1. **Refuses before any request**, in this order: the outputs, the keep-originals opt-in, then
-   the destination (alias, provider, writer, each stem), then the source. A refusal is a terminal `media_failed` with
-   no outputs, and the command is dead-lettered to `content.media.dlq`.
+   the destination (alias, provider, writer, each stem, `object_options`), then the source. A
+   refusal is a terminal `media_failed` with no outputs, and the command is dead-lettered to
+   `content.media.dlq`.
 2. **Fetches only what the outputs need**, into one scratch directory per command:
    - **TVW:** `tvw.org/watch/?eventID=N` or `tvw.org/video/<slug>-N/`, never the page itself (it
      answers 403 to automation, cli#1557). The video and audio come from an Invintus lookup,
@@ -208,7 +209,7 @@ wherever the remedy is fetch's.
 | `unsupported_source` | command / output | No extractor serves the URL: a TVW page that is neither `/watch?eventID=N` nor `/video/<slug>-N/`, an Invintus URL with no eventID, or a plain-HTTP URL that answers with a page. |
 | `alias_unknown` | command | The destination alias isn't provisioned here, or the source is Google Drive (no source alias yet). |
 | `provider_disabled` | command / output | A provider other than `gcs`, or one the binding doesn't name; the alias has no writer here (the release check, or credentials that won't build); or the provider refused the write (403). |
-| `invalid_destination` | command / output | A stem is not a usable key under the alias's root, or the provider answered 400. |
+| `invalid_destination` | command / output | A stem is not a usable key under the alias's root, an `object_options` value is not a string (#380), or the provider answered 400. |
 | `media_too_large` | output | A file the output needs is over `REPLICATOR_MEDIA_MAX_BYTES`. `detail` gives the size, announced or observed. |
 | `origin_refused` | output | An Invintus host answered 429 or 503, or its API 403; or YouTube answered a bot challenge, a captcha or a 429 (#384); or the host is held from an earlier one. Retrying is the operator's call, after removing the hold. |
 | `source_is_audio` | output, `not_applicable` | `audio_track` of an audio-only item. |

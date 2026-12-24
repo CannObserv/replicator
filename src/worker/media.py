@@ -407,7 +407,7 @@ async def _abandon(task: asyncio.Future, why: str) -> None:
 def _resolve_destination(
     command: ContentMediaCommand, aliases: AliasTable, writers: Mapping[str, ChunkedWriter]
 ) -> Destination | None:
-    """replicate's refusal order: alias, provider, writer, then every stem."""
+    """replicate's refusal order: alias, provider, writer, every stem, then the options."""
     destination = command.destination
     if destination is None:
         return None
@@ -436,9 +436,11 @@ def _resolve_destination(
             raise PermanentMediaError(
                 f"the {output} stem: {exc}", reason=MediaReason.INVALID_DESTINATION
             ) from exc
-    return Destination(
-        writer=writer, keys=keys, options=gcs_object_options(destination.object_options)
-    )
+    try:
+        options = gcs_object_options(destination.object_options)
+    except PermanentReplicateError as exc:
+        raise PermanentMediaError(str(exc), reason=MediaReason.INVALID_DESTINATION) from exc
+    return Destination(writer=writer, keys=keys, options=options)
 
 
 class _Run:

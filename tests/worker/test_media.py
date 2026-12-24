@@ -35,6 +35,7 @@ from src.worker.media_fetch import FileFailed, HoldBook, MediaFetcher
 from src.worker.media_store import SeedIndex, Written
 from src.worker.media_tools import Probe, ToolError
 from src.worker.pacing import HostPacer
+from src.worker.replicate import GCS_OPTIONS
 
 ANALYSIS = "analysis-audio/1"
 MP3 = b"ID3-mp3-bytes"
@@ -660,6 +661,33 @@ async def test_a_refused_command_costs_no_request(tmp_path, command, reason):
     assert caught.value.reason == reason
     assert h.origin.requests == []
     assert h.published == []
+
+
+@pytest.mark.parametrize("option", GCS_OPTIONS)
+@pytest.mark.parametrize("value", [["no-store"], 86400, True], ids=["list", "int", "bool"])
+async def test_an_object_option_that_is_not_a_string_refuses_the_command(tmp_path, option, value):
+    """Refused as media's own error, before a request, a scratch directory or a write (#380)."""
+    h = Harness(tmp_path)
+
+    with pytest.raises(PermanentMediaError) as caught:
+        await h.handle(_command(object_options={option: value}))
+
+    assert caught.value.reason == MediaReason.INVALID_DESTINATION
+    assert h.origin.requests == [] and h.published == []
+    assert not h.scratch.exists()
+    assert h.writer.writes == {} and h.kept_writer.writes == {}
+    detail = str(caught.value)
+    assert option in detail and type(value).__name__ in detail
+    assert "no-store" not in detail and "86400" not in detail and "True" not in detail
+
+
+async def test_a_null_object_option_is_absent_and_an_unknown_one_ignored(tmp_path):
+    h = Harness(tmp_path)
+
+    await h.handle(_command(object_options={**dict.fromkeys(GCS_OPTIONS), "acl": ["x"]}))
+
+    assert len(h.writer.options) == 3
+    assert all(options == dict.fromkeys(GCS_OPTIONS) for options in h.writer.options.values())
 
 
 async def test_an_alias_with_no_writer_is_provider_disabled(tmp_path):

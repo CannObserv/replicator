@@ -219,9 +219,10 @@ class ReplicateReason(StrEnum):
 
     INVALID_DESTINATION = "invalid_destination"
     """The rendered ``destination`` escapes the alias root, or ``object_options``
-    names a container the alias does not allow (T3).
+    names a container the alias does not allow (T3) or holds a ``gcs`` option that
+    is not a string (#380).
 
-    One token for both guards, ``INVALID_REQUEST_OPTIONS``' reasoning: the
+    One token for every guard, ``INVALID_REQUEST_OPTIONS``' reasoning: the
     issuer's remedy is identical either way, and ``detail`` names which refused.
     """
 
@@ -334,7 +335,8 @@ class MediaReason(StrEnum):
     """The destination's provider is not one this host writes, or its writer did not build."""
 
     INVALID_DESTINATION = "invalid_destination"
-    """A stem is not a usable key under the alias's root."""
+    """A stem is not a usable key under the alias's root, or an ``object_options`` value
+    is not a string (#380)."""
 
     MEDIA_TOO_LARGE = "media_too_large"
     """A file an output needs is over ``REPLICATOR_MEDIA_MAX_BYTES``."""

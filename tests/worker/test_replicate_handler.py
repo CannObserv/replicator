@@ -19,7 +19,7 @@ from co_core_sync.drivers.blobstore import LocalBlobStore
 
 from src.core.errors import PermanentReplicateError, ReplicateReason
 from src.worker.aliases import AliasBinding, AliasTable
-from src.worker.replicate import build_replicate_handler
+from src.worker.replicate import GCS_OPTIONS, build_replicate_handler
 from tests.worker.test_loop_spec import make_replicate_command_model
 
 # The real digest of the bytes stored under it (co-core 0.19.6, cannobserv#492).
@@ -216,6 +216,7 @@ async def test_every_refusal_happens_before_any_credential_is_touched(store, ali
         command(blob_uri, credentials_alias="unknown"),
         command(blob_uri, provider="ia"),
         command(blob_uri, destination="../escape"),
+        command(blob_uri, object_options={"cache_control": ["no-store"]}),
         command("file:///etc/passwd"),
     ):
         assert isinstance(await refusal(handler, cmd), PermanentReplicateError)
@@ -286,3 +287,58 @@ async def test_the_handler_reads_no_domain_field_to_decide_anything(store, alias
 
     assert first.reason is second.reason
     assert str(first) == str(second)
+
+
+class _UntouchedStore:
+    """Mints URIs like the real one, and records any call that would reach storage."""
+
+    def __init__(self, store):
+        self._store = store
+        self.calls = []
+
+    def uri_for(self, fingerprint):
+        return self._store.uri_for(fingerprint)
+
+    def exists(self, fingerprint):
+        self.calls.append("exists")
+        return self._store.exists(fingerprint)
+
+    def open_stream(self, fingerprint):
+        self.calls.append("open_stream")
+        return self._store.open_stream(fingerprint)
+
+
+@pytest.mark.parametrize("option", GCS_OPTIONS)
+@pytest.mark.parametrize("value", [["no-store"], 86400, True], ids=["list", "int", "bool"])
+async def test_an_object_option_that_is_not_a_string_is_refused_before_any_call(
+    store, aliases, blob_uri, option, value
+):
+    """GCS accepts a list as ``cache_control`` and creates the object (#380), so the
+    provider can't be left to refuse it. Nothing is read first: ``locate_blob``'s
+    existence check is a network call on an object store.
+    """
+    untouched = _UntouchedStore(store)
+    handler = build_replicate_handler(
+        store=untouched, aliases=aliases, writers=WRITERS, complete=_unused
+    )
+
+    exc = await refusal(handler, command(blob_uri, object_options={option: value}))
+
+    assert exc.reason is ReplicateReason.INVALID_DESTINATION
+    assert untouched.calls == []
+    # ``detail`` goes out on the fact: the option and the type, never the value.
+    assert option in str(exc) and type(value).__name__ in str(exc)
+    assert "no-store" not in str(exc) and "86400" not in str(exc) and "True" not in str(exc)
+
+
+async def test_the_alias_is_checked_before_the_object_options(store, aliases, blob_uri):
+    """The options are ``gcs``'s, so they are judged only once a ``gcs`` writer is named."""
+    handler = build_replicate_handler(
+        store=store, aliases=aliases, writers=WRITERS, complete=_unused
+    )
+
+    exc = await refusal(
+        handler, command(blob_uri, credentials_alias="nobody", object_options={"cache_control": 5})
+    )
+
+    assert exc.reason is ReplicateReason.ALIAS_UNKNOWN

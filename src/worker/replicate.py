@@ -368,9 +368,23 @@ def gcs_object_options(object_options: object) -> dict[str, str | None]:
 
     One reading for both writers, replicate's and media's (#362): a key outside the
     three is never sent, and a dict that isn't one reads as empty.
+
+    A value that is neither a string nor ``None`` is refused (#380), because GCS can't be
+    relied on to: it answers 400 for an integer ``storage_class``, but took a list as
+    ``cache_control`` and created the object. Callers read this before any storage or
+    provider call. The refusal names the type and never the value, which is the issuer's.
     """
     supplied = object_options if isinstance(object_options, dict) else {}
-    return {name: supplied.get(name) for name in GCS_OPTIONS}
+    options: dict[str, str | None] = {}
+    for name in GCS_OPTIONS:
+        value = supplied.get(name)
+        if value is not None and not isinstance(value, str):
+            raise _refuse(
+                f"object_options.{name} is not a string: {type(value).__name__}",
+                ReplicateReason.INVALID_DESTINATION,
+            )
+        options[name] = value
+    return options
 
 
 # The handler seam the loop dispatches to, matching ``src.worker.handler``'s.
@@ -400,10 +414,10 @@ def build_replicate_handler(
 
     Order is the contract's and is load-bearing: the alias resolves first, then
     the provider is checked, then the alias's own writer, then the destination,
-    then the source. Every one of those is decided against host config or the
-    message alone, so a refused command is refused **before any credential is
-    touched** — the guarantee T1 offers the issuer, and it holds only if nothing
-    reorders these.
+    then its ``object_options`` (#380), then the source. Every one of those is
+    decided against host config or the message alone, so a refused command is
+    refused **before any credential is touched** — the guarantee T1 offers the
+    issuer, and it holds only if nothing reorders these.
 
     ``destination_conflict`` is the one refusal that cannot join them: learning
     that a destination holds *differing* bytes takes an authenticated read, which
@@ -458,6 +472,7 @@ def build_replicate_handler(
                 ReplicateReason.PROVIDER_DISABLED,
             )
         key = validate_destination(command.destination, binding=binding)
+        options = gcs_object_options(command.object_options)
         # Located, not read: the guard answers "is this ours, still here" without
         # touching the bytes (CR #15). The stream below is the read, and it is
         # handed straight to the driver rather than materialized here.
@@ -495,6 +510,7 @@ def build_replicate_handler(
             fingerprint=source.fingerprint,
             store=source.store,
             bucket_source=bucket_source,
+            options=options,
             timeout_seconds=write_timeout_seconds,
         )
         if result.outcome is GcsCreateOutcome.CONFLICT:
@@ -606,6 +622,7 @@ async def _write(
     fingerprint: str,
     store: BlobStore,
     bucket_source: tuple[str, str] | None,
+    options: Mapping[str, str | None],
     timeout_seconds: int,
 ) -> GcsCreateResult:
     """Hand the blob to the provider, classifying whatever comes back.
@@ -622,7 +639,6 @@ async def _write(
     it is re-raised untouched and reaches ``_handle_unclassified`` where the
     delivery ceiling can see it (CR #27, #44).
     """
-    options = gcs_object_options(command.object_options)
     # The object's content address (#114 item 4): its key is the issuer's, so
     # nothing else on it leads back to the blob. Rides the write itself — no
     # `update` grant — and is not back-filled on a 412, so it marks objects
