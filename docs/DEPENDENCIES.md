@@ -66,10 +66,20 @@ redirects only: the index answers a file with a 307.
 
 ## Moving the pin
 
-1. Edit the three specifiers in `pyproject.toml`.
-2. `bash scripts/co-pypi.sh uv lock`, and sync through it into a worktree's own
-   venv, never the shared one the service imports (#114).
-3. Diff the import closure ([below](#the-co-core-pin-and-why-the-patch-floor-is-load-bearing)):
+1. Ask the index for its newest with the upper bound opened, in a copy. `uv lock` can't
+   see past the pin, and a target can be stale within hours (#424). An `Updated` line
+   names a newer version; none means the lock already has the newest.
+
+   ```bash
+   d=$(mktemp -d) && cp uv.lock "$d"
+   sed -E '/^    "co-core/s/,<0\.[0-9]+"/,<1"/' pyproject.toml >"$d/pyproject.toml"
+   bash scripts/co-pypi.sh uv lock --directory "$d" -P co-core -P co-core-aio -P co-core-sync
+   ```
+
+2. Edit the three specifiers in `pyproject.toml`.
+3. `bash scripts/co-pypi.sh uv lock`, and sync through it into a worktree's own
+   venv, never the main checkout's dev venv, which other sessions share (#114).
+4. Diff the import closure ([below](#the-co-core-pin-and-why-the-patch-floor-is-load-bearing)):
 
    ```bash
    bash scripts/co-pypi.sh uv run --no-project python scripts/co_pypi_wheels.py \
@@ -77,7 +87,11 @@ redirects only: the index answers a file with a 307.
    uv run --no-project python scripts/co_pypi_closure_diff.py OLD NEW --wheels /tmp/co-core-wheels
    ```
 
-4. Paste the report into the pin comment and raise the floor by the rules below.
+5. Paste the report into the pin comment and raise the floor by the rules below.
+6. Move the pin's other mentions. `tests/test_co_core_pin.py` fails on `AGENTS.md`, this
+   doc and the SocratiCode manifest. Nothing guards the version that dates the
+   dynamic-import list below. Run `codebase_update` after the merge: the index reads the
+   main checkout.
 
 **The fetcher** (#201) exists because uv has no download command and leaves no `.whl`
 behind [measured, uv 0.13.5]. It runs under the wrapper and reads the pair the wrapper
@@ -97,11 +111,11 @@ fetcher or `uv lock` asks the index.
 
 ## The co-core pin, and why the patch floor is load-bearing
 
-Pin the current minor — `>=0.57.0,<0.58`, on all three. The **patch** floor is load-bearing, not tidiness: the change-bus payloads are `extra="ignore"`, so on an older wheel a model constructed with fields it does not have yet succeeds and silently discards them. Raise the floor with every co-core feature the code starts depending on, or a version skew publishes facts that look right and carry nothing (#10). Both floors since fail *loudly* instead — a ValidationError at construction (0.8.0 requires `info_source_id` on all three fetch payloads, #19/#28) or an ImportError at load, never reaching a running worker (0.9.4 cuts the replicate contracts, #29; 0.19.3 ships the shared `BlobStore`, #114; 0.19.6 cuts the persist contract, #114 step 6). 0.54.10 cuts the media contract, #362. **0.54.2's floor is a silent one** (#285): on an older wheel `ContentFetchCommand.wait` decodes away, so a browser fetch stores the document at `load`, the false change the field exists to prevent. **So is 0.54.12's** (#388): on an older wheel `ContentMediaCommand.keep_originals` decodes away and nothing is kept, while the issuer asked for a copy. `tests/test_co_core_pin.py` guards both.
+Pin the current minor — `>=0.59.0,<0.60`, on all three. The **patch** floor is load-bearing, not tidiness: the change-bus payloads are `extra="ignore"`, so on an older wheel a model constructed with fields it does not have yet succeeds and silently discards them. Raise the floor with every co-core feature the code starts depending on, or a version skew publishes facts that look right and carry nothing (#10). Both floors since fail *loudly* instead — a ValidationError at construction (0.8.0 requires `info_source_id` on all three fetch payloads, #19/#28) or an ImportError at load, never reaching a running worker (0.9.4 cuts the replicate contracts, #29; 0.19.3 ships the shared `BlobStore`, #114; 0.19.6 cuts the persist contract, #114 step 6). 0.54.10 cuts the media contract, #362. **0.54.2's floor is a silent one** (#285): on an older wheel `ContentFetchCommand.wait` decodes away, so a browser fetch stores the document at `load`, the false change the field exists to prevent. **So is 0.54.12's** (#388): on an older wheel `ContentMediaCommand.keep_originals` decodes away and nothing is kept, while the issuer asked for a copy. `tests/test_co_core_pin.py` guards both.
 
 **The 0.10 → 0.13 jump (#77) was the first departure from "pin the current minor", and what justified it is evidence rather than judgement.** The hazard that rule guards is payload fields moving under `extra="ignore"`; every module this service imports proved byte-identical between the two wheels — `pure/models/changes.py`, `pure/adapters/bus/{envelope,exceptions}.py`, `effects/{bus,fetch,gcs}.py`, `pure/util/{hashing,gcs}.py`, and all of `co_core_aio` bar its `__version__`. Only `streams.py` gained anything (`group_name`, `stream_kind` — cannobserv#384), and Replicator imports no `co_v1` adapter, which is where 0.13.2's other changes landed. That `diff -rq` of both wheels from the then-wheelhouse took a minute and turned a deferred change into a safe one.
 
-**Diff the import closure before every pin move**, a single minor included: #136 needed it for one. The version distance is not the risk, the moved surface is, and the import lines are not the surface. At 0.19 → 0.36 (#140), `changes.py`'s import of `extract.canonical` brought in the `pure/extract` package, which had changed (cannobserv#523), and no import line in Replicator names it. `scripts/co_pypi_closure_diff.py OLD NEW` (#145; the set's since #341) walks the closure from `src/` and `scripts/` through all three wheels at each version, fetched first ([Moving the pin](#moving-the-pin)). It prints the counts, a verdict per file that isn't identical, the Requires-Dist delta and the closure's third-party imports, and `--diff` adds each changed file's code diff. Paste the report into the pin comment and write the reasons around it by hand. `version-only` and `docstrings-only` need no reading. `changed` does, a model under `extra="ignore"` above all. `added` and `removed` are modules joining or leaving the closure. An **Unresolved imports** line names a module that is imported but isn't in the wheel, which fails at import. A **Not parsed** line names a file whose imports the walk couldn't follow. Each prints only when there's something to list. The walk follows `TYPE_CHECKING` imports and `import *` through a literal `__all__`, and lists dynamic ones without following them; a limits line prints with every report. At 0.57.0 that's co-core-sync's two lazy `__getattr__` sites in `drivers/` and `drivers/blobstore/`. Both are expected, because each target is named again under `TYPE_CHECKING`. A new site whose targets aren't named there is a gap to read by hand. Flags: `--root` (default `src` and `scripts`; no `.skills/closure_roots` here), `--package` (default `[tool.uv.sources]`'s co-pypi entries, the three), `--wheels` (required), `--diff`.
+**Diff the import closure before every pin move**, a single minor included: #136 needed it for one. The version distance is not the risk, the moved surface is, and the import lines are not the surface. At 0.19 → 0.36 (#140), `changes.py`'s import of `extract.canonical` brought in the `pure/extract` package, which had changed (cannobserv#523), and no import line in Replicator names it. `scripts/co_pypi_closure_diff.py OLD NEW` (#145; the set's since #341) walks the closure from `src/` and `scripts/` through all three wheels at each version, fetched first ([Moving the pin](#moving-the-pin)). It prints the counts, a verdict per file that isn't identical, the Requires-Dist delta and the closure's third-party imports, and `--diff` adds each changed file's code diff. Paste the report into the pin comment and write the reasons around it by hand. `version-only` and `docstrings-only` need no reading. `changed` does, a model under `extra="ignore"` above all. `added` and `removed` are modules joining or leaving the closure. An **Unresolved imports** line names a module that is imported but isn't in the wheel, which fails at import. A **Not parsed** line names a file whose imports the walk couldn't follow. Each prints only when there's something to list. The walk follows `TYPE_CHECKING` imports and `import *` through a literal `__all__`, and lists dynamic ones without following them; a limits line prints with every report. At 0.59.0 that's co-core-sync's two lazy `__getattr__` sites in `drivers/` and `drivers/blobstore/`. Both are expected, because each target is named again under `TYPE_CHECKING`. A new site whose targets aren't named there is a gap to read by hand. Flags: `--root` (default `src` and `scripts`; no `.skills/closure_roots` here), `--package` (default `[tool.uv.sources]`'s co-pypi entries, the three), `--wheels` (required), `--diff`.
 
 ### Required fields make a co-core bump a two-repo deploy
 

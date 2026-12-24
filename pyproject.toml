@@ -7,7 +7,60 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
-    # Floor is 0.57.0 (#418), and it carries no new feature: a three-minor catch-up.
+    # Floor is 0.59.0 (#424), and it carries no new feature: a two-minor catch-up.
+    # The lock takes 0.59.0, the index's newest with the bound opened to `<1`
+    # [measured 2026-12-23]. `co-core-aio` and `co-core-sync` 0.59.0 require
+    # `co-core>=0.59.0,<0.60`, so the three move together. 0.54.12's cannobserv#884
+    # and 0.54.2's cannobserv#820 (below) are still what the code depends on, both
+    # silent floors.
+    #
+    # **`scripts/co_pypi_closure_diff.py 0.57.0 0.59.0`** (#145), verbatim but for
+    # its roots line and its last two sections, from the wheels
+    # `scripts/co_pypi_wheels.py` fetched:
+    #
+    # ## Import closure, 0.57.0 → 0.59.0
+    #
+    # 67 files at 0.57.0, 67 at 0.59.0. 12 not identical:
+    #
+    # - `version-only` co_core/__init__.py
+    # - `docstrings-only` co_core/pure/extract/__init__.py
+    # - `docstrings-only` co_core/pure/extract/base.py
+    # - `docstrings-only` co_core/pure/extract/canonical.py
+    # - `docstrings-only` co_core/pure/extract/config.py
+    # - `changed` co_core/pure/extract/errors.py
+    # - `changed` co_core/pure/extract/extraction_defaults.py
+    # - `changed` co_core/pure/extract/media_type.py
+    # - `docstrings-only` co_core/pure/models/changes.py
+    # - `docstrings-only` co_core/pure/util/intermediates.py
+    # - `version-only` co_core_aio/__init__.py
+    # - `version-only` co_core_sync/__init__.py
+    #
+    # **Requires-Dist:**
+    #
+    # - co-core: removed `pypdf<7,>=5.0; extra == 'extract'`; added `pypdf[crypto]<8,>=7.2.0; extra == 'extract'`
+    # - co-core-aio: removed `co-core<0.58,>=0.57.0`; added `co-core<0.60,>=0.59.0`
+    # - co-core-sync: removed `co-core<0.58,>=0.57.0`; added `co-core<0.60,>=0.59.0`
+    #
+    # **Third-party imports** (at 0.59.0): `google`, `google_auth_oauthlib`, `googleapiclient`, `httpx`, `pydantic`, `redis`, `requests`, `urllib3`.
+    #
+    # Read by hand. The three `changed` files are 0.59.0's cannobserv#914: the
+    # `raw_bytes` extraction algorithm, and more media types for picking an
+    # extractor. They are in the closure only because `changes.py` imports
+    # `CANONICAL_TEXT_MEDIA_TYPE` from `pure/extract`, whose `__init__` loads them.
+    # With the worker imported, no module outside `pure/extract` holds a changed
+    # name [measured], and Replicator extracts nothing. `streams.py`, the envelope
+    # and the blob stores are identical. The `extract` extra isn't installed
+    # (#142), so `pypdf` never reaches the lock.
+    #
+    # Outside the closure [whole-wheel diff]: 0.58.0 changes `pure/extract/pdf.py`
+    # and `workflows/acquire.py` (cannobserv#916's pypdf advisory); 0.59.0 the
+    # concrete extractors and their dispatch, a new `pure/extract/opaque.py`, and
+    # the co/v1 organization-reference code. Nothing in `src/`, `scripts/` or
+    # `tests/` imports any of them.
+    #
+    # Previously:
+    #
+    # Floor was 0.57.0 (#418), and it carried no new feature: a three-minor catch-up.
     # The lock takes 0.57.0, the index's newest with the bound opened to `<1`
     # [measured 2026-12-23]. `co-core-aio` and `co-core-sync` 0.57.0 require
     # `co-core>=0.57.0,<0.58`, so the three move together. 0.54.12's cannobserv#884
@@ -935,9 +988,9 @@ dependencies = [
     # at module load, so a skew cannot reach a running worker at all. Additive over
     # 0.8.0 for everything the fetch path uses — no field on ContentFetchCommand,
     # BlobAvailableEvent or FetchFailedEvent moved between the two.
-    "co-core>=0.57.0,<0.58",
-    "co-core-aio[bus,gcs]>=0.57.0,<0.58",
-    "co-core-sync[gcs]>=0.57.0,<0.58",
+    "co-core>=0.59.0,<0.60",
+    "co-core-aio[bus,gcs]>=0.59.0,<0.60",
+    "co-core-sync[gcs]>=0.59.0,<0.60",
     # The fetch client's trust store (#298): certifi's roots, the anchors, plus
     # the vendored Mozilla intermediates. Direct because src/worker/tls.py
     # imports both; certifi was httpx's, cryptography google-auth's. Capped at the
