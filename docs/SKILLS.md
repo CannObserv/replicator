@@ -86,8 +86,9 @@ marker, never a symlink, so a submodule refresh never changes how production dep
 `bash skills/deploying-releases/scripts/install.sh --check` names `drift`; the update is
 `install.sh` and a reviewed diff of `scripts/deploy.sh`, committed with any hook change it needs. Never
 edit the installed core — `tests/deploy/test_deploy_contract.py` and `--check` both catch it. What the
-hooks can't express is raised on gregoryfoster/skills. The co-pypi wrapper it can also install stays
-this repo's own until #201.
+hooks can't express is raised on gregoryfoster/skills. Run
+`install.sh --co-pypi --check` after every refresh too: it also names a `tests/test_co_pypi*.py` that
+lags, which an install never overwrites (delete it, then `install.sh --co-pypi`; #426).
 
 **The table lists what is linked, which is a subset of what is vendored.** The `3fc7b71` → `2e1cf28`
 bump (#41) published skills this repo has not evaluated — `vendoring-openapi-client` is the one with

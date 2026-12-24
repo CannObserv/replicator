@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# deploying-releases-co-pypi: version 3
-# deploying-releases-co-pypi-sha256: 2dda95cd6728b48a26f4effaab271ba236aeacda46de8c7e7afe8268fb517d2c
+# deploying-releases-co-pypi: version 5
+# deploying-releases-co-pypi-sha256: 42cceea61ec2c23e34c77f4485c9d4f06874e1fa32eeb643597ba1020f6c4fc8
 #
 # Run one uv command with a co-pypi access token in its environment
 # (gregoryfoster/skills#632). Installed by deploying-releases' install.sh
@@ -10,8 +10,9 @@
 #   bash scripts/co-pypi.sh uv lock                        # a pin change
 #
 # The token is minted by scripts/co_pypi_token.py from the co-pypi-reader key
-# (CO_PYPI_KEY, else /etc/<[project].name>/co-pypi-reader.json) and given to the
-# wrapped uv alone; it is never printed. The outer `uv run` starts from an
+# (CO_PYPI_KEY, else pyproject.toml's [tool.co-pypi] key, else
+# /etc/<[project].name>/co-pypi-reader.json) and given to the wrapped uv alone;
+# it is never printed. The outer `uv run` starts from an
 # allowlisted environment, so a loaded .env's PATs and a shell-wide
 # GOOGLE_APPLICATION_CREDENTIALS reach neither uv. The two lists match
 # co_pypi_token.py's ALLOWED and ALLOWED_PREFIXES, plus CO_PYPI_KEY. That
