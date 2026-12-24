@@ -211,7 +211,7 @@ wherever the remedy is fetch's.
 | `unsupported_source` | command / output | No extractor serves the URL: a TVW page that is neither `/watch?eventID=N` nor `/video/<slug>-N/`, an Invintus URL with no eventID, or a plain-HTTP URL that answers with a page. |
 | `alias_unknown` | command | The destination alias isn't provisioned here, or the source is Google Drive (no source alias yet). |
 | `provider_disabled` | command / output | A provider other than `gcs`, or one the binding doesn't name; the alias has no writer here (the release check, or credentials that won't build); or the provider refused the write (403). |
-| `invalid_destination` | command / output | A stem is not a usable key under the alias's root, an `object_options` value is not a string (#380), or the provider answered 400. |
+| `invalid_destination` | command / output | A stem is not a usable key under the alias's root, an `object_options` value is neither a string nor `null` (#380), or the provider answered 400. |
 | `media_too_large` | output | A file the output needs is over `REPLICATOR_MEDIA_MAX_BYTES`. `detail` gives the size, announced or observed. |
 | `origin_refused` | output | An Invintus host answered 429 or 503, or its API 403; or YouTube answered a bot challenge, a captcha or a 429 (#384); or the host is held from an earlier one. Retrying is the operator's call, after removing the hold. |
 | `source_is_audio` | output, `not_applicable` | `audio_track` of an audio-only item. |

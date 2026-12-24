@@ -333,7 +333,7 @@ token on the failure fact. Following the precedent in
 |---|---|
 | the alias is not provisioned on this host | `alias_unknown` |
 | the provider is not enabled on this host (T5), or the host's credential cannot write there | `provider_disabled` |
-| the rendered path escapes the alias root, or `object_options` names a container the alias does not allow or gives a `gcs` option a non-string (#380) | `invalid_destination` |
+| the rendered path escapes the alias root, or `object_options` names a container the alias does not allow or gives a `gcs` option neither a string nor `null` (#380) | `invalid_destination` |
 | the destination exists with different bytes | `destination_conflict` |
 | the blob is gone — a temp blob past its window, or a permanent URI with nothing behind it (never persisted, or deleted) | `blob_expired` |
 | `blob_uri` is not a reference any store this host reads minted (T3a): the temp store, or the permanent store if configured; a capture's, always (#189) | `invalid_source` |
