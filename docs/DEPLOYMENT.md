@@ -229,8 +229,8 @@ release runs, so a test, doc or dev-only script never alerts. `uv.lock` always c
 dev-group bump alerts until it's deployed. **The copied test misses a script the worker
 launches** (`browser_exec.sh`): name one by hand.
 
-**To keep a lag on purpose,** `sudo systemctl disable --now replicator-drift.timer`. The monitor
-then reads missing, and no deploy re-enables it.
+**To keep a lag on purpose,** disable the timer, then pause the monitor, or it pages `missing`:
+drift.md, *Silencing a lag kept on purpose*. No deploy re-enables the timer.
 
 **The operator's, once, as root:** the monitor (3,600 s, 5,400 s grace), its id in `monitor`;
 its key at `/etc/replicator/status-checkin.key`, `root:root 0400`, read only through
