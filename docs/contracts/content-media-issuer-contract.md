@@ -143,10 +143,12 @@ copy lands.
 Why these numbers, and what they rest on: [the reference](content-media-issuer-reference.md#the-deadline-and-the-ceiling).
 
 **Archiver's reaper horizon must exceed the deadline plus the reclaim idle, with room for a
-retry:** a command can run 4 h, fail transiently at the end, and wait 4 h 10 m before it is
-redelivered. 24 h was suggested on archiver#662. **The broker's pending-age alert** must exceed
-the reclaim idle (broker#185: 9 h suggested). Replicator's ACL grants no `XCLAIM`, so a running
-command cannot heartbeat its entry.
+retry:** a command can run 4 h and fail transiently at the end, and is reclaimed no sooner than
+4 h 10 m after its delivery. 24 h was suggested on archiver#662. **Broker alerts on two ages, both
+counted from publish** (broker#185): 9 h for an undelivered entry, 21 h 10 m for a pending one. It
+derives them from the deadline, the reclaim idle and Archiver's limit of two commands in flight,
+so tell it when either setting moves. Replicator's ACL grants no `XCLAIM`, so a running command
+cannot heartbeat its entry.
 
 **`REPLICATOR_MEDIA_CONCURRENCY` commands at a time per worker, one by default (#370).** Each
 loop is serial and reads `count=1`, so a 4-hour command holds its loop, and only it, for 4 hours.
@@ -157,7 +159,7 @@ command (#371, below). With N > 1:
   inside the waiting command's own deadline. YouTube and plain HTTP take all N.
 - **The boot clamp sizes each loop for TVW** (1.07×). A YouTube `full` holds audio, video and
   the remux at once, about 2× the largest file. A remux short of room retries on the reclaim,
-  4 h 10 m later, and fetches its files again.
+  4 h 10 m after its delivery, and fetches its files again.
 - **Room is claimed, not only checked:** each download claims what it has yet to write, each
   encode its estimate. A file of unannounced size claims nothing, as at N=1.
 - **The deadline's egress is shared.** N downloads split one link, so `deadline_exceeded` rises if
