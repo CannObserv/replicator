@@ -11,7 +11,6 @@ import tomllib
 from pathlib import Path
 
 from packaging.requirements import Requirement
-from packaging.specifiers import SpecifierSet
 
 REPO = Path(__file__).resolve().parent.parent
 PYPROJECT = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
@@ -60,8 +59,8 @@ def test_every_file_from_the_index_is_hashed_and_there_is_a_wheel():
 
 
 def test_the_locked_versions_sit_inside_the_pin():
-    """The index lists nothing past 0.59.0 [measured 2026-12-23, #424]; the pin's
-    upper bound keeps the next minor out until the change that moves it."""
+    """The pin's upper bound keeps the next minor out until the change that moves it.
+    `tests/test_co_core_pin.py` holds that bound to one minor, so no version is named here."""
     pins = {
         (r := Requirement(spec)).name: r.specifier
         for spec in PYPROJECT["project"]["dependencies"]
@@ -69,7 +68,6 @@ def test_the_locked_versions_sit_inside_the_pin():
     }
     for package in _from_index():
         assert package["version"] in pins[package["name"]], package
-        assert package["version"] not in SpecifierSet(">=0.60"), package
 
 
 def test_no_other_source_kind_names_a_wheelhouse():
