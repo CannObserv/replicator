@@ -727,8 +727,8 @@ class Deadline:
         monkeypatch.setattr(asyncio, "timeout", timeout)
 
     def expire(self):
-        (scope,) = self.scopes
-        scope.reschedule(asyncio.get_running_loop().time())
+        assert len(self.scopes) == 1, f"the handler set its deadline {len(self.scopes)} times"
+        self.scopes[0].reschedule(asyncio.get_running_loop().time())
 
 
 async def test_the_deadline_closes_the_command_with_what_it_has(tmp_path, monkeypatch):
