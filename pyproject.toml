@@ -1039,6 +1039,7 @@ dev = [
     "pytest-timeout>=2.3,<3",
     "pyyaml>=6.0.5,<7",
     "ruff>=0.17.8,<0.18",
+    "shellcheck-py>=0.12.0.1,<0.13",
     "ty",  # beta — deliberately unpinned; non-gating advisory checker
 ]
 # The shared co-pypi wrapper's minter runs from this group alone, --frozen,

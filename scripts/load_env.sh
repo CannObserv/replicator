@@ -20,10 +20,13 @@
 #
 # Everything runs inside one function so the caller's shell keeps no name of
 # ours but load_env and what the files set. Bash only: it reads BASH_SOURCE.
+# shellcheck shell=bash
 
 _load_env_main() {
-  local _le_root _le_recipe _le_env _le_common PRE_SHIP_ENV_NAMES  # the recipe appends key names to the last
-  _le_root=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd) || return 1  # CDPATH would move it
+  # The recipe appends key names to PRE_SHIP_ENV_NAMES: local, so they stay in here.
+  # shellcheck disable=SC2034
+  local _le_root _le_recipe _le_env _le_common PRE_SHIP_ENV_NAMES
+  _le_root=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd) || return 1  # CDPATH would move it
   _le_recipe="$_le_root/skills/shipping-work/scripts/pre-ship.sh"
   unset -f load_env
   [ -r "$_le_recipe" ] &&

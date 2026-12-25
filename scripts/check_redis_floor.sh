@@ -81,7 +81,9 @@ fi
 # where the URL becomes rediss:// but the floor still matters.
 case "${URL}" in
   rediss://*)
-    if ! "${CLIENT}" --help 2>&1 | grep -q -- '--tls'; then
+    # Read whole, then searched: piped, a client still writing when grep has its
+    # match dies of SIGPIPE, and pipefail reads that as no TLS (#366).
+    if ! grep -q -- '--tls' <<<"$("${CLIENT}" --help 2>&1)"; then
       echo "check_redis_floor: ${CLIENT} lacks TLS support (no --tls) for a rediss:// URL —" >&2
       echo "check_redis_floor: the floor check will no-op; install a TLS-capable ${CLIENT}" >&2
     fi

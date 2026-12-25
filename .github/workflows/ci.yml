@@ -160,6 +160,13 @@ jobs:
       - name: ruff format --check
         run: uv run ruff format --check .
 
+      # deploy.sh and ci_tested.sh are vendored copies, linted upstream. The
+      # pre-commit hook covers the same set.
+      - name: shellcheck
+        run: |
+          git ls-files -z 'scripts/*.sh' ':!scripts/deploy.sh' ':!scripts/ci_tested.sh' \
+            | xargs -0 uv run shellcheck --external-sources --source-path=SCRIPTDIR
+
   test:
     name: test
     needs: merge-check

@@ -17,3 +17,11 @@ repos:
         language: system
         types_or: [python, pyi]
         require_serial: true
+      # deploy.sh and ci_tested.sh are vendored copies, linted upstream. CI's lint
+      # job covers the same set.
+      - id: shellcheck
+        name: shellcheck
+        entry: scripts/lint_hook.sh shellcheck --external-sources --source-path=SCRIPTDIR
+        language: system
+        files: ^scripts/.*\.sh$
+        exclude: ^scripts/(deploy|ci_tested)\.sh$
