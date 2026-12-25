@@ -1,7 +1,19 @@
+# Every hook runs the tool uv.lock pins, so there is one pin to move (#368).
+# scripts/lint_hook.sh refuses, with the sync command, a venv that lacks the tool.
 repos:
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.16.0  # keep in step with the ruff pin in pyproject.toml
+  - repo: local
     hooks:
+      # --force-exclude: pre-commit names the files, which would otherwise
+      # override ruff's own extend-exclude.
       - id: ruff
-        args: [--fix]
+        name: ruff
+        entry: scripts/lint_hook.sh ruff check --fix --force-exclude
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
       - id: ruff-format
+        name: ruff-format
+        entry: scripts/lint_hook.sh ruff format --force-exclude
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
