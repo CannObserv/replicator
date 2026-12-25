@@ -18,6 +18,12 @@ if [ ! -x ".venv/bin/${tool}" ]; then
   owner="$(dirname "$(realpath -m .venv)")"
   echo "lint_hook: no ${tool} in .venv, so this commit can't be linted. Sync it, then commit again:" >&2
   echo "  cd ${owner} && bash scripts/co-pypi.sh uv sync --frozen" >&2
+  if [ -L .venv ]; then
+    # The owner's uv.lock may lack the tool too, and a dependency change never
+    # goes in the shared venv (#114). `rm` takes the link, not the venv.
+    echo "or, if this branch is what adds ${tool}, give it a venv of its own:" >&2
+    echo "  cd ${PWD} && rm .venv && bash scripts/co-pypi.sh uv sync --frozen" >&2
+  fi
   exit 1
 fi
 exec uv run --no-sync "$@"

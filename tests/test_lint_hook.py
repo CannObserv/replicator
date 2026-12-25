@@ -51,6 +51,7 @@ def test_no_venv_is_refused_and_none_is_created(run, checkout):
     result = run("ruff", "check")
     assert result.returncode == 1
     assert f"cd {checkout} && {SYNC}" in result.stderr
+    assert "rm .venv" not in result.stderr
     assert result.stdout == ""  # uv never ran
     assert not (checkout / ".venv").exists()
 
@@ -71,6 +72,8 @@ def test_a_linked_venv_is_synced_where_it_lives(run, checkout, tmp_path):
     result = run("shellcheck")
     assert result.returncode == 1
     assert f"cd {primary} && {SYNC}" in result.stderr
+    # A branch that adds the tool: the primary's lock lacks it, so syncing there loops.
+    assert f"cd {checkout} && rm .venv && {SYNC}" in result.stderr
 
 
 def test_the_tool_runs_unsynced_and_its_exit_code_is_the_hooks(run, checkout):
