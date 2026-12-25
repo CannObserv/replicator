@@ -230,6 +230,31 @@ def _command(
     )
 
 
+class Deadline:
+    """The handler's own deadline, expired by the test once the work it waits for is done.
+
+    A short real one can pass before that work: a GC pause outlasts it (#434).
+    """
+
+    SECONDS = 1234.5  # far past any test, and how the handler's timeout is told from others
+
+    def __init__(self, monkeypatch):
+        self.scopes = []
+        real = asyncio.timeout
+
+        def timeout(delay):
+            scope = real(delay)
+            if delay == self.SECONDS:
+                self.scopes.append(scope)
+            return scope
+
+        monkeypatch.setattr(asyncio, "timeout", timeout)
+
+    def expire(self):
+        assert len(self.scopes) == 1, f"the handler set its deadline {len(self.scopes)} times"
+        self.scopes[0].reschedule(asyncio.get_running_loop().time())
+
+
 class Harness:
     def __init__(
         self,
@@ -706,8 +731,15 @@ async def test_an_alias_with_no_writer_is_provider_disabled(tmp_path):
 # The deadline and the stop.
 
 
-async def test_the_deadline_closes_the_command_with_what_it_has(tmp_path):
-    h = Harness(tmp_path, tools=FakeTools(hang=True), deadline=0.2)
+async def test_the_deadline_closes_the_command_with_what_it_has(tmp_path, monkeypatch):
+    deadline = Deadline(monkeypatch)
+
+    class Overrunning(FakeTools):
+        async def hung(self):
+            deadline.expire()
+            await super().hung()
+
+    h = Harness(tmp_path, tools=Overrunning(hang=True), deadline=deadline.SECONDS)
 
     await h.handle(_command())
 
@@ -1017,12 +1049,14 @@ async def test_each_kept_output_lands_in_the_permanent_store_then_at_the_destina
     assert out[ANALYSIS].kept_uri is None
 
 
-async def test_a_deadline_during_the_copy_still_reports_what_was_kept(tmp_path):
+async def test_a_deadline_during_the_copy_still_reports_what_was_kept(tmp_path, monkeypatch):
     """Review finding 1: the permanent copy exists, so its output says so, copied or not."""
-    h = Harness(tmp_path, deadline=0.3)
+    deadline = Deadline(monkeypatch)
+    h = Harness(tmp_path, deadline=deadline.SECONDS)
 
     async def hang(*args, **kwargs):
-        await asyncio.sleep(10)
+        deadline.expire()
+        await asyncio.sleep(3600)
 
     h.writer.copy_if_absent = hang
 
