@@ -24,7 +24,7 @@ Override vendored `brainstorming`'s defaults:
 
 ## Environment & Tooling
 
-Python ≥3.12, uv, pytest, ruff, shellcheck. `ty` (`uv run ty check`) is a **non-gating** type checker — no pre-commit or CI gate.
+Python ≥3.12, uv, pytest, ruff, shellcheck, actionlint. `ty` (`uv run ty check`) is a **non-gating** type checker — no pre-commit or CI gate.
 
 **co-core comes from the private co-pypi index, not PyPI.** `uv lock` and a cold `uv sync` need its token: `bash scripts/co-pypi.sh uv …`, never the writer's ADC. Pin the current minor — `>=0.59.0,<0.60` — and raise the **patch** floor with every co-core feature the code starts depending on. Both, and each skew so far: [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md).
 

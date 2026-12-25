@@ -25,3 +25,9 @@ repos:
         language: system
         files: ^scripts/.*\.sh$
         exclude: ^scripts/(deploy|ci_tested)\.sh$
+      # The run: blocks too, through the venv's shellcheck.
+      - id: actionlint
+        name: actionlint
+        entry: scripts/lint_hook.sh actionlint
+        language: system
+        files: ^\.github/workflows/

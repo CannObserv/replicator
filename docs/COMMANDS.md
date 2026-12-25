@@ -255,6 +255,7 @@ uv run pytest --no-cov -m browser -rs      # the real pinned shell (#138); fails
 uv run ruff check .
 uv run ruff format --check .
 uv run pre-commit run shellcheck --all-files   # scripts/*.sh; the flags: STYLE.md
+uv run actionlint        # the workflows, and their run: blocks through shellcheck
 uv run ty check          # non-gating, advisory only
 ```
 

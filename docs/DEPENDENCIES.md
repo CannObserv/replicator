@@ -170,6 +170,16 @@ reads to see which packages moved.
 - **Unpinned.** CI took each new minor the day it shipped, which is how the
   warning got into CI logs.
 
+## actionlint builds from source
+
+`actionlint-py` (#365) is the one locked package with no wheel [2026-12-25]. A sync with a cold cache, in any CI job that installs `dev`, builds it, and the build downloads the actionlint release binary from GitHub.
+
+- **Pinned:** `uv.lock` holds the sdist's sha256, and the sdist holds the binary's.
+- **Not pinned:** the build's own requirements (`setuptools`, `wheel`, `requests`, `semver`), which uv takes at their newest.
+- **Not affected:** a relock, which builds nothing, and a release, which installs no `dev` package.
+
+A `uv sync` that fails at `Building actionlint-py` is this download or those requirements, not the co-pypi index.
+
 ## Dependabot proposes the action and Python bumps
 
 `.github/dependabot.yml` has two blocks, both weekly:
@@ -182,7 +192,7 @@ Guarded by `tests/ci/`. Merge a bot PR [like any PR](DEPLOYMENT.md#main-takes-pu
 **Whether a bot PR owes a deploy:**
 
 - **An action PR** touches only `.github/`, so it needs no deploy and no restart.
-- **A `uv` PR owes one only if it changes what a release installs.** `deploy.sh` builds with `uv sync --locked --no-dev`. Some dev packages are also runtime transitives: `anyio`, `httpx` and `pyyaml` from `dev`, and `google-auth` from `co-pypi`. So the group a PR comes from can't tell you, and neither can whether a `[project].dependencies` line moved. A lock-only security PR can move a runtime transitive too.
+- **A `uv` PR always owes one, urgent only if it changes what a release installs.** The [drift check](DEPLOYMENT.md#the-drift-check-288) counts any `pyproject.toml` or `uv.lock` change as code, and alerts 8 h after the merge. `deploy.sh` builds with `uv sync --locked --no-dev`. Some dev packages are also runtime transitives: `anyio`, `httpx` and `pyyaml` from `dev`, and `google-auth` from `co-pypi`. So the group a PR comes from can't tell you, and neither can whether a `[project].dependencies` line moved. A lock-only security PR can move a runtime transitive too.
 
 Diff the two install sets. It needs no index token and no checkout of the PR:
 
@@ -194,7 +204,7 @@ release_set() {  # what a release of <rev> installs
   rm -rf "$d"
 }
 git fetch -q origin pull/<n>/head
-diff <(release_set origin/main) <(release_set FETCH_HEAD) && echo "no deploy owed"
+diff <(release_set origin/main) <(release_set FETCH_HEAD) && echo "same release set"
 ```
 
-If any line differs, merge the PR, then deploy the merge commit with `scripts/deploy.sh`, which restarts the worker.
+If any line differs, deploy the merge commit right after the merge. `scripts/deploy.sh` restarts the worker either way.
