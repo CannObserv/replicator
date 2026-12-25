@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run one of the uv-locked lint tools for a pre-commit hook (#368).
+# Run one of the dev venv's lint tools for a pre-commit hook (#368).
 #
 #   scripts/lint_hook.sh <tool> [args...]     # from the repo root, as pre-commit does
 #

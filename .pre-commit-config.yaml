@@ -1,5 +1,6 @@
-# Every hook runs the tool uv.lock pins, so there is one pin to move (#368).
-# scripts/lint_hook.sh refuses, with the sync command, a venv that lacks the tool.
+# Every hook runs the venv's tool, so uv.lock is the one pin to move (#368). A
+# venv not synced since a bump runs the old version; one that lacks the tool is
+# refused by scripts/lint_hook.sh, with the sync command.
 repos:
   - repo: local
     hooks:

@@ -208,3 +208,5 @@ diff <(release_set origin/main) <(release_set FETCH_HEAD) && echo "same release 
 ```
 
 If any line differs, deploy the merge commit right after the merge. `scripts/deploy.sh` restarts the worker either way.
+
+After any merged `uv` PR, pull, then run `bash scripts/co-pypi.sh uv sync --frozen` in the main checkout: the pre-commit hooks run the tools its venv holds (#368).
