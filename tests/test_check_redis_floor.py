@@ -466,6 +466,20 @@ def test_a_tls_url_probes_the_resolved_client_for_tls(tmp_path: Path) -> None:
     assert "valkey-cli lacks TLS support" in result.stderr
 
 
+def test_a_long_help_text_is_not_read_as_no_tls(tmp_path: Path) -> None:
+    """Piped into `grep -q` under pipefail, a client still writing when grep has its
+    match dies of SIGPIPE, and the 141 read as a client without TLS (SC2337, #366)."""
+    bindir = _stub_client(tmp_path, version="7.2.4")
+    client = bindir / "valkey-cli"
+    # Past any pipe buffer, so the write is always cut short.
+    long_help = "  printf '%0300000d\\n' 0\n  exit 0\n"
+    client.write_text(client.read_text().replace("  exit 0\n", long_help, 1))
+    result = _run(bindir, {"REPLICATOR_REDIS_URL": "rediss://default:pw@broker:6379/0"})
+
+    assert "meets the >=7.2 floor" in result.stdout
+    assert "lacks TLS support" not in result.stderr
+
+
 @pytest.mark.parametrize("tool", ["bash", "sed", "tr", "mktemp"])
 def test_required_tools_exist(tool: str) -> None:
     """Guard against the stub-PATH tests silently passing because a tool the

@@ -28,6 +28,7 @@
 #
 # Every step is a builtin: decoding through `printf -v` forks nothing, so the
 # password never reaches an argv of its own either.
+# shellcheck shell=bash
 
 # _rcli_unquote VAR STRING [+] - percent-decode STRING into VAR; a third
 # argument `+` reads `+` as a space first, as a query string does. Only a `%`
@@ -40,6 +41,8 @@ _rcli_unquote() {
     out+="${s%%\%*}"
     s="${s#*%}"
     if [[ "${s:0:2}" == [0-9A-Fa-f][0-9A-Fa-f] ]]; then
+      # The format is the escape itself, and only two hex digits reach it.
+      # shellcheck disable=SC2059
       printf -v byte "\\x${s:0:2}"
       out+="${byte}"
       s="${s:2}"

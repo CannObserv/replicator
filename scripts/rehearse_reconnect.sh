@@ -86,6 +86,8 @@ _reap_broker() {
   return 0
 }
 
+# The EXIT trap below calls it, which SC2329 does not see.
+# shellcheck disable=SC2329
 cleanup() {
   if [ "${KEEP}" = "1" ]; then
     say "--keep: leaving ${UNIT}.service and the broker on ${PORT} up"
@@ -102,6 +104,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Read whole, then searched, for journal_has's reason below (SC2337, #366).
+broker_answers() { grep -q PONG <<<"$(valkey-cli -u "${URL}" PING 2>/dev/null)"; }
+
 start_broker() {
   # --appendonly yes: the stream and the consumer group must survive the restart,
   # which is what the real broker's AOF gave us on 2026-09-16. Without it the
@@ -110,7 +115,7 @@ start_broker() {
     --dir "${WORKDIR}" --daemonize no >/dev/null 2>&1 &
   BROKER_PID=$!
   for _ in $(seq 1 100); do
-    if valkey-cli -u "${URL}" PING 2>/dev/null | grep -q PONG; then
+    if broker_answers; then
       local reported
       reported="$(valkey-cli -u "${URL}" INFO server 2>/dev/null | sed -n 's/^process_id:\([0-9]*\).*/\1/p')"
       [ "${reported}" = "${BROKER_PID}" ] || die "port ${PORT} is answered by pid ${reported}, not the ${BROKER_PID} we started — refusing to drive a broker we do not own"
@@ -126,7 +131,7 @@ stop_broker() {
   _reap_broker "${BROKER_PID}"
   BROKER_PID=""
   for _ in $(seq 1 50); do
-    valkey-cli -u "${URL}" PING 2>/dev/null | grep -q PONG || return 0
+    broker_answers || return 0
     sleep 0.1
   done
   die "the scratch broker on ${PORT} would not stop"
@@ -239,7 +244,7 @@ start_broker
 say "broker back; waiting for the worker to reconnect"
 RECOVERED=0
 for _ in $(seq 1 300); do
-  if [ "$(active)" = "active" ] && valkey-cli -u "${URL}" PING 2>/dev/null | grep -q PONG; then
+  if [ "$(active)" = "active" ] && broker_answers; then
     # `worker ready` after the broker returned is the reconnection: the unit's
     # whole ExecStartPre chain passed on the way back in.
     # Since the broker returned, not `-2min`, which step 1's own line can satisfy.

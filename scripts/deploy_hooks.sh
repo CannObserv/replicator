@@ -92,6 +92,9 @@ sys.exit(checkout_refusal())'
 # a release on disk pins: the live one keeps launching per render until the
 # restart, and a switch-back finds its shell. A pruned release's revision goes at
 # the next deploy.
+#
+# `release` is the core's, set before it calls a hook.
+# shellcheck disable=SC2154
 migrate() { # <target>
   shell() { # <release dir> [<VAR=value>...]
     local dir="$1"

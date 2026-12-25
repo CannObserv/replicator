@@ -177,14 +177,13 @@ entry to its `dlq-evidence/` tree on the first tick that sees depth above zero, 
 frame is still recoverable — *unless* it was written and deleted inside one 10-minute tick,
 which leaves no evidence file at all. Read the frame, close its command, then delete.
 
-The denied column is marked `# NOPERM` where used below, not removed: each is still the right
-command to ask for, and two answer questions nothing else can.
+Denied commands are marked `# NOPERM` below, not removed: each is still the right one to ask for.
 See [Redis](#redis) for what to know before asking.
 
 ```bash
-# Pending entries: id, holder, idle ms, and delivery count — the last field is
-# the times_delivered the DLQ ceiling reads. Add `IDLE <ms>` before the range to
-# filter to entries idle at least that long (what claim_stale would reclaim).
+# Pending entries: id, holder, idle ms, delivery count (the times_delivered the
+# DLQ ceiling reads). `IDLE <ms>` before the range keeps entries idle at least
+# that long (what claim_stale would reclaim).
 for s in fetch replicate persist capture media; do rcli XPENDING content.$s replicator.$s - + 10; done
 
 # Dead-lettered frames. Reading, triaging and deleting are all granted here.
@@ -194,11 +193,9 @@ for s in fetch replicate persist capture media; do
   rcli XLEN content.$s.dlq; rcli XRANGE content.$s.dlq - + COUNT 5
 done
 
-# Disposal, once a frame is triaged and its command closed. One entry at a
-# time by id, which is the whole point of the XDEL selector
-# (INFRASTRUCTURE.md): a drain cannot become a
-# wipe. Resting state for every queue is 0 (broker#12). The id comes from the
-# XRANGE above.
+# Disposal, once a frame is triaged and its command closed. One id at a time, so
+# a drain cannot become a wipe (the XDEL selector: INFRASTRUCTURE.md). Every
+# queue rests at 0 (broker#12). The id is from the XRANGE above.
 ENTRY_ID=1789074122299-0
 rcli XDEL content.replicate.dlq "$ENTRY_ID"
 
@@ -214,11 +211,10 @@ rcli --scan --pattern 'replicator:cmd:*' | head          # NOPERM as replicator
 rcli XLEN content.blobs
 rcli XRANGE content.blobs - + COUNT 5
 
-# Just the failures. Matches the payload JSON, which is one line per entry and
-# carries the whole fact — do NOT grep the bare token, which also hits the
-# hoisted event_type field and interleaves half-records. A dead-lettered command
-# should appear here *and* in content.fetch.dlq — the fact is the issuer's
-# surface, the DLQ is the operator's.
+# Just the failures, from the payload JSON: one line per entry, the whole fact.
+# Never grep the bare token: it also hits the hoisted event_type field. A
+# dead-lettered command shows here *and* in content.fetch.dlq: the fact is the
+# issuer's surface, the DLQ the operator's.
 rcli XRANGE content.blobs - + COUNT 200 | grep '"event_type":"fetch_failed"'
 ```
 
@@ -258,6 +254,8 @@ uv run pytest --no-cov -m browser -rs      # the real pinned shell (#138); fails
 ```bash
 uv run ruff check .
 uv run ruff format --check .
+uv run pre-commit run shellcheck --all-files   # scripts/*.sh; the flags: STYLE.md
+uv run actionlint        # the workflows, and their run: blocks through shellcheck
 uv run ty check          # non-gating, advisory only
 ```
 
@@ -296,7 +294,7 @@ things to know before asking (#85):
 
 The stream's inspection commands — what the producer published, one host's policy, and the
 worker's journal view of the replay and of each apply — are in
-[POLITENESS.md](POLITENESS.md#inspecting-the-stream), beside the mechanism they inspect (#146).
+[POLITENESS.md](POLITENESS.md#inspecting-the-stream) (#146).
 
 ### How long a handler holds its group
 

@@ -160,6 +160,17 @@ jobs:
       - name: ruff format --check
         run: uv run ruff format --check .
 
+      # deploy.sh and ci_tested.sh are vendored copies, linted upstream. The
+      # pre-commit hook covers the same set.
+      - name: shellcheck
+        run: |
+          git ls-files -z 'scripts/*.sh' ':!scripts/deploy.sh' ':!scripts/ci_tested.sh' \
+            | xargs -0 uv run shellcheck --external-sources --source-path=SCRIPTDIR
+
+      # Every workflow, and their run: blocks through the venv's shellcheck.
+      - name: actionlint
+        run: uv run actionlint
+
   test:
     name: test
     needs: merge-check
@@ -458,6 +469,8 @@ jobs:
           # Fonts included, deliberately: these tests assert confinement, not pixels.
           # Production installs none (the runbook: fonts are their own decision).
           if [ -n "$deps" ]; then
+            # Unquoted: a list of packages, one word each.
+            # shellcheck disable=SC2086
             sudo apt-get install -y --no-install-recommends $deps \
               || echo "::warning::the dependency install reported errors; continuing — ldd decides"
           fi
@@ -494,7 +507,8 @@ jobs:
         env:
           REPLICATOR_PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/ms-playwright
         run: |
-          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          export XDG_RUNTIME_DIR
           systemd-run --user --scope -q -p Delegate=yes \
             -E PATH -E HOME -E REPLICATOR_PLAYWRIGHT_BROWSERS_PATH \
             -- uv run pytest --no-cov -m browser -rs

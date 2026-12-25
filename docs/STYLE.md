@@ -1,8 +1,8 @@
 # Replicator Style & Logging
 
-Code style beyond the conventions `AGENTS.md` keeps inline. Today that is the
-logging stack: one formatter, two installers, and the places its output is
-deliberately not JSON.
+Code style beyond the conventions `AGENTS.md` keeps inline: the logging stack (one
+formatter, two installers, and the places its output is deliberately not JSON), shell,
+and the general rules.
 
 ## Logging
 
@@ -17,6 +17,10 @@ deliberately not JSON.
 A shipper reading journald natively is unaffected (the message is a field alongside `_SYSTEMD_UNIT` / `_PID`); a pipeline that `json.loads` every `MESSAGE` must tolerate all of them — **the refusal lines especially, since they appear exactly when something is already wrong**, which is when a dropped log line costs the most.
 
 **The colour strip is a filter on the loggers, deliberately.** uvicorn attaches an ANSI-coloured duplicate of each lifecycle message as `extra={"color_message": ...}`, and every extra reaches the JSON payload. `ColorMessageFilter` deletes it from the record at its source — not via the formatter's `reserved_attrs`, and not on the stdout handler. Both alternatives scope the fix to *this* sink: a handler that builds its payload from the record's `__dict__` rather than a `logging.Formatter` resurrects the field, and OpenTelemetry's `LoggingHandler` is exactly that (its own reserved list does not cover `color_message`). Mutating the record once means the strip survives a sink swap with no failing test to warn you it had stopped working. `tests/core/test_logging.py` pins the filter's placement, not just its effect.
+
+## Shell
+
+`shellcheck --external-sources --source-path=SCRIPTDIR`, at its default severity (`style`), covers `scripts/*.sh` in CI's `lint` job and in pre-commit (#366). `deploy.sh` and `ci_tested.sh` are left out: they are vendored copies that upstream lints. `co-pypi.sh` is a vendored copy too, but upstream doesn't lint it, so it is covered here; a finding in it is an upstream issue, never an edit. Every `# shellcheck disable=` has its reason on the line above it.
 
 ## General
 

@@ -1029,6 +1029,9 @@ replicator-worker = "src.worker.main:main"
 
 [dependency-groups]
 dev = [
+    # sdist-only: installing it builds, and the build downloads the actionlint
+    # release binary against a sha256 the sdist carries (#365, docs/DEPENDENCIES.md).
+    "actionlint-py>=1.7.12,<1.8",
     "anyio>=4.16.0,<5",
     "fakeredis>=2.41.0,<3",
     "httpx>=0.29.0,<1",
@@ -1039,6 +1042,7 @@ dev = [
     "pytest-timeout>=2.3,<3",
     "pyyaml>=6.0.5,<7",
     "ruff>=0.17.8,<0.18",
+    "shellcheck-py>=0.12.0.1,<0.13",
     "ty",  # beta — deliberately unpinned; non-gating advisory checker
 ]
 # The shared co-pypi wrapper's minter runs from this group alone, --frozen,
@@ -1056,6 +1060,22 @@ co-pypi = ["google-auth[requests]>=2.63.7,<3"]
 name = "co-pypi"
 url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/"
 explicit = true
+
+[tool.uv]
+# What building actionlint-py installs, and what that needs in turn: exact, so a
+# new release never runs in CI unreviewed. Its build step can mint this repo's
+# OIDC token (#365). Dependabot doesn't move these: docs/DEPENDENCIES.md.
+build-constraint-dependencies = [
+    "certifi==2026.11.20",
+    "charset-normalizer==3.5.3",
+    "idna==3.22",
+    "packaging==26.4",
+    "requests==2.34.2",
+    "semver==3.2.2",
+    "setuptools==84.2.1",
+    "urllib3==2.8.1",
+    "wheel==0.48.0",
+]
 
 [tool.uv.sources]
 co-core = { index = "co-pypi" }

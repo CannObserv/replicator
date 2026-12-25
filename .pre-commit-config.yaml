@@ -1,7 +1,34 @@
+# Every hook runs the venv's tool, so uv.lock is the one pin to move (#368). A
+# venv not synced since a bump runs the old version; one that lacks the tool is
+# refused by scripts/lint_hook.sh, with the sync command.
 repos:
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.16.0  # keep in step with the ruff pin in pyproject.toml
+  - repo: local
     hooks:
+      # --force-exclude: pre-commit names the files, which would otherwise
+      # override ruff's own extend-exclude.
       - id: ruff
-        args: [--fix]
+        name: ruff
+        entry: scripts/lint_hook.sh ruff check --fix --force-exclude
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
       - id: ruff-format
+        name: ruff-format
+        entry: scripts/lint_hook.sh ruff format --force-exclude
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+      # deploy.sh and ci_tested.sh are vendored copies, linted upstream. CI's lint
+      # job covers the same set.
+      - id: shellcheck
+        name: shellcheck
+        entry: scripts/lint_hook.sh shellcheck --external-sources --source-path=SCRIPTDIR
+        language: system
+        files: ^scripts/.*\.sh$
+        exclude: ^scripts/(deploy|ci_tested)\.sh$
+      # The run: blocks too, through the venv's shellcheck.
+      - id: actionlint
+        name: actionlint
+        entry: scripts/lint_hook.sh actionlint
+        language: system
+        files: ^\.github/workflows/
