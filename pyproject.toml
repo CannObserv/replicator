@@ -1061,6 +1061,22 @@ name = "co-pypi"
 url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/"
 explicit = true
 
+[tool.uv]
+# What building actionlint-py installs, and what that needs in turn: exact, so a
+# new release never runs in CI unreviewed. Its build step can mint this repo's
+# OIDC token (#365). Dependabot doesn't move these: docs/DEPENDENCIES.md.
+build-constraint-dependencies = [
+    "certifi==2026.11.20",
+    "charset-normalizer==3.5.3",
+    "idna==3.22",
+    "packaging==26.4",
+    "requests==2.34.2",
+    "semver==3.2.2",
+    "setuptools==84.2.1",
+    "urllib3==2.8.1",
+    "wheel==0.48.0",
+]
+
 [tool.uv.sources]
 co-core = { index = "co-pypi" }
 co-core-aio = { index = "co-pypi" }

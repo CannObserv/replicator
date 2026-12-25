@@ -174,8 +174,9 @@ reads to see which packages moved.
 
 `actionlint-py` (#365) is the one locked package with no wheel [2026-12-25]. A sync with a cold cache, in any CI job that installs `dev`, builds it, and the build downloads the actionlint release binary from GitHub.
 
-- **Pinned:** `uv.lock` holds the sdist's sha256, and the sdist holds the binary's.
-- **Not pinned:** the build's own requirements (`setuptools`, `wheel`, `requests`, `semver`), which uv takes at their newest.
+- **Pinned by hash:** `uv.lock` holds the sdist's sha256, and the sdist holds the binary's.
+- **Pinned by version:** the build's own requirements and theirs, in `[tool.uv]`'s `build-constraint-dependencies`. uv would otherwise take the newest, unreviewed. The build runs in jobs with `id-token: write`, so it could mint this repo's OIDC token, which the `gcs` job exchanges for the test bucket's writer (operator's decision, 2026-12-25).
+- **Moved by hand:** Dependabot isn't expected to propose these. When `actionlint-py` moves, sync it with a fresh `--cache-dir` and `-v`, and hold the ``Installing `…` in …builds-v0`` line to the list: a build requirement missing there floats.
 - **Not affected:** a relock, which builds nothing, and a release, which installs no `dev` package.
 
 A `uv sync` that fails at `Building actionlint-py` is this download or those requirements, not the co-pypi index.
