@@ -21,7 +21,7 @@ from tests.deploy.test_deploy_drift import ROOT, config
 SOURCES = re.compile(
     r"""(?:^|[;&|(){`]|\b(?:if|then|elif|else|while|until|do)\s|!\s)[ \t]*"""
     r"""(?:(?:command|builtin)[ \t]+)?(?:\.|source)[ \t]+"""
-    r"""("[^"\n]*"|'[^'\n]*'|[^\s;&|)`]+)""",
+    r"""((?:"(?:\$\([^)\n]*\)|[^"\n])*"|'[^'\n]*'|\$\([^)\n]*\)|[^\s;&|)`"'])+)""",
     flags=re.M,
 )
 
@@ -29,7 +29,7 @@ SOURCES = re.compile(
 def sourced(text: str) -> list[str]:
     """Each file `text` sources, as written, unquoted; comment lines are dropped."""
     code = re.sub(r"^[ \t]*#.*$", "", text, flags=re.M)
-    return [word.strip("\"'") for word in SOURCES.findall(code)]
+    return [re.sub("[\"']", "", word) for word in SOURCES.findall(code)]
 
 
 @pytest.mark.parametrize(
@@ -43,6 +43,8 @@ def sourced(text: str) -> list[str]:
         ("case $x in y) . a.sh ;; esac", ["a.sh"]),
         ("x=`. a.sh`", ["a.sh"]),
         ("command . a.sh || builtin source b.sh", ["a.sh", "b.sh"]),
+        ('. "$(dirname "$0")/a.sh"', ["$(dirname $0)/a.sh"]),
+        ('. "$HERE"/a.sh', ["$HERE/a.sh"]),
         ("#   . scripts/rcli.sh", []),
         ("find . -name x", []),
         ('echo "see the source of it"', []),
