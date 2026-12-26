@@ -4,7 +4,8 @@
 runs must count. It does not open those scripts, so one that sources another ran
 in production with nothing watching it: ``check_redis_floor.sh`` sources
 ``rcli.sh``. This holds every script a counted shell script sources to counting
-too. A sourced script that counts is read in its turn, so a chain is covered.
+too. A sourced script that counts is read in its turn, so a chain is covered. A
+script that another one runs (``bash x.sh``) or imports is still named by hand.
 """
 
 from __future__ import annotations

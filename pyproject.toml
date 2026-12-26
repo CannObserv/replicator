@@ -1162,8 +1162,9 @@ exclude = ["skills-vendor/"]
 # which check_redis_floor.sh sources (#438); the browser exec wrapper
 # (src/worker/browser.py); patching-hosts' scripts.inflight; the check itself. The
 # copied test reads the units, so it catches a script or module one runs that is
-# missing here. tests/deploy/test_runtime_paths.py catches a script another one
-# sources. Neither sees what the worker or patching-hosts runs: add those by hand.
+# missing here. tests/deploy/test_runtime_paths.py catches a script that a shell
+# script here sources. Add by hand what neither sees: a script that the worker,
+# patching-hosts or another script runs, and one a Python script imports.
 [tool.deploying-releases.drift]
 repo = "CannObserv/replicator"
 # co-replicator-drift, tenant co-replicator (CannObserv/status#170). Not a secret.
