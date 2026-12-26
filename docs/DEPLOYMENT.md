@@ -1,19 +1,18 @@
 # Replicator Deployment
 
 How code reaches `replicator.service`: the release deploy, the unit's lifecycle and
-the guards it starts behind. Where co-core comes from, and its pin, are in
+the guards it starts behind. co-core's source and pin are in
 [DEPENDENCIES.md](DEPENDENCIES.md).
 What it reports when it *fails* is in
 [FAILURE-NOTIFICATION.md](FAILURE-NOTIFICATION.md); the host's memory tunables
 are in [MEMORY-PROTECTION.md](MEMORY-PROTECTION.md).
 `AGENTS.md` keeps the two-env-file boundary and
-the deploy command; the reasoning behind each of them is here. The variables
-themselves are in [ENVIRONMENT.md](ENVIRONMENT.md), which indexes every one and
-sends the blob and temp-store settings on to [STORAGE.md](STORAGE.md); the VM,
-broker and bucket topology this unit runs on is in
-[INFRASTRUCTURE.md](INFRASTRUCTURE.md).
+the deploy command; the reasoning behind each is here. The variables
+are in [ENVIRONMENT.md](ENVIRONMENT.md), which indexes every one and
+sends the blob and temp-store ones to [STORAGE.md](STORAGE.md); the VM,
+broker and bucket topology is in [INFRASTRUCTURE.md](INFRASTRUCTURE.md).
 The start guards' own variables are the exception, kept [below](#environment-variables) (#146).
-The design, its decisions and the measured disk budget: [the #151 design doc](plans/2026-11-14-releases-design.md).
+Design, decisions and measured disk budget: [the #151 design doc](plans/2026-11-14-releases-design.md).
 
 ## Releases (#151)
 
@@ -53,7 +52,7 @@ differs (keeping the old copy for a switch-back); restarts the worker, which
 drains for up to `TimeoutStopSec=180`; and verifies it: a new main PID whose cwd
 is the release, then its own `"worker ready"` line naming the build. A failed
 verify switches back and restarts the old build. The restart counts toward
-`StartLimitBurst=8`, as a manual one always did.
+`StartLimitBurst=8`, as a manual one does.
 
 **Not a measurement commit the bot pushed** to `main` before #208, as `github-actions[bot]`:
 a `GITHUB_TOKEN` push gets no CI run, so the core refuses it; deploy the commit under it.
@@ -179,7 +178,7 @@ contract](contracts/content-media-issuer-contract.md#enabling-it-on-a-host).
 **The deploy installs the release's pinned `chromium-headless-shell`**, in `migrate`,
 before the switch. It installs as `replicator`, into the state directory, from the release's
 own venv, so a Playwright bump (a Dependabot PR included) needs no hand step, and a rollback
-installs its own revision. When the revision is already there, the install does nothing.
+installs its own revision. With the revision already there, it does nothing.
 Each revision is ~282 MB (measured on Playwright 1.65.2). The GC runs while the release this deploy
 prunes is still on disk, so up to three revisions can be kept (~0.85 GB), and only after
 consecutive bumps.
@@ -226,8 +225,9 @@ It runs as a `DynamicUser`: a destination made unreadable alerts.
 
 **`runtime_paths` is explicit:** `src/`, the `deploy/replicator*` units and the scripts a
 release runs, so a test, doc or dev-only script never alerts. `uv.lock` always counts: a merged
-dev-group bump alerts until it's deployed. **The copied test misses a script the worker
-launches** (`browser_exec.sh`): name one by hand.
+dev-group bump alerts until it's deployed. **The copied test reads only the units.** Name by
+hand a script the worker launches (`browser_exec.sh`) or another sources (`rcli.sh`, #438;
+`test_runtime_paths.py` checks that).
 
 **To keep a lag on purpose,** disable the timer, then pause the monitor, or it pages `missing`:
 drift.md, *Silencing a lag kept on purpose*. No deploy re-enables the timer.
@@ -240,7 +240,7 @@ anonymously, sharing 60 requests an hour with the deploy's CI gate.
 
 ## Server Lifecycle
 
-**`replicator.service` runs the worker.** It binds no port, so there is no port to conflict over — but only one process should hold a given consumer name at a time.
+**`replicator.service` runs the worker.** It binds no port, so ports can't conflict, but only one process at a time should hold a consumer name.
 
 | Situation | Action |
 |---|---|
@@ -277,7 +277,7 @@ compares each with the **live release's** copy, as `tests/deploy/test_deploy_uni
 on the host: never the working tree's, so a merge not yet deployed is not drift. A hand edit
 under `/etc/systemd/system` is.
 
-**Eight starts in two hours, and an iterative session will spend them.** `StartLimitIntervalSec=7200` with `StartLimitBurst=8` is sized against `worst_case_outage_seconds` so a permanently unreachable Redis surfaces as a *stopped unit* rather than a hot restart loop. The cost is that a ninth `systemctl restart` inside two hours — ordinary when shipping several commits in one sitting — fails with `Start request repeated too quickly` and `Result: start-limit-hit`, which reads as a broken deploy and is not one: the previous instance stops cleanly and logs `worker stopped` on its way out. Check `systemctl status` for `start-limit-hit` before debugging the build.
+**Eight starts in two hours, and an iterative session will spend them.** `StartLimitIntervalSec=7200` with `StartLimitBurst=8` is sized against `worst_case_outage_seconds` so a permanently unreachable Redis surfaces as a *stopped unit* rather than a hot restart loop. The cost: a ninth `systemctl restart` inside two hours, ordinary when shipping several commits in one sitting, fails with `Start request repeated too quickly` and `Result: start-limit-hit`, which reads as a broken deploy and is not one: the previous instance stops cleanly and logs `worker stopped` on its way out. Check `systemctl status` for `start-limit-hit` before debugging the build.
 
 **Why eight and not three** (#94, #134), and the outage `tests/test_deploy.py` holds it to: [FAILURE-NOTIFICATION.md](FAILURE-NOTIFICATION.md#why-the-unit-gives-up-after-eight-starts-94-134).
 
@@ -343,6 +343,6 @@ and indexed there by name (#146): the Redis floor check's timeout and wait — t
 [INFRASTRUCTURE.md](INFRASTRUCTURE.md#the-broker-is-co-broker--replicator-connects-it-does-not-run-one)'s
 — and the release check's override. They live in `/etc/replicator/.env` like the rest:
 
-- `REPLICATOR_REDIS_FLOOR_TIMEOUT` — seconds one `check_redis_floor.sh` probe may run before it is killed; default `5`. Read by the unit's `ExecStartPre` only, never by the worker. Exists because `valkey-cli` has no connect timeout, and a `rediss://` URL against a plaintext endpoint hangs on the TLS handshake
-- `REPLICATOR_REDIS_FLOOR_WAIT` — how long `check_redis_floor.sh` keeps retrying a broker it cannot reach before reporting the floor `UNVERIFIED`; default `30`, and `0` probes once. Exists because on a cold boot MagicDNS answers `broker` with no address for a moment after tailscaled starts, which `After=tailscaled.service` cannot see (#88; a wait for the tailnet *address* was tried and did not help). Only `unreachable` is retried — an auth refusal is an answer, and a silent failure has already spent the timeout. `WAIT + TIMEOUT` is held to half the unit's 90 s start budget by `tests/test_deploy.py`, because every `ExecStartPre` shares it. A non-integer is named at start and the default used
+- `REPLICATOR_REDIS_FLOOR_TIMEOUT` — seconds one `check_redis_floor.sh` probe may run before it is killed; default `5`. Read by the unit's `ExecStartPre` only, never by the worker. `valkey-cli` has no connect timeout, and a `rediss://` URL against a plaintext endpoint hangs on the TLS handshake
+- `REPLICATOR_REDIS_FLOOR_WAIT` — how long `check_redis_floor.sh` keeps retrying a broker it cannot reach before reporting the floor `UNVERIFIED`; default `30`, and `0` probes once. On a cold boot MagicDNS answers `broker` with no address for a moment after tailscaled starts, which `After=tailscaled.service` cannot see (#88; a wait for the tailnet *address* was tried and did not help). Only `unreachable` is retried — an auth refusal is an answer, and a silent failure has already spent the timeout. `WAIT + TIMEOUT` is held to half the unit's 90 s start budget by `tests/test_deploy.py`, because every `ExecStartPre` shares it. A non-integer is named at start and the default used
 - `REPLICATOR_ALLOW_ANY_CHECKOUT` — builds provider writers from code that is not a release; **unset by default, which is the enforcing posture**. See [**The release check**](#the-release-check--only-a-release-builds-a-writer-52-151). Only the literal `1` overrides, and the worker logs a warning when it does. Production never sets it: the service runs a release, which needs none. A dev worker needs it before it can write to the test bucket from a branch (#50, #52)
