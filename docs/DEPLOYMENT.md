@@ -1,7 +1,7 @@
 # Replicator Deployment
 
 How code reaches `replicator.service`: the release deploy, the unit's lifecycle and
-the guards it starts behind. co-core's source and pin are in
+the guards it starts behind. co-core's index and pin are in
 [DEPENDENCIES.md](DEPENDENCIES.md).
 What it reports when it *fails* is in
 [FAILURE-NOTIFICATION.md](FAILURE-NOTIFICATION.md); the host's memory tunables
@@ -178,7 +178,7 @@ contract](contracts/content-media-issuer-contract.md#enabling-it-on-a-host).
 **The deploy installs the release's pinned `chromium-headless-shell`**, in `migrate`,
 before the switch. It installs as `replicator`, into the state directory, from the release's
 own venv, so a Playwright bump (a Dependabot PR included) needs no hand step, and a rollback
-installs its own revision. With the revision already there, it does nothing.
+installs its own revision. With the revision already there, the install does nothing.
 Each revision is ~282 MB (measured on Playwright 1.65.2). The GC runs while the release this deploy
 prunes is still on disk, so up to three revisions can be kept (~0.85 GB), and only after
 consecutive bumps.
@@ -277,7 +277,7 @@ compares each with the **live release's** copy, as `tests/deploy/test_deploy_uni
 on the host: never the working tree's, so a merge not yet deployed is not drift. A hand edit
 under `/etc/systemd/system` is.
 
-**Eight starts in two hours, and an iterative session will spend them.** `StartLimitIntervalSec=7200` with `StartLimitBurst=8` is sized against `worst_case_outage_seconds` so a permanently unreachable Redis surfaces as a *stopped unit* rather than a hot restart loop. The cost: a ninth `systemctl restart` inside two hours, ordinary when shipping several commits in one sitting, fails with `Start request repeated too quickly` and `Result: start-limit-hit`, which reads as a broken deploy and is not one: the previous instance stops cleanly and logs `worker stopped` on its way out. Check `systemctl status` for `start-limit-hit` before debugging the build.
+**Eight starts in two hours, and an iterative session will spend them.** `StartLimitIntervalSec=7200` with `StartLimitBurst=8` is sized against `worst_case_outage_seconds` so a permanently unreachable Redis surfaces as a *stopped unit*, not a hot restart loop. The cost: a ninth `systemctl restart` inside two hours, ordinary when shipping several commits in one sitting, fails with `Start request repeated too quickly` and `Result: start-limit-hit`, which reads as a broken deploy and is not one: the previous instance stops cleanly and logs `worker stopped`. Check `systemctl status` for `start-limit-hit` before debugging the build.
 
 **Why eight and not three** (#94, #134), and the outage `tests/test_deploy.py` holds it to: [FAILURE-NOTIFICATION.md](FAILURE-NOTIFICATION.md#why-the-unit-gives-up-after-eight-starts-94-134).
 
