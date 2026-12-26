@@ -16,10 +16,12 @@ import pytest
 from tests.deploy.test_deploy_drift import ROOT, config
 
 #: `. FILE` or `source FILE` where a command can start: a line's start, or after a
-#: separator or a keyword. Elsewhere a lone `.` is an argument (`find . -name`).
+#: separator or a keyword, with `command` or `builtin` in front or not. Elsewhere a
+#: lone `.` is an argument (`find . -name`).
 SOURCES = re.compile(
-    r"""(?:^|[;&|({]|\b(?:if|then|elif|else|while|until|do)\s|!\s)[ \t]*"""
-    r"""(?:\.|source)[ \t]+("[^"\n]*"|'[^'\n]*'|[^\s;&|)]+)""",
+    r"""(?:^|[;&|(){`]|\b(?:if|then|elif|else|while|until|do)\s|!\s)[ \t]*"""
+    r"""(?:(?:command|builtin)[ \t]+)?(?:\.|source)[ \t]+"""
+    r"""("[^"\n]*"|'[^'\n]*'|[^\s;&|)`]+)""",
     flags=re.M,
 )
 
@@ -38,6 +40,9 @@ def sourced(text: str) -> list[str]:
         ("source scripts/rcli.sh", ["scripts/rcli.sh"]),
         ("  . a.sh; . b.sh && source c.sh", ["a.sh", "b.sh", "c.sh"]),
         ("(. a.sh)", ["a.sh"]),
+        ("case $x in y) . a.sh ;; esac", ["a.sh"]),
+        ("x=`. a.sh`", ["a.sh"]),
+        ("command . a.sh || builtin source b.sh", ["a.sh", "b.sh"]),
         ("#   . scripts/rcli.sh", []),
         ("find . -name x", []),
         ('echo "see the source of it"', []),
