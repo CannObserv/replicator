@@ -3,9 +3,11 @@
 ``test_deploy_drift.py``, a copy held unedited, reads the units: every script one
 runs must count. It does not open those scripts, so one that sources another ran
 in production with nothing watching it: ``check_redis_floor.sh`` sources
-``rcli.sh``. This holds every script a counted shell script sources to counting
-too. A sourced script that counts is read in its turn, so a chain is covered. A
-script that another one runs (``bash x.sh``) or imports is still named by hand.
+``rcli.sh``. Since #441 it fails on a script in neither table, but a ``not_run``
+entry that names ``rcli.sh``, or all of ``scripts``, would still excuse it. This
+holds every script a counted shell script sources to counting too. A sourced
+script that counts is read in its turn, so a chain is covered. A script that
+another one runs (``bash x.sh``) or imports is still checked by hand.
 """
 
 from __future__ import annotations
