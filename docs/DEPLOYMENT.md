@@ -226,7 +226,7 @@ It runs as a `DynamicUser`: a destination made unreadable alerts.
 **Every file in a directory is decided** (#441): it counts in `runtime_paths` (`src/`, `deploy/`,
 the scripts run from a release) or is under a path in `not_run`, with why, and never alerts. The
 copied test fails on one in neither. A merged host config alerts until it's deployed, then until
-it's installed. `uv.lock` always counts: a merged dev-group bump alerts until it's deployed.
+it's installed: deploy first, then run its row below. `uv.lock` always counts: a merged dev-group bump alerts until it's deployed.
 **A false `not_run` entry can pass.** Tests catch a script that a unit runs, or that a counted
 one sources (`test_runtime_paths.py`, #438). Check by hand for one the worker launches
 (`browser_exec.sh`) or the operator runs from live (`import_gate_b.py`).
