@@ -312,7 +312,7 @@ query: `docs/SOCRATICODE.md` printed it too until #117, and now points at the ho
 drift. And the artifact-count check the #72 bump brought catches a manifest entry that is declared
 and never indexed, **not** an edited `description` on one already indexed. Nothing catches that
 second case, which is why the rule in `AGENTS.md` → `## Code Exploration Notes (repo-specific)` is
-to run `codebase_update` in the same change as the edit.
+to run `codebase_update` once the edit merges.
 
 **Two artifacts, and the second is the one that fails.** The symlink alone never runs — Claude Code
 runs what `.claude/settings.json` names. This repo carried the link, tracked and resolving, for nine

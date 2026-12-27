@@ -1205,27 +1205,33 @@ exclude = ["skills-vendor/"]
 
 # The drift check (deploying-releases' references/drift.md, #288): hourly, does the
 # live release lag main in code that runs? repo and workflow are the deploy hooks'
-# GITHUB_REPO and CI_WORKFLOW. runtime_paths is explicit, not scripts/*: a dev-only
-# script (seed_*.py, load_env.sh) never reaches production, and an edit to one
-# would alert. pyproject.toml and uv.lock always count. What a release runs: the
-# worker and its units; the units' ExecStartPre and OnFailure= scripts; rcli.sh,
-# which check_redis_floor.sh sources (#438); the browser exec wrapper
-# (src/worker/browser.py); patching-hosts' scripts.inflight; the check itself. The
-# copied test reads the units, so it catches a script or module one runs that is
-# missing here. tests/deploy/test_runtime_paths.py catches a script that a shell
-# script here sources. Add by hand what neither sees: a script that the worker,
-# patching-hosts or another script runs, and one a Python script imports.
+# GITHUB_REPO and CI_WORKFLOW. Every directory gets a decision (#441): each file in
+# one matches runtime_paths, or is under a path not_run names, below, with why. The
+# copied test fails on one in neither, so scripts/ is listed by file in both tables: a
+# new script fails until someone decides. pyproject.toml and uv.lock always count.
+# What a release runs: the worker, its units and the host configs beside them; the
+# units' ExecStartPre and OnFailure= scripts; rcli.sh, which check_redis_floor.sh
+# sources (#438); the browser exec wrapper (src/worker/browser.py); patching-hosts'
+# scripts.inflight; the check itself; and backfill_kept_originals.py and
+# import_gate_b.py, which the operator runs from the live release (#406, #362).
+# No test catches every false not_run entry. The copied test catches a script or
+# module a unit runs; tests/deploy/test_runtime_paths.py, one a counted shell script
+# sources, or a tracked file's command runs from the live release. Check by hand for
+# one that the worker or another script runs, or that a Python script imports, and
+# count any file at the root that production reads.
 [tool.deploying-releases.drift]
 repo = "CannObserv/replicator"
 # co-replicator-drift, tenant co-replicator (CannObserv/status#170). Not a secret.
 monitor = "01M93WY0XB12QZRNE735VHDBHX"
 runtime_paths = [
     "src/*",
-    "deploy/replicator*",
+    "deploy/*",
     "scripts/__init__.py",
+    "scripts/backfill_kept_originals.py",
     "scripts/browser_exec.sh",
     "scripts/check_redis_floor.sh",
     "scripts/deploy_drift.py",
+    "scripts/import_gate_b.py",
     "scripts/inflight.py",
     "scripts/notify_failure.sh",
     "scripts/rcli.sh",
@@ -1239,3 +1245,27 @@ host_configs = [
     "system.slice.d/replicator-memory.conf=/etc/systemd/system/system.slice.d/replicator-memory.conf",
     "tailscaled.service.d/memory.conf=/etc/systemd/system/tailscaled.service.d/memory.conf",
 ]
+
+# What a release holds and production never runs, and why (#441). Only the copied
+# test reads this. An entry excuses everything under its path.
+[tool.deploying-releases.not_run]
+".claude" = "Claude Code's hooks, skills and settings, for sessions in a checkout"
+".github" = "CI and Dependabot"
+".skills" = "the skills' knobs; the patching units read the main checkout's"
+docs = "prose, and the template the operator POSTs to notifier once"
+skills = "links into skills-vendor, for sessions in a checkout"
+skills-vendor = "submodules, empty in a release; the patching units run the main checkout's"
+tests = "the suite"
+"scripts/ci_tested.sh" = "CI's merge-check"
+"scripts/co-pypi.sh" = "the package index's token, for dev and the deploy's build, from the checkout"
+"scripts/co_pypi_closure_diff.py" = "a pin move's review"
+"scripts/co_pypi_token.py" = "co-pypi.sh's token minter"
+"scripts/co_pypi_wheels.py" = "a pin move's wheel fetch"
+"scripts/deploy.sh" = "the deploy, run from the checkout"
+"scripts/deploy_hooks.sh" = "the deploy's hooks, sourced from the checkout"
+"scripts/lint_hook.sh" = "pre-commit's linters"
+"scripts/load_env.sh" = "a dev shell's variables; the units use EnvironmentFile="
+"scripts/refresh_intermediates.py" = "rewrites a bundle under src/, by hand, for a PR"
+"scripts/rehearse_reconnect.sh" = "a rehearsal, against a scratch broker"
+"scripts/seed_capture.py" = "a dev issuer, scratch streams only"
+"scripts/seed_fetch.py" = "a dev issuer, run from a checkout; the live stream needs --production"
