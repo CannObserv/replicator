@@ -55,7 +55,7 @@ Full tool table, prefetch hook, per-tool guidance: [`docs/SOCRATICODE.md`](docs/
 
 **The store is `co-index`'s shared Qdrant, not a local one** — kept here: the policy block names no store (skills#328).
 
-**The manifest is a source, not the artifact.** Nothing re-embeds it — run `codebase_update` in the same change as a `description` edit, or the stalest answer carries the most authority (#19 CR #17).
+**The manifest is a source, not the artifact.** Nothing re-embeds it — run `codebase_update` after a `description` edit merges (it reads the main checkout), or the stalest answer carries the most authority (#19 CR #17).
 
 **Cap anything that launches a SocratiCode server** — uncapped, one cost this cluster 58 min of bus (#94). Invocations in [docs/COMMANDS.md](docs/COMMANDS.md). A green `codebase_search` doesn't prove every linked sibling answered: the silent-skip modes, and each sibling's state, are in [docs/SOCRATICODE.md](docs/SOCRATICODE.md).
 
