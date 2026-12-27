@@ -7,7 +7,57 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
-    # Floor is 0.59.0 (#424), and it carries no new feature: a two-minor catch-up.
+    # Floor is 0.60.1 (#439), and it carries no new feature: a one-minor catch-up.
+    # The lock takes 0.60.1, the index's newest with the bound opened to `<1`
+    # [measured 2026-12-27]. `co-core-aio` and `co-core-sync` 0.60.1 require
+    # `co-core>=0.60.1,<0.61`, so the three move together. 0.54.12's cannobserv#884
+    # and 0.54.2's cannobserv#820 (below) are still what the code depends on, both
+    # silent floors.
+    #
+    # **`scripts/co_pypi_closure_diff.py 0.59.0 0.60.1`** (#145), verbatim but for
+    # its roots line and its last two sections, from the wheels
+    # `scripts/co_pypi_wheels.py` fetched:
+    #
+    # ## Import closure, 0.59.0 → 0.60.1
+    #
+    # 67 files at 0.59.0, 67 at 0.60.1. 8 not identical:
+    #
+    # - `version-only` co_core/__init__.py
+    # - `changed` co_core/pure/align/models.py
+    # - `changed` co_core/pure/align/spec.py
+    # - `docstrings-only` co_core/pure/extract/__init__.py
+    # - `docstrings-only` co_core/pure/extract/canonical.py
+    # - `docstrings-only` co_core/pure/models/changes.py
+    # - `version-only` co_core_aio/__init__.py
+    # - `version-only` co_core_sync/__init__.py
+    #
+    # **Requires-Dist:**
+    #
+    # - co-core: unchanged
+    # - co-core-aio: removed `co-core<0.60,>=0.59.0`; added `co-core<0.61,>=0.60.1`
+    # - co-core-sync: removed `co-core<0.60,>=0.59.0`; added `co-core<0.61,>=0.60.1`
+    #
+    # **Third-party imports** (at 0.60.1): `google`, `google_auth_oauthlib`, `googleapiclient`, `httpx`, `pydantic`, `redis`, `requests`, `urllib3`.
+    #
+    # Read by hand. Both `changed` files are 0.60.0's cannobserv#906, version 3 of
+    # the alignment algorithm. `spec.py`: `ALIGN_ALGORITHM_VERSION` 2 → 3, which is
+    # also the default of `AlignSpec.algorithm_version`. `changes.py` imports
+    # `AlignSpec`, but only for the spec table behind `ContentProcessCommandEmit`,
+    # the class a `content.process` producer builds; Replicator neither issues nor
+    # reads that stream. `models.py`: `SegmentAlignment` gains four optional fields,
+    # and with the worker imported no module outside `pure/align` holds it
+    # [measured]. The analysis copy's sample rate and media type didn't move.
+    # `streams.py`, the envelope and the blob stores are identical.
+    #
+    # Outside the closure [whole-wheel diff]: 0.60.0 changes `pure/align/alignment.py`
+    # (#906 again) and the co/v1 timeline code (cannobserv#858's `read_many`); 0.60.1
+    # the xpath and jsonpath extractors (cannobserv#924: matches with no text give no
+    # chunks) and docstrings. Nothing in `src/`, `scripts/` or `tests/` imports any
+    # of them.
+    #
+    # Previously:
+    #
+    # Floor was 0.59.0 (#424), and it carried no new feature: a two-minor catch-up.
     # The lock takes 0.59.0, the index's newest with the bound opened to `<1`
     # [measured 2026-12-23]. `co-core-aio` and `co-core-sync` 0.59.0 require
     # `co-core>=0.59.0,<0.60`, so the three move together. 0.54.12's cannobserv#884
@@ -988,9 +1038,9 @@ dependencies = [
     # at module load, so a skew cannot reach a running worker at all. Additive over
     # 0.8.0 for everything the fetch path uses — no field on ContentFetchCommand,
     # BlobAvailableEvent or FetchFailedEvent moved between the two.
-    "co-core>=0.59.0,<0.60",
-    "co-core-aio[bus,gcs]>=0.59.0,<0.60",
-    "co-core-sync[gcs]>=0.59.0,<0.60",
+    "co-core>=0.60.1,<0.61",
+    "co-core-aio[bus,gcs]>=0.60.1,<0.61",
+    "co-core-sync[gcs]>=0.60.1,<0.61",
     # The fetch client's trust store (#298): certifi's roots, the anchors, plus
     # the vendored Mozilla intermediates. Direct because src/worker/tls.py
     # imports both; certifi was httpx's, cryptography google-auth's. Capped at the
