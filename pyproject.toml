@@ -1216,9 +1216,9 @@ exclude = ["skills-vendor/"]
 # import_gate_b.py, which the operator runs from the live release (#406, #362).
 # No test catches every false not_run entry. The copied test catches a script or
 # module a unit runs; tests/deploy/test_runtime_paths.py, one a counted shell script
-# sources. Check by hand for one that the worker, patching-hosts, the operator or
-# another script runs from the release, or that a Python script imports, and count
-# any file at the root that production reads.
+# sources, or a tracked file's command runs from the live release. Check by hand for
+# one that the worker or another script runs, or that a Python script imports, and
+# count any file at the root that production reads.
 [tool.deploying-releases.drift]
 repo = "CannObserv/replicator"
 # co-replicator-drift, tenant co-replicator (CannObserv/status#170). Not a secret.
