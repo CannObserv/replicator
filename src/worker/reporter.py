@@ -24,10 +24,10 @@ journal line is split accordingly below.
 blob nothing references. On a *failed* close the dead-letter entry is already the
 durable record, and raising would convert a clean dead-letter into an
 *unclassified* handler error that burns the delivery ceiling and lands in the
-same DLQ minutes later, stranding the message in the PEL in between. On the
-``not_modified`` close there is no dead-letter entry at all (#17), so the swallow
-is doing more work: raising there would leave a command whose origin has already
-answered pending until the next reclaim, to be re-asked. Either way the issuer's
+same DLQ minutes later, stranding the message in the PEL in between. On a
+``not_modified`` close (#17) or a held host's (#390) there is no dead-letter entry
+at all, so the swallow is doing more work: raising there would leave a command that
+is already finished pending until the next reclaim, to be run again. Either way the issuer's
 reaper (contract MUST-6) is the backstop for the fact that did not make it —
 which is why ``_close_without_dlq`` catches this a second time rather than
 trusting the swallow.
