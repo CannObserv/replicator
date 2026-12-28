@@ -119,6 +119,7 @@ rcli XRANGE content.fetch-policy - + COUNT 10
 
 # What one host is actually paced at. `revoked: true` is a tombstone meaning
 # "no explicit policy", not "no limit" — it falls back to the env default.
+# An Invintus host is never paced below 1 s, whatever this says (#390).
 rcli XRANGE content.fetch-policy - + COUNT 500 | grep '"host":"example.test"'
 
 # Expected EMPTY. A group here is a bug: every worker needs every message, so a
