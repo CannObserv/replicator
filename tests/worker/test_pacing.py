@@ -625,3 +625,47 @@ def test_the_deferred_prune_retry_waits_out_a_live_escalation(clock, monkeypatch
 
     assert prunes == 1
     assert pacer.tracked_hosts == 1
+
+
+# --------------------------------------------------------------------------- #
+# The Invintus floor (#390): 1 s between requests, whatever is published.
+# --------------------------------------------------------------------------- #
+
+INVINTUS = "https://m-download.invintus.com/1/a.mp3"
+
+
+@pytest.mark.parametrize("published", [0.0, 0.2, None])
+@pytest.mark.parametrize("default", [0.0, 0.5])
+def test_nothing_published_takes_an_invintus_host_below_a_second(clock, published, default):
+    """The operator's rule (archiver#410 §7), and it binds fetch and capture as it does media."""
+    pacer = HostPacer(default, policy=lambda _host: published, clock=clock)
+
+    pacer.record(INVINTUS)
+
+    assert pacer.wait_seconds(INVINTUS) == pytest.approx(1.0)
+
+
+def test_a_slower_policy_for_an_invintus_host_still_applies(clock):
+    """A floor only ever raises: the issuer's stricter number is kept."""
+    pacer = HostPacer(0.0, policy=lambda _host: 5.0, clock=clock)
+
+    pacer.record(INVINTUS)
+
+    assert pacer.wait_seconds(INVINTUS) == pytest.approx(5.0)
+
+
+def test_the_invintus_floor_binds_no_other_host(clock):
+    pacer = HostPacer(0.0, policy=lambda _host: 0.0, clock=clock)
+
+    pacer.record("https://notinvintus.com/a")
+
+    assert pacer.wait_seconds("https://notinvintus.com/a") == 0.0
+
+
+def test_an_invintus_escalation_climbs_from_the_floor(clock):
+    pacer = HostPacer(0.0, clock=clock)
+    pacer.record(INVINTUS)
+
+    assert pacer.report_rate_limited(INVINTUS, retry_after_seconds=3600) == pytest.approx(
+        1.0 + BACKOFF_MAX_HEADROOM
+    )

@@ -11,7 +11,8 @@ import pytest
 from src.core.errors import MediaReason, TransientMediaError
 from src.worker import media_youtube
 from src.worker.egress import DestinationGuard, GuardedTransport, blocked_networks
-from src.worker.media_fetch import FileFailed, HoldBook, MediaFetcher, part_of, part_record_of
+from src.worker.holds import HoldBook
+from src.worker.media_fetch import FileFailed, MediaFetcher, part_of, part_record_of
 from src.worker.media_plan import YouTube
 from src.worker.media_tools import ToolError
 from src.worker.media_youtube import youtube_download, youtube_plan

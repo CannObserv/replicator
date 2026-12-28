@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, urlsplit
 from co_core.pure.models.changes import ContentMediaCommand, MediaKeptStorageClass
 
 from src.core.errors import MediaReason, PermanentMediaError
+from src.worker.holds import YOUTUBE_HOSTS
 
 FULL = "full"
 AUDIO_TRACK = "audio_track"
@@ -38,7 +39,6 @@ KEPT_STORAGE_CLASSES = frozenset(get_args(MediaKeptStorageClass))
 # TVW's Invintus client (archiver#410 §7), used unless the URL names another.
 DEFAULT_INVINTUS_CLIENT = "9375922947"
 
-_YOUTUBE_HOSTS = frozenset({"youtube.com", "m.youtube.com", "youtu.be"})
 _TVW_HOSTS = frozenset({"tvw.org"})
 # TVW's own page path, ending in the 10-digit event id (Gate B's form, CR 15).
 _TVW_VIDEO_PATH = re.compile(r"/video/[^/]+-(\d{10})/?\Z")
@@ -159,7 +159,7 @@ def classify_source(url: str) -> Source:
         raise _not_fetchable(url)
     bare = host.removeprefix("www.")
     query = parse_qs(parts.query)
-    if bare in _YOUTUBE_HOSTS:
+    if bare in YOUTUBE_HOSTS:
         return _youtube(bare, parts.path, query, url)
     if bare in _TVW_HOSTS:
         if parts.path.rstrip("/") == "/watch":
