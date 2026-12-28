@@ -6,10 +6,10 @@ only on a host whose `worker ready` reports `media: enabled`**: Replicator creat
 `replicator.media` at `0`, then Archiver writes the stream. Like capture's, a group created
 first means no command is skipped.
 
-**What it does.** The loop fetches a recording once: YouTube through yt-dlp, TVW through
-Invintus, anything else over plain HTTP. It writes the kept outputs to the issuer's
-destination, makes the analysis rendition, and reports the outcome on `content.artifacts`
-(archiver#410 §§2–8, cannobserv#861).
+**What it does.** The loop fetches a recording once: TVW through Invintus, anything else over
+plain HTTP. YouTube refuses this host, so [send an uploaded copy](#youtube-recordings-385). It
+writes the kept outputs to the issuer's destination, makes the analysis rendition, and reports the
+outcome on `content.artifacts` (archiver#410 §§2–8, cannobserv#861).
 
 **Audience:** Archiver, the sole issuer ([archiver#662](https://github.com/CannObserv/archiver/issues/662)).
 
@@ -48,6 +48,23 @@ and the `reason` registry. Why Replicator may make a rendition at all:
 six extensions (`mp4`, `webm`, `mkv`, `mp3`, `m4a`, `ogg`), are kept. Any other container fails that output
 `media_unreadable`, so that no `.bin` reaches the issuer's tree.
 
+## YouTube recordings (#385)
+
+**YouTube URLs aren't served from this host today.** YouTube answers it with a bot challenge: the
+command fails `origin_refused` and [holds YouTube](#politeness), and later ones are refused unsent.
+The yt-dlp path stays in the worker for #451, a route through a proxy.
+
+**Until then, issue the address of a copy:** downloaded elsewhere, uploaded to a public address,
+and fetched here as plain HTTP. Which file to upload:
+
+| Wanted | Upload | Result |
+|---|---|---|
+| The video, or more than one output | The merged video and audio (`mp4`, `webm` or `mkv`) | `full` is that file verbatim. `audio_track` is a stream copy out of it, not YouTube's own audio file. `analysis-audio/1` is made from it. |
+| Only `analysis-audio/1` | YouTube's own audio file | Encoded, or adopted if [Gate B](#the-gate-b-cache-method-adopted) measured the same bytes. `audio_track` would be `not_applicable` (`source_is_audio`). |
+
+**The fact names the copy, never YouTube:** `fetched[]` gives `via: http` and the address the file
+was served from. The issuer keeps the YouTube address.
+
 ## What Replicator does
 
 1. **Refuses before any request**, in this order: the outputs, the keep-originals opt-in, then
@@ -65,8 +82,8 @@ six extensions (`mp4`, `webm`, `mkv`, `mp3`, `m4a`, `ogg`), are kept. Any other 
      `…/v2/Search/general` for its day: one more API request, paced and held the same; the
      row's own URLs are never fetched. With no hash, the video outputs fail `extractor_failed`. For
      `analysis-audio/1` alone, only the audio is fetched.
-   - **YouTube:** yt-dlp, `bestvideo+bestaudio/best`. Every connection it opens goes through the
-     SOCKS destination guard.
+   - **YouTube** ([not today](#youtube-recordings-385)): yt-dlp, `bestvideo+bestaudio/best`. Every
+     connection it opens goes through the SOCKS destination guard.
    - **Anything else:** plain HTTP behind the destination guard, each redirect hop checked, paced
      and held. A page (`text/html`) is refused `unsupported_source`.
    - **Google Drive:** refused `alias_unknown` until a `gdrive-<role>` source alias exists
@@ -174,8 +191,8 @@ command (#371, below). With N > 1:
   no fact, and the next boot or the reclaim resumes it.
 - **MAY** set `keep_originals` on any command once it has co-core 0.54.12. It **MUST** read what
   was kept from each output's `kept_uri`, not from `worker ready`.
-- **SHOULD** issue YouTube first: a channel can remove a video, while TVW can be fetched again from
-  Invintus (archiver#410 §8).
+- **MUST NOT** issue a YouTube URL while this host is refused. Issue
+  [an uploaded copy](#youtube-recordings-385).
 - **SHOULD NOT** ask for `audio_rendition` from YouTube or plain HTTP. It is `not_applicable`
   (`no_rendition`) there.
 
@@ -187,8 +204,7 @@ origin's tolerance is one number. yt-dlp's requests are its own and aren't. **In
 and serves one download at a time per host, as `co-replicator/1.0`. **The first 429 or 503 from an Invintus host, or a 403 from its API,
 holds that host.** The command closes `origin_refused`. Every later command for that host
 is refused `origin_refused` before any request, as fetch and capture are (#390), until an operator removes the hold file
-`REPLICATOR_MEDIA_HOLDS_DIR/<host>` (`rm`). The file names the URL, the status and the time, and
-it survives a restart. Details: [POLITENESS.md](../POLITENESS.md#held-hosts-362-390).
+`REPLICATOR_MEDIA_HOLDS_DIR/<host>` (`rm`). Details: [POLITENESS.md](../POLITENESS.md#held-hosts-362-390).
 **YouTube is held the same way** (#384), under one key, `www.youtube.com`, when a yt-dlp run
 reports a bot challenge (`not a bot`), a captcha, `rate-limited by YouTube`, or any HTTP 429.
 An age prompt, a removed video and a 403 are about one video and hold nothing. Any other HTTP
@@ -261,11 +277,9 @@ and Dependabot proposes the bumps.
 handler cancels the work, kills its subprocess group and leaves the entry pending, its scratch
 directory kept. At boot the media loop reads its own pending entries (`XREADGROUP … <id>`, one
 pass) before any new command, so the stopped command comes back at once rather than after the
-reclaim idle. That read counts as a delivery: it advances `times_delivered` (valkey 7.2.14), as a
-reclaim does. The next delivery re-hashes a finished file instead of fetching it, continues a
-partial, and resumes an upload's session:
-
-How each kind resumes: [the reference](content-media-issuer-reference.md#how-a-delivery-resumes-371).
+reclaim idle. The next delivery re-hashes a finished file instead of fetching it, continues a
+partial, and resumes an upload's session. Each kind:
+[the reference](content-media-issuer-reference.md#how-a-delivery-resumes-371).
 
 A transient failure with no stop deletes the directory, as does a published fact: its reclaim is
 hours away, and kept scratch would sit beside new commands. A stop's worst case for one entry

@@ -59,7 +59,8 @@ rewrite token isn't persisted.
 ## How a delivery resumes (#371)
 
 The contract's stop paragraph says a stopped command is redelivered at the next boot, which
-re-hashes a finished file, continues a partial and resumes an upload's session. Each kind:
+re-hashes a finished file, continues a partial and resumes an upload's session. The boot read
+counts as a delivery: it advances `times_delivered` (valkey 7.2.14), as a reclaim does. Each kind:
 
 - **HTTP and Invintus** continue with `Range` and `If-Range`, appending only to a `206` that starts
   at the kept size, of the recorded total, under the same strong `ETag` (else `Last-Modified`).
