@@ -243,8 +243,10 @@ there [escalates](#escalation-on-429-and-503) and retries. All read one `HoldBoo
 
 What the check misses, all accepted in #390:
 
-- a redirect that lands on a held host: like pacing, it's keyed on the host asked for;
-- a page's subresources, such as an embedded YouTube or Invintus player;
+- on fetch and capture, a redirect that lands on a held host: like pacing, it's keyed on the host
+  asked for. Media checks each hop;
+- on browser fetch and capture, a page's subresources, such as an embedded YouTube or Invintus
+  player;
 - YouTube's other names: `youtube.com`, `m.youtube.com`, `youtu.be` and `www.` forms share the key
   `www.youtube.com`; `music.youtube.com`, `youtube-nocookie.com` and `i.ytimg.com` don't;
 - a hold file made by hand under any other name than the key: `youtu.be` is never read;
