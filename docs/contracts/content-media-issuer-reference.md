@@ -6,9 +6,10 @@ Replicator's behaviour exactly as the contract does.
 
 **What is here rather than there.** The contract carries what an issuer builds against: the
 fields, the limits, the obligations and the `reason` registry. This file carries what the
-operator sizes and debugs against: the measurements behind the limits, and how a stopped
-delivery resumes. That keeps the contract short enough to read start to finish, the shape the
-`content.fetch` and `content.replicate` contracts already have.
+operator runs, sizes and debugs against: the measurements behind the limits, what more than one
+command at a time needs, how a stopped delivery resumes, and the Gate B import. That keeps the
+contract short enough to read start to finish, the shape the `content.fetch` and
+`content.replicate` contracts already have.
 
 ## The deadline and the ceiling
 
@@ -22,6 +23,18 @@ command's time. The ceiling is sized against the disk too:
 co-replicator's root is 60 GiB (#372), with df's total at 60.46 GB and 33.1 GB under the 84%
 alarm, measured 2026-12-20. A remux holds the parts and the result at once. Boot's clamp fits
 N=2 at 12 GiB, with 4.4 GB of slack.
+
+## More than one command at a time (#370)
+
+With `REPLICATOR_MEDIA_CONCURRENCY` above 1:
+
+- **The boot clamp sizes each loop for TVW** (1.07×). A YouTube `full` holds audio, video and
+  the remux at once, about 2× the largest file. A remux short of room retries on the reclaim,
+  4 h 10 m after its delivery, and fetches its files again.
+- **Room is claimed, not only checked:** each download claims what it has yet to write, each
+  encode its estimate. A file of unannounced size claims nothing, as at N=1.
+- **Lowering N strands nothing permanently.** A dropped consumer's entries wait out one reclaim
+  idle, and its kept scratch the boot reap. Nothing calls `XGROUP DELCONSUMER`.
 
 ## The kept-original copy (#388)
 
@@ -61,3 +74,19 @@ re-hashes a finished file, continues a partial and resumes an upload's session. 
 - **Uploads** keep the resumable session URI in the command's directory, 0600 in a 0700
   directory, deleted when final and never logged. It is bound to the file's md5.
 - **The sha256 is always of the whole file**, re-read, never carried from a partial run.
+
+## Importing the Gate B cache (#362)
+
+The import reads the whole staged cache (about 7 GB) on the worker's identity, streamed and never
+written to disk. A listing that misses the counts exits 1 before anything is hashed:
+
+```bash
+cd /srv/replicator/live && sudo -u replicator env \
+  GOOGLE_APPLICATION_CREDENTIALS=/etc/replicator/co-gcs-replicator-writer.json \
+  .venv/bin/python -m scripts.import_gate_b \
+  --out /var/lib/replicator/media-seed.json \
+  --expect-entries 784 --expect-files 1838 --expect-bytes 7051734443
+```
+
+Then set `REPLICATOR_MEDIA_SEED_INDEX_FILE=/var/lib/replicator/media-seed.json` and restart. The
+report gives `indexed`, `duplicates`, `conflicts`, `refused` and `by_host`.

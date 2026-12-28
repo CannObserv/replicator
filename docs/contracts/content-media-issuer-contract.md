@@ -157,17 +157,11 @@ command (#371, below). With N > 1:
 
 - **TVW still drains one download at a time:** one per Invintus host, across commands, waited for
   inside the waiting command's own deadline. YouTube and plain HTTP take all N.
-- **The boot clamp sizes each loop for TVW** (1.07×). A YouTube `full` holds audio, video and
-  the remux at once, about 2× the largest file. A remux short of room retries on the reclaim,
-  4 h 10 m after its delivery, and fetches its files again.
-- **Room is claimed, not only checked:** each download claims what it has yet to write, each
-  encode its estimate. A file of unannounced size claims nothing, as at N=1.
+- **Scratch room, and lowering N:** [the reference](content-media-issuer-reference.md#more-than-one-command-at-a-time-370).
 - **The deadline's egress is shared.** N downloads split one link, so `deadline_exceeded` rises if
   the deadline was sized for one.
 - **The undelivered-age bound doesn't grow.** Each loop holds its own read of the stream back by
   at most one reclaim, and a new entry goes to the first free loop: still two handler durations.
-- **Lowering N strands nothing permanently.** A dropped consumer's entries wait out one reclaim
-  idle, and its kept scratch the boot reap. Nothing calls `XGROUP DELCONSUMER`.
 
 ## What the issuer must do
 
@@ -238,20 +232,7 @@ md5 and confirms it is Ogg Opus. After a fetch whose audio source has a recorded
 `raw_bytes`, the worker re-reads the copy's md5 and copies it server-side to
 `blobs/<sha256>.bin`. A missing or changed copy is encoded instead, so the index costs time, never
 a wrong byte. **Running the import, and removing `staging/` afterwards, are operator acts on #362.**
-
-The import reads the whole staged cache (about 7 GB) on the worker's identity, streamed and never
-written to disk. A listing that misses the counts exits 1 before anything is hashed:
-
-```bash
-cd /srv/replicator/live && sudo -u replicator env \
-  GOOGLE_APPLICATION_CREDENTIALS=/etc/replicator/co-gcs-replicator-writer.json \
-  .venv/bin/python -m scripts.import_gate_b \
-  --out /var/lib/replicator/media-seed.json \
-  --expect-entries 784 --expect-files 1838 --expect-bytes 7051734443
-```
-
-Then set `REPLICATOR_MEDIA_SEED_INDEX_FILE=/var/lib/replicator/media-seed.json` and restart. The
-report gives `indexed`, `duplicates`, `conflicts`, `refused` and `by_host`.
+The command: [the reference](content-media-issuer-reference.md#importing-the-gate-b-cache-362).
 
 ## Enabling it on a host
 
