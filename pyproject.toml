@@ -1083,7 +1083,7 @@ dev = [
     # release binary against a sha256 the sdist carries (#365, docs/DEPENDENCIES.md).
     "actionlint-py>=1.7.12,<1.8",
     "anyio>=4.16.0,<5",
-    "fakeredis>=2.41.0,<3",
+    "fakeredis>=2.42.0,<3",
     "httpx>=0.29.0,<1",
     "pre-commit>=4.7.0,<5",
     "pytest>=9.2.0,<10",
