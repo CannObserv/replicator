@@ -24,6 +24,7 @@ from src.worker.fetch_wiring import (
     open_fetch_clients,
     sweeper_tasks,
 )
+from src.worker.holds import HoldBook
 from src.worker.loop import FETCH_SPEC
 from src.worker.pacing import HostPacer
 from src.worker.tls import ChainCompleter, verify_context
@@ -36,6 +37,7 @@ def _shared(settings, fake_redis, *, store=None, ceiling_bytes=None) -> Shared:
         client=fake_redis,
         stop=asyncio.Event(),
         pacer=HostPacer(settings.min_host_interval_seconds),
+        holds=HoldBook(settings.media_holds_dir),
         aliases=AliasTable(bindings={}),
         store=object() if store is None else store,
         permanent_stores=(),

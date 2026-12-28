@@ -32,10 +32,17 @@ from collections.abc import Callable
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
+from src.worker.holds import is_invintus
+
 # How a host's interval is looked up. ``None`` means "no explicit policy" — an
 # unknown host and a revoked one are the same answer here on purpose, since the
 # fallback rule the charter fixes is the same for both.
 HostPolicy = Callable[[str], float | None]
+
+# The least spacing between two requests to one Invintus host, whatever is published
+# (archiver#410 §7). The operator's rule, so a constant, and here rather than in the media
+# fetcher so it binds fetch and capture too (#390). A floor: a slower policy still applies.
+INVINTUS_INTERVAL_SECONDS = 1.0
 
 # When to prune. Each entry is a hostname and a small tuple; the bound is not
 # about memory pressure at this size but about the shape — an unbounded map that
@@ -155,9 +162,13 @@ class HostPacer:
         above this and nothing can lower it below (#25). Resolved on every read
         rather than cached with the entry, so a republished policy takes effect on
         the next command instead of on the next 429.
+
+        **An Invintus host never goes below** :data:`INVINTUS_INTERVAL_SECONDS`, the one
+        floor a published number can't lower (#390).
         """
-        interval = self._policy(host)
-        return self._default if interval is None else interval
+        published = self._policy(host)
+        interval = self._default if published is None else published
+        return max(interval, INVINTUS_INTERVAL_SECONDS) if is_invintus(host) else interval
 
     def _live_escalation(self, state: _HostState, now: float) -> float:
         """The escalation still in force for this entry, or ``0.0`` (#25).

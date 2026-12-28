@@ -22,9 +22,9 @@ byte path raises, so a raise site still says which handler is speaking.
 
 **Three fates since #17.** Retry, dead-letter, and *complete without bytes* —
 ``CompletedWithoutBlobError``, which publishes a fact and acks and reaches no
-DLQ. It is a sibling of the other two rather than a leaf of either, because the
-hierarchy is what selects the fate: subclassing ``PermanentError`` would put it
-straight back on the dead-letter path.
+DLQ: a 304, and since #390 a request to a held host. It is a sibling of the other
+two rather than a leaf of either, because the hierarchy is what selects the fate:
+subclassing ``PermanentError`` would put it straight back on the dead-letter path.
 """
 
 from enum import StrEnum
@@ -140,6 +140,16 @@ class FailureReason(StrEnum):
     docstring: wherever conditional GET is in use this dominates the stream, so
     ``fetch_failed`` volume stops being a failure signal. ``fetch_failed where
     reason != "not_modified"`` is the one to count.
+    """
+
+    ORIGIN_REFUSED = "origin_refused"
+    """The host is held, so nothing was sent (#390).
+
+    Media holds an origin that refused it (#362, #384), and only an operator clears a
+    hold. Terminal because of that: parked, the command could wait for ever. Media's
+    token, since the event and the remedy are the same. No ``status_code``: this
+    command got no answer. Closed with **no DLQ entry**, as a 304 is: the hold is what
+    an operator acts on, and it was logged when it was set.
     """
 
     NOT_FETCHABLE = "not_fetchable"
@@ -313,6 +323,9 @@ class CaptureReason(StrEnum):
     TOO_LARGE = "too_large"
     """The image is taller or wider than a capture may be, or over the blob ceiling."""
 
+    ORIGIN_REFUSED = "origin_refused"
+    """The host is held, so nothing was rendered (#390). As fetch's, no DLQ entry included."""
+
 
 class MediaReason(StrEnum):
     """The ``reason`` token on ``media_failed``, or on one output of either fact (#362).
@@ -427,9 +440,12 @@ class CompletedWithoutBlobError(HandlerError):
     is structural, exactly as the other two are.
 
     Named in the loop's vocabulary rather than HTTP's: the token is the issuer's
-    word, the exception type is the loop's. A 304 is the only condition raising
-    this today, and the name leaves room for the next body-less-but-fine outcome
-    without a second one-off type.
+    word, the exception type is the loop's.
+
+    Two conditions raise it: a 304, and a request to a held host (#390). The second is
+    a failure, and shares the fate rather than the good news: the command is settled,
+    nothing was fetched, and a dead-letter entry would tell an operator nothing the
+    hold hasn't. It serves fetch and capture alike, because ``reason`` is a ``str``.
 
     ``reason`` is required and typed ``str`` for ``PermanentError``'s reasons: a
     default would relabel a specific outcome as a generic one on the wire, and

@@ -100,7 +100,7 @@ def build_capture(
 ) -> LoopSpec | None:
     """The capture loop, when the group is on and the browser started; ``None`` when off.
 
-    Fetch's pacer, usage and ceiling: a capture is an origin request on the same disk.
+    Fetch's pacer, holds, usage and ceiling: a capture is an origin request on the same disk.
     **Not fetch's store** (#189): ``store`` gives the captures temp tier, so every
     capture byte lands in the captures bucket, or the local captures root. Called only
     when the loop is built, as it always was. Without a browser
@@ -122,6 +122,7 @@ def build_capture(
                     store=store(),
                     settings=settings,
                     pacer=shared.pacer,
+                    holds=shared.holds,
                     usage=shared.usage,
                     ceiling_bytes=shared.ceiling_bytes,
                     complete=build_captured_publisher(client=client),

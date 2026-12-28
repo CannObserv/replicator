@@ -49,6 +49,7 @@ from src.worker.capture_wiring import build_capture, capture_consumer, prepare_b
 from src.worker.checkout import checkout_refusal
 from src.worker.credentials import load_fetch_credentials
 from src.worker.fetch_wiring import build_fetch, fetch_consumer, open_fetch_clients, sweeper_tasks
+from src.worker.holds import HoldBook
 from src.worker.loop import (
     retry_at_boot,
     run_loop,
@@ -877,6 +878,8 @@ async def run(
             client=client,
             stop=stop,
             pacer=pacer,
+            # Built with media off too: fetch and capture obey a hold regardless (#390).
+            holds=HoldBook(settings.media_holds_dir),
             aliases=aliases,
             store=store,
             permanent_stores=permanent_stores,

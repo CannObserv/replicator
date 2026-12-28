@@ -245,7 +245,7 @@ def anyio_backend():
 
 
 @pytest.fixture(autouse=True)
-def _no_production_destination(request, monkeypatch):
+def _no_production_destination(request, monkeypatch, tmp_path):
     """Production is unreachable from every test, and reachable from none by default.
 
     Two halves, because the two failure modes are different. The environment
@@ -280,6 +280,9 @@ def _no_production_destination(request, monkeypatch):
     """
     for name in PRODUCTION_ENV:
         monkeypatch.delenv(name, raising=False)
+    # The default is the production directory, and since #390 every fetch reads it: a test
+    # on the worker's host would obey whatever hold is live there. A path nothing creates.
+    monkeypatch.setenv("REPLICATOR_MEDIA_HOLDS_DIR", str(tmp_path / "no-holds"))
 
     marked = request.node.get_closest_marker("gcs") is not None
     expected_driver = expected_store = None

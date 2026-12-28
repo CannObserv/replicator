@@ -78,7 +78,7 @@ A reader who only skims the easy case below learns the pattern and misses the ru
 Test 2 holds only while the fetcher is **one worker process.** The state it coordinates on is
 local to that process or this host:
 - a host's interval and its 429/503 escalation are in `HostPacer`'s memory;
-- media holds are files under `REPLICATOR_MEDIA_HOLDS_DIR`;
+- holds are files under `REPLICATOR_MEDIA_HOLDS_DIR`;
 - the Invintus download slot is a semaphore in `MediaFetcher`.
 
 A second worker, on this host or another, would join the same groups and compete for the same
@@ -215,6 +215,9 @@ replay cannot tell a consumer whether the set it received is whole.
 with a policy is still paced by it. The alternative would let a local env var veto a value the
 issuer published, inverting the ownership split this document settles. An operator wanting no
 politeness at all says so per host, through the producer that owns the numbers.
+
+**A floor the operator fixed in code may raise a published number, never lower it (#390).** Invintus
+is the only one, at 1 s: its refusal would stop every TVW recording.
 
 Consistent with the charter on both halves: enforcement is mechanism (test 2 — nobody but the
 fetcher sees a host's tolerance across commands), and a fallback number is not policy in the sense

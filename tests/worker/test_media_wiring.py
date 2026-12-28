@@ -19,6 +19,7 @@ import src.worker.media_wiring
 from src.core.config import get_settings
 from src.storage.sweeper import BlobUsage
 from src.worker.aliases import AliasTable
+from src.worker.holds import HoldBook
 from src.worker.loop import MEDIA_SPEC
 from src.worker.media import STARTED_MARKER
 from src.worker.media_wiring import (
@@ -73,6 +74,7 @@ def _shared(settings, fake_redis) -> Shared:
         client=fake_redis,
         stop=asyncio.Event(),
         pacer=HostPacer(settings.min_host_interval_seconds),
+        holds=HoldBook(settings.media_holds_dir),
         aliases=AliasTable(bindings={}),
         store=object(),
         permanent_stores=(FakeStore(),),

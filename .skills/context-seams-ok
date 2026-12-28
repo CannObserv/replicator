@@ -677,7 +677,7 @@ docs/reference/tailscale.md :: The daily inventory report (#267)
 # Provenance headings (2026-12-20): the convention judged above, unstamped because the
 # class is standing — it recurs on every sweep, so a run stamp would retire the ack at merge.
 docs/DEPLOYMENT.md :: Media's tools and stop (#362)
-docs/POLITENESS.md :: Media holds (#362)
+docs/POLITENESS.md :: Held hosts (#362, #390)
 docs/STORAGE.md :: Media's bytes (#362)
 docs/TESTING.md :: Testing media (#362)
 docs/contracts/replicator-boundaries.md :: Test 2 assumes one worker (#390, 2026-12-20)

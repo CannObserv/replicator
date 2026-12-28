@@ -15,15 +15,15 @@ import httpx
 import pytest
 
 from src.core.errors import MediaReason, PermanentMediaError, TransientMediaError
-from src.worker import media_fetch
+from src.worker import media_fetch, pacing
 from src.worker.egress import DestinationGuard, GuardedTransport, blocked_networks
+from src.worker.holds import HoldBook
 from src.worker.media_fetch import (
     INVINTUS_API_URL,
     INVINTUS_EMBEDDER_KEY,
     INVINTUS_SEARCH_URL,
     USER_AGENT,
     FileFailed,
-    HoldBook,
     MediaFetcher,
     hash_of_thumbnail,
     part_of,
@@ -31,6 +31,7 @@ from src.worker.media_fetch import (
 )
 from src.worker.media_plan import Invintus
 from src.worker.pacing import HostPacer
+from tests.worker.conftest import Clock
 
 PUBLIC = "93.184.216.34"
 
@@ -47,13 +48,16 @@ def _fetcher(
     )
     client = httpx.AsyncClient(transport=transport, follow_redirects=False)
     recorded = sleeps if sleeps is not None else []
+    # The pacer's clock moves by what the fetcher sleeps, so a wait slept is a wait spent.
+    clock = Clock()
 
     async def sleep(seconds):
         recorded.append(seconds)
+        clock.advance(seconds)
 
     return MediaFetcher(
         client=client,
-        pacer=pacer or HostPacer(0.0),
+        pacer=pacer or HostPacer(0.0, clock=clock),
         holds=HoldBook(tmp_path / "holds"),
         guard=DestinationGuard(blocked=blocked_networks(None), resolve=resolve),
         max_bytes=max_bytes,
@@ -68,32 +72,6 @@ def _failed(exc_info):
     error = exc_info.value
     assert isinstance(error, FileFailed)
     return error
-
-
-# The hold book.
-
-
-def test_a_hold_outlives_the_book_that_wrote_it(tmp_path):
-    HoldBook(tmp_path).hold("api.v3.invintus.com", status=429, detail="first refusal")
-
-    held = HoldBook(tmp_path).held("api.v3.invintus.com")
-
-    assert held is not None
-    assert held.status == 429
-    assert "first refusal" in held.detail
-
-
-def test_an_operator_clears_a_hold_by_removing_its_file(tmp_path):
-    book = HoldBook(tmp_path)
-    book.hold("m-download.invintus.com", status=503, detail="x")
-
-    (tmp_path / "m-download.invintus.com").unlink()
-
-    assert book.held("m-download.invintus.com") is None
-
-
-def test_a_host_never_held_is_not_held(tmp_path):
-    assert HoldBook(tmp_path / "missing").held("example.org") is None
 
 
 # Downloads.
@@ -297,6 +275,17 @@ def test_a_hold_with_no_status_is_refused_by_its_detail(tmp_path):
     assert "HTTP ?" not in str(caught.value)
     assert _failed(caught).reason == MediaReason.ORIGIN_REFUSED
     assert _failed(caught).status_code is None
+
+
+async def test_a_hold_that_cannot_be_read_is_transient_and_sends_nothing(tmp_path):
+    """As on fetch and capture (#390): raw, the error would dead-letter the recording."""
+    (tmp_path / "holds").write_text("")
+
+    def handler(request):
+        raise AssertionError("an unreadable hold must not read as permission to ask")
+
+    with pytest.raises(TransientMediaError, match="can't read the hold for example.org"):
+        await _fetcher(tmp_path, handler).download("https://example.org/a", tmp_path / "a")
 
 
 async def test_a_redirect_into_a_held_host_is_refused_before_the_hop(tmp_path):
@@ -1331,7 +1320,7 @@ _SLACK = 0.02
 
 async def test_concurrent_invintus_lookups_keep_the_one_second_floor(tmp_path, monkeypatch):
     """Finding 1: two commands that wait together must not send together."""
-    monkeypatch.setattr(media_fetch, "INVINTUS_INTERVAL_SECONDS", 0.1)
+    monkeypatch.setattr(pacing, "INVINTUS_INTERVAL_SECONDS", 0.1)
     sent = []
 
     def handler(request):
@@ -1395,7 +1384,7 @@ async def _until(condition):
 
 async def test_one_invintus_download_at_a_time_per_host(tmp_path, monkeypatch):
     """Finding 2: N long connections to m-download are not what archiver#410 agreed."""
-    monkeypatch.setattr(media_fetch, "INVINTUS_INTERVAL_SECONDS", 0.0)
+    monkeypatch.setattr(pacing, "INVINTUS_INTERVAL_SECONDS", 0.0)
     origin = _Held()
     fetcher = _concurrent_fetcher(tmp_path, origin)
     first = asyncio.ensure_future(
@@ -1434,7 +1423,7 @@ async def test_other_hosts_download_concurrently(tmp_path):
 
 async def test_a_hold_one_command_sets_refuses_the_other_s_next_request(tmp_path, monkeypatch):
     """Finding 2: the queued download asks nothing of a host the first one held."""
-    monkeypatch.setattr(media_fetch, "INVINTUS_INTERVAL_SECONDS", 0.0)
+    monkeypatch.setattr(pacing, "INVINTUS_INTERVAL_SECONDS", 0.0)
     asked = []
 
     async def handler(request):
@@ -1517,7 +1506,7 @@ def test_room_is_held_until_released(tmp_path, monkeypatch):
 
 async def test_a_hold_set_while_a_request_waits_its_pace_refuses_it(tmp_path, monkeypatch):
     """CR 1: lookups aren't capped, so the second waits its 1 s slot while the first is held."""
-    monkeypatch.setattr(media_fetch, "INVINTUS_INTERVAL_SECONDS", 0.1)
+    monkeypatch.setattr(pacing, "INVINTUS_INTERVAL_SECONDS", 0.1)
     asked = []
 
     async def handler(request):
@@ -1539,7 +1528,7 @@ async def test_a_hold_set_while_a_request_waits_its_pace_refuses_it(tmp_path, mo
 
 async def test_a_kept_whole_file_is_reused_without_waiting_for_the_slot(tmp_path, monkeypatch):
     """CR 7: re-hashing what a stop kept opens no connection, so it takes no Invintus slot."""
-    monkeypatch.setattr(media_fetch, "INVINTUS_INTERVAL_SECONDS", 0.0)
+    monkeypatch.setattr(pacing, "INVINTUS_INTERVAL_SECONDS", 0.0)
     kept_url = "https://m-download.invintus.com/1/kept.mp3"
     whole = _concurrent_fetcher(tmp_path, lambda r: httpx.Response(200, content=BODY))
     first = await whole.download(kept_url, tmp_path / "kept")

@@ -4,7 +4,8 @@ Fills the seam ``src.worker.loop`` dispatches to. The loop owns a message's fate
 this module's only vocabulary for influencing it is raising —
 ``PermanentFetchError`` to dead-letter now, ``TransientFetchError`` to leave the
 message pending for the next reclaim, and since #17
-``CompletedWithoutBlobError`` to close the command with a fact and no DLQ entry.
+``CompletedWithoutBlobError`` to close the command with a fact and no DLQ entry: a 304,
+or a held host (#390).
 """
 
 import asyncio
@@ -14,6 +15,7 @@ from collections.abc import Awaitable
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from typing import NamedTuple, Protocol
+from urllib.parse import urlsplit
 
 import httpx
 from co_core.effects.bus import BusPublish
@@ -54,6 +56,7 @@ from src.worker.headers import (
     REFUSED_HEADER_PREFIX,
     REFUSED_HEADERS,
 )
+from src.worker.holds import HoldBook
 from src.worker.loop import Handler, park
 from src.worker.pacing import HostPacer, HostPolicy
 from src.worker.tls import CHAIN_CODES
@@ -193,6 +196,7 @@ def build_handler(
     ceiling_bytes: int | None = _CEILING_FROM_SETTINGS,
     policy: HostPolicy | None = None,
     pacer: HostPacer | None = None,
+    holds: HoldBook | None = None,
     park_above_seconds: float | None = None,
     stop: asyncio.Event | None = None,
     blobs_topic: str = streams.CONTENT_BLOBS,
@@ -230,6 +234,10 @@ def build_handler(
     ``pacer`` is injected: a caller supplying its own pacer has already decided
     what that pacer consults.
 
+    ``holds`` is the held hosts (#390), whose commands are refused before any request.
+    Built from ``settings`` when not injected, for ``pacer``'s reason: unwired, it would
+    fail open. A book is only a directory, so a second one reads the same holds.
+
     ``park_above_seconds`` is where a pacing wait stops being slept through and
     starts parking the message. Defaults to the poll window — a wait no longer
     than one blocking read adds nothing to the shutdown latency the unit's
@@ -266,6 +274,7 @@ def build_handler(
     pacer = (
         pacer if pacer is not None else HostPacer(settings.min_host_interval_seconds, policy=policy)
     )
+    holds = holds if holds is not None else HoldBook(settings.media_holds_dir)
     if park_above_seconds is None:
         park_above_seconds = settings.read_block_ms / 1000
     stop = stop if stop is not None else asyncio.Event()
@@ -288,7 +297,14 @@ def build_handler(
         # origin never benefits from. The cost of that ordering is that the tree
         # can cross the ceiling *during* a wait — bounded by park_above_seconds,
         # and the ceiling is an inter-sweep estimate either way (CR #9).
-        paced_seconds = await pace(pacer, command, stop=stop, park_above_seconds=park_above_seconds)
+        paced_seconds = await pace(
+            pacer,
+            command,
+            holds=holds,
+            held_reason=FailureReason.ORIGIN_REFUSED,
+            stop=stop,
+            park_above_seconds=park_above_seconds,
+        )
         result = await _fetch(
             selected,
             command,
@@ -992,14 +1008,59 @@ async def _fetch(
         ) from exc
 
 
+def _refuse_if_held(holds: HoldBook, command: Paced, reason: str) -> None:
+    """Close the command if its host is held, before anything is sent (#390).
+
+    ``reason`` is the calling stream's own ``origin_refused``: ``pace`` serves fetch and
+    capture, whose vocabularies are separate enums.
+
+    A hold that can't be read parks the command. Reading it as "not held" could ask an
+    origin that has refused us. Left unclassified, one bad mode on the holds directory
+    would dead-letter every fetch at the delivery ceiling.
+    """
+    try:
+        host = urlsplit(command.url).hostname
+    except ValueError:
+        return  # unfetchable, which the driver says better
+    if host is None:
+        return
+    try:
+        held = holds.held(host)
+    except OSError as exc:
+        raise TransientFetchError(
+            f"{command.url}: can't read the hold for {host}, so can't say it isn't held: {exc}"
+        ) from exc
+    if held is None:
+        return
+    # The only operator-facing record of this command: the close leaves no DLQ entry.
+    logger.warning(
+        "refused a command for a held host; nothing was sent",
+        extra={
+            "command_id": command.command_id,
+            "url": command.url,
+            "host": held.host,
+            "held_since": held.held_at,
+            "hold_status": held.status,
+            "hold_file": str(holds.file_for(host)),
+        },
+    )
+    raise CompletedWithoutBlobError(f"{command.url}: {held.refusal}", reason=reason)
+
+
 async def pace(
     pacer: HostPacer,
     command: Paced,
     *,
+    holds: HoldBook,
+    held_reason: str,
     stop: asyncio.Event,
     park_above_seconds: float,
 ) -> float:
-    """Give the origin its space before asking it for anything (#12).
+    """Refuse a held host (#390), else give the origin its space before asking it (#12).
+
+    The hold is checked before any wait, so a held host is refused now rather than parked
+    behind its own escalation, and again after the last one, because another command may
+    have held the host meanwhile.
 
     Returns the seconds actually waited, for the success line to report.
 
@@ -1024,6 +1085,7 @@ async def pace(
     burning its delivery ceiling on politeness would dead-letter perfectly good
     work.
     """
+    _refuse_if_held(holds, command, held_reason)
     # A loop, not one check (#138 CR 14): fetch and capture share this pacer, so
     # whoever wakes second finds the host freshly stamped and waits again. The
     # read and the record have no await between them, which is what makes the
@@ -1060,6 +1122,9 @@ async def pace(
                 f"worker began stopping"
             )
         waited += wait
+    # No await between this and the record, as between the last read and it.
+    if waited:
+        _refuse_if_held(holds, command, held_reason)
     pacer.record(command.url)
     return waited
 

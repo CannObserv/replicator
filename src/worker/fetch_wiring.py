@@ -170,6 +170,8 @@ def build_fetch(
             # behind it: two maps would both be individually correct and
             # the policies would never reach the pacer.
             pacer=shared.pacer,
+            # The same held hosts capture and media obey (#390), media on or off.
+            holds=shared.holds,
             # The same stop event the loop and the sweeper ride, so a
             # handler waiting out a politeness window does not hold a
             # SIGTERM for it (#12).

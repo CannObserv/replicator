@@ -22,6 +22,7 @@ from co_core.pure.models.changes import ContentMediaCommand, MediaDestination
 from src.core.errors import MediaReason, PermanentMediaError, TransientMediaError
 from src.worker.aliases import AliasBinding, AliasTable
 from src.worker.egress import DestinationGuard, GuardedTransport, blocked_networks
+from src.worker.holds import HoldBook
 from src.worker.media import (
     CANCEL_GRACE_SECONDS,
     STARTED_MARKER,
@@ -31,11 +32,12 @@ from src.worker.media import (
     Tools,
     build_media_handler,
 )
-from src.worker.media_fetch import FileFailed, HoldBook, MediaFetcher
+from src.worker.media_fetch import FileFailed, MediaFetcher
 from src.worker.media_store import SeedIndex, Written
 from src.worker.media_tools import Probe, ToolError
 from src.worker.pacing import HostPacer
 from src.worker.replicate import GCS_OPTIONS
+from tests.worker.conftest import Clock
 
 ANALYSIS = "analysis-audio/1"
 MP3 = b"ID3-mp3-bytes"
@@ -287,12 +289,14 @@ class Harness:
             )
         )
 
+        clock = Clock()
+
         async def no_sleep(seconds):
-            return None
+            clock.advance(seconds)  # slept on the pacer's clock, not the wall's
 
         fetcher = MediaFetcher(
             client=client,
-            pacer=HostPacer(0.0),
+            pacer=HostPacer(0.0, clock=clock),
             holds=HoldBook(self.holds),
             guard=guard,
             max_bytes=max_bytes,

@@ -93,13 +93,9 @@ are the whole value of the six:
   no gain.
 
 > **These are per-*occasion* values, and since cannobserv#300 the fact is keyed per occasion too.**
-> They describe the fetch that produced this fact, not the bytes. Through 0.7.7 the envelope key was
-> the bare `content_fingerprint`, so two commands returning identical bytes collapsed to one fact and
-> its `final_url` / `etag` / `last_modified` / `fetched_at` were the *first* emission's — a consumer
-> replayed a stale `If-None-Match` for as long as that content stayed unchanged. **That caveat is
-> dissolved**: every fetch now emits its own fact carrying its own validators. Recorded because a
-> consumer written against 0.7.x may still carry a workaround for it. MUST-5 is unaffected — deduping
-> an inbox on the fingerprint is still wrong, and still loses a correlation.
+> They describe the fetch that produced this fact, not the bytes, and every fetch emits its own.
+> MUST-5 is unaffected — deduping an inbox on the fingerprint is still wrong, and still loses a
+> correlation.
 
 > **The seam is complete on both sides — which moves the question to your side.** Since #11 an
 > `If-None-Match` you send reaches the origin, and since **#17** a matching validator earns
@@ -127,11 +123,11 @@ are the whole value of the six:
 | `info_source_id` | `str` | **Required.** Echoed verbatim, exactly as on the success fact |
 | `reason` | `str` | Stable token; see below. **Treat an unknown value as opaque** |
 | `terminal` | `bool` | `True` = the command is closed, no blob will ever arrive. **Branch on this first** |
-| `status_code` | `int \| None` | Set for `http_status` and `not_modified`; absent otherwise |
+| `status_code` | `int \| None` | Set for `http_status` and `not_modified`; absent otherwise, `origin_refused` included: nothing was sent |
 | `attempts` | `int \| None` | Set only where the attempt count is *why* the command closed |
 | `detail` | `str \| None` | Free text for the journal. **Never branch on it**, and never show it to an end user — on `handler_error` it is an unanticipated exception's text, so unbounded |
 
-The tokens emitted today are `http_status`, `not_modified`, `not_fetchable`, `too_large`,
+The tokens emitted today are `http_status`, `not_modified`, `origin_refused`, `not_fetchable`, `too_large`,
 `destination_refused`, `credential_unknown`, `credential_refused`, `unsupported_schema_version`, `invalid_request_options`, `wait_timeout` and `handler_error` —
 one per row of the [failure taxonomy](#failure-taxonomy-what-happens-and-what-the-issuer-sees)
 below, which states each one's condition. Why the list is additive, why `wrong_payload_type` never
@@ -150,6 +146,7 @@ appears and why every one is `terminal=True`: [Reading the failure fact](#readin
 | Malformed frame (fails `from_wire`; includes a naive `occurred_at`, and any 0.7.x command with no `info_source_id`) | `content.fetch.dlq` — the raw frame, or provenance alone if its entry was trimmed | **nothing** — no payload at all |
 | HTTP 4xx — **412 included**, since a failed precondition on a GET is the issuer's error | fact, then `content.fetch.dlq` | `fetch_failed` · `http_status` (+ `status_code`) |
 | HTTP 304 Not Modified — a conditional GET that **succeeded** (#17) | fact, ack, and **no DLQ entry**; the dedupe key is written | `fetch_failed` · `not_modified` (+ `status_code=304`) |
+| The URL's host is **held**: it refused this host before, and no operator has cleared it yet ([#390](../POLITENESS.md#held-hosts-362-390)) | fact, ack, and **no DLQ entry**, **before any request**; the dedupe key is written | `fetch_failed` · `origin_refused` |
 | URL not fetchable (bad scheme / invalid URL; under `browser`, a download or non-HTML document) | fact, then `content.fetch.dlq` | `fetch_failed` · `not_fetchable` |
 | Body over `REPLICATOR_MAX_BLOB_BYTES` (default 64 MiB) | fact, then `content.fetch.dlq` — since #104 **Replicator stops reading at the ceiling**, or before any byte when `Content-Length` declares more | `fetch_failed` · `too_large` |
 | Unsendable `headers` / `timeout_seconds` / `render` / `wait` | fact, then `content.fetch.dlq`, **before the fetch**, bar a `wait` selector the browser rejects (#285) | `fetch_failed` · `invalid_request_options` |
@@ -164,13 +161,18 @@ appears and why every one is `terminal=True`: [Reading the failure fact](#readin
 
 Every `fetch_failed` row carries `terminal=True` — the command is closed and no blob will arrive.
 
-**One row behaves unlike every other, and it is #17's.** The 304 row is the only one where
-`terminal=True` is *good news*: no blob is coming because none is needed, and treating it as content
-loss is the single most likely way to misread this stream. It is also the only closed command that
-leaves **no `content.fetch.dlq` entry** — a successful no-change check is not operator-actionable,
-and wherever conditional GET is in use it is the common outcome, so copying each one there would
-bury the entries that matter. The cost, stated once: **`fetch_failed` volume is no longer a
-failure signal.** Alert on `fetch_failed where reason != "not_modified"`.
+**Two rows leave no `content.fetch.dlq` entry, and mean opposite things.**
+
+- **`not_modified` (#17) is good news**: no blob is coming because none is needed, and treating it
+  as content loss is the single most likely way to misread this stream. Wherever conditional GET is
+  in use it is the common outcome, so **`fetch_failed` volume is not a failure signal.** Alert on
+  `fetch_failed where reason != "not_modified"`.
+- **`origin_refused` (#390) is a real failure**: the content was not fetched. It lasts until an
+  operator here clears the hold, so re-issuing at once earns the same answer. Issue again on your
+  next scheduled occasion, with a fresh `command_id` (MUST-1).
+
+Neither gives the operator anything to act on per command, and copying each one there would bury the
+entries that matter.
 
 The "nothing" rows are not one problem, and the reaper is not the answer to all of them:
 
@@ -256,10 +258,9 @@ produces nothing *yet*:
 
 The operator's surface, and the complement of *most* facts rather than a substitute for any.
 
-**It is no longer the complement of every terminal fact (#17).** A body-less 304 closes its command
-with a fact and an ack and writes **nothing** here — the first outcome to do so. So the DLQ is the
-complement of every **failed** close, not of every terminal one, and a fact with no matching entry
-is not evidence of a lost dead-letter.
+**It is not the complement of every terminal fact.** A body-less 304 (#17) and a held host (#390)
+close with a fact and an ack and write **nothing** here. So a fact with no matching entry is not
+evidence of a lost dead-letter.
 
 **The DLQ is still readable, and still worth reading** — for what the fact cannot carry. It is an
 ordinary stream on the same broker, and every entry carries the original **command** envelope — so
@@ -274,11 +275,9 @@ One caveat survives, narrower: a frame that failed to decode, whose entry has si
 is dead-lettered with **no frame fields**, so no `key` to match on — `dlq.source_id` names the lost
 entry and `dlq.reason` carries the decode error.
 
-**Before co-core 0.19.1 (#116)** the keys were `dlq_reason` / `dlq_original_id`, and that trimmed
-case a synthesized record. Both queues were at `XLEN 0` when checked on 2026-09-24, before the
-change deployed, so the old names survive in broker's `dlq-evidence/` copies and in anything parked
-in between: read `dlq.reason`, falling back to `dlq_reason`. co-core's `split_dead_letter` separates frame from provenance — a re-publish takes
-only the frame — and `(dlq.group, dlq.source_id)` identifies the duplicate a lost ack leaves.
+Entries from before co-core 0.19.1 (#116) name the reason `dlq_reason`. co-core's
+`split_dead_letter` separates frame from provenance — a re-publish takes only the frame — and
+`(dlq.group, dlq.source_id)` identifies the duplicate a lost ack leaves.
 
 Inspection commands live in [`docs/COMMANDS.md`](../COMMANDS.md). Monitoring the DLQ on
 Replicator's side remains an operator responsibility, not a bus-level one.
@@ -339,8 +338,8 @@ Also, on the reaper [MUST-6](content-fetch-issuer-contract.md#6-handle-fetch_fai
 keeps:
 
 - A `fetch_failed` publish that itself fails is swallowed on Replicator's side (the dead-letter
-  still happens, and raising there would only burn the delivery ceiling and reach the same DLQ
-  minutes later). Rare, logged, and another reason the reaper is not optional.
+  still happens, except on the two closes that write none, and raising there would only burn the
+  delivery ceiling). Rare, logged, and another reason the reaper is not optional.
 
 ---
 

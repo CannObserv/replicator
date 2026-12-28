@@ -812,10 +812,11 @@ def test_media_is_off_unless_an_operator_turns_it_on(monkeypatch):
     assert settings.media_consumer_name is None
 
 
-def test_the_media_defaults_are_the_ones_named_on_the_issue():
+def test_the_media_defaults_are_the_ones_named_on_the_issue(monkeypatch):
     """The numbers #362's pre-flight posted for broker#185 and archiver#662: a 4 h
     deadline and a reclaim idle 10 minutes past it. The ceiling is 12 GiB, ~10.3 h of
     TVW, raised on one measured TVW command with the deadline unchanged (#372)."""
+    monkeypatch.delenv("REPLICATOR_MEDIA_HOLDS_DIR")  # the suite's scratch path (#390)
     settings = get_settings()
 
     assert settings.media_max_seconds == 14_400

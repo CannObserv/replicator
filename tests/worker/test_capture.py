@@ -46,6 +46,7 @@ from src.worker.capture import (
     build_capture_handler,
     render_request,
 )
+from src.worker.holds import HoldBook
 from src.worker.pacing import HostPacer
 from tests.worker.conftest import INFO_SOURCE_ID, URL, capture_command
 
@@ -107,6 +108,7 @@ def _handler(store, published, renderer, *, pacer=None, usage=None, ceiling=None
         store=store,
         settings=settings,
         pacer=pacer or HostPacer(0.0),
+        holds=HoldBook(settings.media_holds_dir),
         usage=usage or BlobUsage(),
         ceiling_bytes=ceiling,
         complete=complete,
@@ -162,6 +164,7 @@ async def test_the_bytes_are_stored_before_the_fact_is_published(store, publishe
         store=store,
         settings=get_settings(),
         pacer=HostPacer(0.0),
+        holds=HoldBook(get_settings().media_holds_dir),
         usage=BlobUsage(),
         ceiling_bytes=None,
         complete=complete,

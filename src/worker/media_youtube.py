@@ -48,6 +48,7 @@ from pathlib import Path
 from src.core.errors import MediaReason, PermanentFetchError, TransientMediaError
 from src.core.logging import get_logger
 from src.worker.browser_egress import SocksGuard
+from src.worker.holds import YOUTUBE_HOLD_HOST
 from src.worker.media_fetch import (
     Downloaded,
     FileFailed,
@@ -79,9 +80,6 @@ _TRANSIENT_MARKERS = (
     "Connection reset",
     "Temporary failure in name resolution",
 )
-
-# The one hold a YouTube refusal writes: ``classify_source`` sends every form here.
-YOUTUBE_HOLD_HOST = "www.youtube.com"
 
 # Lowercased stderr markers of YouTube refusing this host, not one video (#384). Checked
 # before ``_TRANSIENT_MARKERS``, which a 429 was in before the operator chose to hold on it.

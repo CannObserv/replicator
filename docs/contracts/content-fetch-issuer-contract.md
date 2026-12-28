@@ -223,8 +223,8 @@ legitimately emit several. Use `terminal` to decide whether the entry closes, `c
 ### 6. Handle `fetch_failed`, and **keep a reaper anyway**
 
 A command that fails permanently publishes a **`fetch_failed` fact on `content.blobs`** (#9,
-cannobserv#270) *and* is copied to `content.fetch.dlq` and acked. The fact is the issuer's surface,
-the DLQ the operator's; an entry appears in both. So the issuer's primary mechanism is the fact:
+cannobserv#270) and, bar a held host's (`origin_refused`), is copied to `content.fetch.dlq`.
+The fact is the issuer's surface, the DLQ the operator's. So the issuer's mechanism is the fact:
 consume `content.blobs`, branch on the payload type, and on a `fetch_failed` with `terminal=True`
 close the pending entry **with a reason** — off one consumer group, since both outcomes share the
 stream.

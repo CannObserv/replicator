@@ -56,6 +56,7 @@ from src.worker.capture import build_capture_handler
 from src.worker.capture_reporter import build_captured_publisher
 from src.worker.egress import DestinationGuard, blocked_networks
 from src.worker.handler import build_handler
+from src.worker.holds import HoldBook
 from src.worker.pacing import HostPacer
 from tests.worker import _browser_shell
 from tests.worker.conftest import FakeFetcher, capture_command, command, published_facts
@@ -457,6 +458,7 @@ def _capture_handler(renderer, tmp_path, client):
         store=LocalBlobStore(tmp_path),
         settings=settings,
         pacer=HostPacer(0.0),
+        holds=HoldBook(settings.media_holds_dir),
         usage=BlobUsage(),
         ceiling_bytes=None,
         complete=build_captured_publisher(client=client),

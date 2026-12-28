@@ -23,7 +23,8 @@ never spliced. The sha256 is always of the whole file. A file that fails
 
 **Invintus is the operator's politeness** (archiver#410 §7):
 
-- at most one request a second to each Invintus host, whatever the fetch policy says;
+- at most one request a second to each Invintus host, whatever the fetch policy says:
+  the shared pacer's floor, so it binds fetch and capture too (#390);
 - every media request identifies as ``co-replicator/1.0``;
 - the **first** 429 or 503 from any Invintus host, or 403 from its API, *holds* that
   host: a file under ``REPLICATOR_MEDIA_HOLDS_DIR`` an operator removes to clear it.
@@ -33,8 +34,8 @@ never spliced. The sha256 is always of the whole file. A file that fails
 **More than one command at a time** (#370) shares this one fetcher, so what it checks
 it also claims, with no ``await`` between the two:
 
-- a host's pace runs under that host's lock: the Invintus slot and the pacer's wait
-  are taken by one request at a time, never measured by two and spent by both;
+- a host's pace runs under that host's lock: the pacer's wait is taken by one
+  request at a time, never measured by two and spent by both;
 - each Invintus host serves ``INVINTUS_DOWNLOADS_PER_HOST`` downloads at once; the
   rest wait their turn inside their own deadline;
 - scratch space is claimed (``room``), not only checked: a download's claim shrinks
@@ -74,6 +75,7 @@ from src.core.errors import (
 )
 from src.core.logging import get_logger
 from src.worker.egress import DestinationGuard
+from src.worker.holds import HoldBook, is_invintus
 from src.worker.media_plan import Invintus
 from src.worker.pacing import HostPacer
 
@@ -97,11 +99,9 @@ INVINTUS_DOWNLOAD_ROOT = "https://m-download.invintus.com"
 # Public, so a constant; sent to the API host only, never across a redirect (CR 15).
 INVINTUS_EMBEDDER_KEY = "7WhiEBzijpritypp8bqcU7pfU9uicDR"
 _INVINTUS_HEADERS = {"authorization": "embedder", "wsc-api-key": INVINTUS_EMBEDDER_KEY}
-# Seconds between two requests to one Invintus host.
-INVINTUS_INTERVAL_SECONDS = 1.0
 # Downloads one Invintus host serves this worker at once (#370). A pace governs request
 # starts; N multi-GB bodies are N long connections, which archiver#410 never agreed to.
-# The operator's rule, so a constant beside the interval, not a host setting.
+# The operator's rule, so a constant, as the pacer's floor for these hosts is.
 INVINTUS_DOWNLOADS_PER_HOST = 1
 # The statuses that stop Invintus, and hold the host they came from.
 _INVINTUS_STOPS = frozenset({429, 503})
@@ -113,13 +113,6 @@ _MAX_PACE_SECONDS = 300.0
 # The default in-handler retry spacing: three attempts in all.
 DEFAULT_RETRY_DELAYS = (30.0, 120.0)
 _HASH = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
-_DETAIL_CHARS = 300
-
-
-def is_invintus(host: str | None) -> bool:
-    """Whether ``host`` is Invintus's, and so paced and held by the operator's rules."""
-    host = (host or "").lower()
-    return host == "invintus.com" or host.endswith(".invintus.com")
 
 
 class FileFailed(Exception):
@@ -143,68 +136,6 @@ class _Retryable(Exception):
 
 class _Restart(Exception):
     """The origin would not continue the kept partial: drop it and fetch from zero."""
-
-
-@dataclass(frozen=True, slots=True)
-class Hold:
-    """A held host: what stopped it, and when."""
-
-    host: str
-    status: int
-    held_at: str
-    detail: str
-
-
-class HoldBook:
-    """The held hosts, one file each, so a hold outlives a restart.
-
-    Written only here; removed only by an operator (``rm <dir>/<host>``). Read on every
-    request, so a cleared hold takes effect on the next one without a restart.
-    """
-
-    def __init__(self, directory: Path) -> None:
-        self._directory = directory
-
-    def _path(self, host: str) -> Path:
-        # A host is DNS characters; anything else never names a file here.
-        if not re.fullmatch(r"[a-z0-9.-]{1,253}", host) or host.startswith("."):
-            raise ValueError(f"not a host name: {host!r}")
-        return self._directory / host
-
-    def held(self, host: str) -> Hold | None:
-        try:
-            raw = self._path(host.lower()).read_text(encoding="utf-8")
-        except (FileNotFoundError, ValueError):
-            return None
-        try:
-            data = json.loads(raw)
-            return Hold(
-                host=host,
-                status=int(data.get("status", 0)),
-                held_at=str(data.get("held_at", "")),
-                detail=str(data.get("detail", "")),
-            )
-        except (ValueError, TypeError, AttributeError):
-            # A file an operator hand-edited still holds the host.
-            return Hold(host=host, status=0, held_at="", detail=raw[:_DETAIL_CHARS])
-
-    def hold(self, host: str, *, status: int, detail: str) -> None:
-        path = self._path(host.lower())
-        self._directory.mkdir(parents=True, exist_ok=True)
-        record = {
-            "host": host.lower(),
-            "status": status,
-            "held_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
-            "detail": detail[:_DETAIL_CHARS],
-            "clear": f"rm {path}",
-        }
-        tmp = path.with_name(f".{path.name}.tmp")
-        tmp.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, path)
-        logger.error(
-            "held a media host until an operator clears it",
-            extra={"host": host, "status": status, "hold_file": str(path)},
-        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -356,7 +287,6 @@ class MediaFetcher:
         self._sleep = sleep or self._stop_aware_sleep
         self._retry_delays = retry_delays
         self._clock = clock
-        self._invintus_last: dict[str, float] = {}
         # Per host, alive while a pace holds or awaits it.
         self._pace_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = (
             weakref.WeakValueDictionary()
@@ -376,15 +306,21 @@ class MediaFetcher:
     # Politeness.
 
     def refuse_if_held(self, url: str) -> None:
-        """``origin_refused`` for a URL whose host is held, before any request."""
+        """``origin_refused`` for a URL whose host is held, before any request.
+
+        A hold that can't be read is transient, as on fetch and capture (#390): it must not
+        read as "not held", nor dead-letter the recording.
+        """
         host = (urlsplit(url).hostname or "").lower()
-        held = self.holds.held(host) if host else None
+        try:
+            held = self.holds.held(host) if host else None
+        except OSError as exc:
+            raise TransientMediaError(
+                f"can't read the hold for {host}, so can't say it isn't held: {exc}"
+            ) from exc
         if held is not None:
-            # A YouTube challenge has no status (#384): its detail says what held it.
-            why = f"HTTP {held.status}" if held.status else (held.detail or "HTTP ?")
             raise FileFailed(
-                f"{host} is held since {held.held_at or 'an earlier refusal'} "
-                f"({why}); an operator clears it",
+                held.refusal,
                 reason=MediaReason.ORIGIN_REFUSED,
                 status_code=held.status or None,
             )
@@ -402,11 +338,6 @@ class MediaFetcher:
         if lock is None:
             lock = self._pace_locks[host] = asyncio.Lock()
         async with lock:
-            if is_invintus(host) and (last := self._invintus_last.get(host)) is not None:
-                wait = INVINTUS_INTERVAL_SECONDS - (self._clock() - last)
-                if wait > 0:
-                    await self._sleep(wait)
-                    self._check_stop()
             waited = 0.0
             while (wait := self._pacer.wait_seconds(url)) > 0:
                 if waited + wait > _MAX_PACE_SECONDS:
@@ -418,8 +349,6 @@ class MediaFetcher:
             # since ``_send`` looked, and its next request must not go (CR 1).
             self.refuse_if_held(url)
             self._pacer.record(url)
-            if is_invintus(host):
-                self._invintus_last[host] = self._clock()
 
     @contextlib.asynccontextmanager
     async def _download_slot(self, url: str) -> AsyncGenerator[None]:

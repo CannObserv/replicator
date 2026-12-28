@@ -24,6 +24,7 @@ from src.storage.sweeper import BlobUsage
 from src.worker.capture import build_capture_handler
 from src.worker.capture_reporter import build_capture_reporter, build_captured_publisher
 from src.worker.consumers import build_consumer
+from src.worker.holds import HoldBook
 from src.worker.loop import CAPTURE_SPEC, run_loop
 from src.worker.pacing import HostPacer
 from tests.worker.conftest import capture_command
@@ -88,6 +89,7 @@ async def _consume(real_redis, scratch_topic, artifacts_topic, tmp_path, seed):
                 store=store,
                 settings=settings,
                 pacer=HostPacer(0.0),
+                holds=HoldBook(settings.media_holds_dir),
                 usage=BlobUsage(),
                 ceiling_bytes=None,
                 complete=build_captured_publisher(

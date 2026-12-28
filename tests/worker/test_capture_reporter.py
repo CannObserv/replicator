@@ -22,6 +22,7 @@ from src.core.errors import CaptureReason
 from src.storage.sweeper import BlobUsage
 from src.worker.capture import Captured, build_capture_handler
 from src.worker.capture_reporter import build_capture_reporter, build_captured_publisher
+from src.worker.holds import HoldBook
 from src.worker.loop import CAPTURE_SPEC, CaptureFailureReport, Outcome, poll_once
 from src.worker.pacing import HostPacer
 from tests.worker.conftest import GROUP, INFO_SOURCE_ID, TOPIC, URL, capture_command, process_one
@@ -100,6 +101,23 @@ async def test_a_failed_failure_publish_is_swallowed(fake_redis, monkeypatch, ca
 
     (record,) = [r for r in caplog.records if r.levelname == "ERROR"]
     assert record.command_id == "cap-1"
+    assert "the dead-letter still happens" in record.detail
+
+
+async def test_a_lost_refusal_does_not_promise_a_dead_letter(fake_redis, monkeypatch, caplog):
+    """A held host's close leaves no DLQ entry (#390), so the line must not send anyone there."""
+
+    async def refuse(*args, **kwargs):
+        raise ResponseError("NOGROUP")
+
+    report = build_capture_reporter(client=fake_redis, artifacts_topic=ARTIFACTS)
+    monkeypatch.setattr(fake_redis, "xadd", refuse)
+
+    with caplog.at_level("ERROR", logger="src.worker.capture_reporter"):
+        await report(a_report(reason=CaptureReason.ORIGIN_REFUSED, status_code=None))
+
+    (record,) = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert "no dead-letter entry is written on a close for origin_refused" in record.detail
 
 
 async def test_the_default_topic_is_content_artifacts(fake_redis):
@@ -149,6 +167,7 @@ def _handler(fake_redis, tmp_path, renderer):
         store=LocalBlobStore(tmp_path / "blobs"),
         settings=get_settings(),
         pacer=HostPacer(0.0),
+        holds=HoldBook(get_settings().media_holds_dir),
         usage=BlobUsage(),
         ceiling_bytes=None,
         complete=build_captured_publisher(client=fake_redis, artifacts_topic=ARTIFACTS),

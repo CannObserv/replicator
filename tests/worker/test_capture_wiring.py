@@ -15,6 +15,7 @@ from src.storage.sweeper import BlobUsage
 from src.worker.aliases import AliasTable
 from src.worker.browser_fetch import BrowserFetcher
 from src.worker.capture_wiring import Browser, build_capture, capture_consumer, prepare_browser
+from src.worker.holds import HoldBook
 from src.worker.loop import CAPTURE_SPEC
 from src.worker.pacing import HostPacer
 from src.worker.wiring import Shared
@@ -50,6 +51,7 @@ def _shared(settings, fake_redis) -> Shared:
         client=fake_redis,
         stop=asyncio.Event(),
         pacer=HostPacer(settings.min_host_interval_seconds),
+        holds=HoldBook(settings.media_holds_dir),
         aliases=AliasTable(bindings={}),
         store=object(),
         permanent_stores=(),
