@@ -277,6 +277,17 @@ def test_a_hold_with_no_status_is_refused_by_its_detail(tmp_path):
     assert _failed(caught).status_code is None
 
 
+async def test_a_hold_that_cannot_be_read_is_transient_and_sends_nothing(tmp_path):
+    """As on fetch and capture (#390): raw, the error would dead-letter the recording."""
+    (tmp_path / "holds").write_text("")
+
+    def handler(request):
+        raise AssertionError("an unreadable hold must not read as permission to ask")
+
+    with pytest.raises(TransientMediaError, match="can't read the hold for example.org"):
+        await _fetcher(tmp_path, handler).download("https://example.org/a", tmp_path / "a")
+
+
 async def test_a_redirect_into_a_held_host_is_refused_before_the_hop(tmp_path):
     HoldBook(tmp_path / "holds").hold("m-download.invintus.com", status=503, detail="earlier")
 

@@ -306,9 +306,18 @@ class MediaFetcher:
     # Politeness.
 
     def refuse_if_held(self, url: str) -> None:
-        """``origin_refused`` for a URL whose host is held, before any request."""
+        """``origin_refused`` for a URL whose host is held, before any request.
+
+        A hold that can't be read is transient, as on fetch and capture (#390): it must not
+        read as "not held", nor dead-letter the recording.
+        """
         host = (urlsplit(url).hostname or "").lower()
-        held = self.holds.held(host) if host else None
+        try:
+            held = self.holds.held(host) if host else None
+        except OSError as exc:
+            raise TransientMediaError(
+                f"can't read the hold for {host}, so can't say it isn't held: {exc}"
+            ) from exc
         if held is not None:
             raise FileFailed(
                 held.refusal,
