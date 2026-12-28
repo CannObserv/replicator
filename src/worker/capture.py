@@ -7,7 +7,8 @@ Fetch's shape with a browser in place of the HTTP driver:
    (``invalid_request_options``).
 2. **The disk ceiling and the host's politeness**, fetch's own checks against
    the same ``BlobUsage`` and **the same** ``HostPacer`` instance: a capture is an
-   origin request, and an origin's tolerance is one number however it is asked.
+   origin request, and an origin's tolerance is one number however it is asked. A
+   held host is refused here, before anything launches (#390).
 3. **Render** inside one ``REPLICATOR_MAX_FETCH_SECONDS`` deadline, so the stop
    budget gains no term. The renderer says what happened to the page; this module
    says what that means on the wire (``docs/contracts/content-capture-issuer-contract.md``).
@@ -51,6 +52,7 @@ from src.worker.browser import (
     wait_condition,
 )
 from src.worker.handler import in_store, pace, raise_for_ceiling, report_rate_limited
+from src.worker.holds import HoldBook
 from src.worker.pacing import HostPacer
 
 logger = get_logger(__name__)
@@ -91,13 +93,14 @@ def build_capture_handler(
     store: BlobStore,
     settings: Settings,
     pacer: HostPacer,
+    holds: HoldBook,
     usage: BlobUsage,
     ceiling_bytes: int | None,
     complete: CapturedPublisher,
     stop: asyncio.Event,
     park_above_seconds: float | None = None,
 ) -> CaptureHandler:
-    """Wire the capture path. ``pacer`` and ``usage`` are fetch's instances, shared.
+    """Wire the capture path. ``pacer``, ``holds`` and ``usage`` are fetch's, shared.
 
     ``ceiling_bytes`` is ``None`` under the object-store backend, as for fetch.
     """
@@ -107,7 +110,14 @@ def build_capture_handler(
     async def handle(command: ContentCaptureCommand) -> None:
         request = render_request(command, settings)
         raise_for_ceiling(usage, ceiling_bytes)
-        paced_seconds = await pace(pacer, command, stop=stop, park_above_seconds=park_above_seconds)
+        paced_seconds = await pace(
+            pacer,
+            command,
+            holds=holds,
+            held_reason=CaptureReason.ORIGIN_REFUSED,
+            stop=stop,
+            park_above_seconds=park_above_seconds,
+        )
         started = time.monotonic()
         rendered = await _render(renderer, request, command, pacer, settings.max_fetch_seconds)
         render_ms = round((time.monotonic() - started) * 1000, 1)

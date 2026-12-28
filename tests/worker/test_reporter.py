@@ -216,3 +216,40 @@ async def test_a_failed_publish_is_swallowed_so_the_dead_letter_still_happens(
     # The command_id is the whole value of the line: it is what an operator
     # correlates against the DLQ entry that did still get written.
     assert record.command_id == "cmd-1"
+    assert "the dead-letter still happens" in record.detail
+
+
+@pytest.mark.parametrize("reason", [FailureReason.NOT_MODIFIED, FailureReason.ORIGIN_REFUSED])
+async def test_a_lost_fact_for_a_close_with_no_dead_letter_says_so(
+    reporter, fake_redis, monkeypatch, caplog, reason
+):
+    """A 304 (#17) and a held host (#390) leave no DLQ entry to look for."""
+
+    async def refuse(*args, **kwargs):
+        raise ResponseError("NOGROUP")
+
+    monkeypatch.setattr(fake_redis, "xadd", refuse)
+
+    with caplog.at_level("ERROR", logger="src.worker.reporter"):
+        await reporter()(
+            FailureReport(command_id="cmd-1", url="u", info_source_id="i", reason=reason)
+        )
+
+    (record,) = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert f"no dead-letter entry is written on a close for {reason}" in record.detail
+
+
+async def test_a_held_host_is_journaled_as_a_failure(reporter, fake_redis, caplog):
+    """Unlike a 304, it is one: the split journal line is ``not_modified``'s alone."""
+    with caplog.at_level("INFO", logger="src.worker.reporter"):
+        await reporter()(
+            FailureReport(
+                command_id="cmd-1",
+                url="u",
+                info_source_id="i",
+                reason=FailureReason.ORIGIN_REFUSED,
+            )
+        )
+
+    (line,) = [r for r in caplog.records if r.name == "src.worker.reporter"]
+    assert line.message == "published fetch_failed"

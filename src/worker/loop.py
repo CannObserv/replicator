@@ -541,7 +541,7 @@ class Outcome(StrEnum):
     """What ``process_message`` did with one message.
 
     ``COMPLETED_WITHOUT_BLOB`` is the third fate (#17): a fact is published, the
-    message is acked, and nothing reaches ``<topic>.dlq``.
+    message is acked, and nothing reaches ``<topic>.dlq``. A 304, or a held host (#390).
 
     **Nothing aggregates these today** — ``run_loop`` discards what
     ``process_message`` returns, so the operator-visible distinction is the
@@ -948,6 +948,11 @@ async def _close_without_dlq[R: Report](
     a request Replicator already knows the answer to. Written before the ack for
     the same reason the fact is, and ``nx=True`` so a redelivery cannot extend a
     window the first delivery opened.
+
+    **A held host closes here too (#390):** the hold is the operator's to act on, and a
+    copy of every command it refused would bury the entries that need one. The key is
+    wanted there as well: without it a redelivery after the hold is cleared would fetch,
+    and publish ``blob_available`` for a command already announced as closed.
 
     **Nothing reaches ``<topic>.dlq``.** A successful conditional GET is not
     operator-actionable, and wherever conditional GET is in use it is the

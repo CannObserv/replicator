@@ -22,6 +22,7 @@ from redis.asyncio import Redis
 from src.core.config import Settings
 from src.storage.sweeper import BlobUsage
 from src.worker.aliases import AliasTable
+from src.worker.holds import HoldBook
 from src.worker.loop import CommandSpec, FailureReporter, Handler, OwnPending
 from src.worker.pacing import HostPacer
 
@@ -39,6 +40,8 @@ class Shared:
     client: Redis
     stop: asyncio.Event
     pacer: HostPacer
+    # The held hosts every origin request checks, built whether or not media is on (#390).
+    holds: HoldBook
     aliases: AliasTable
     # The temp store, one for every loop that reads or writes it: any state a backend
     # holds — the object store's client pool (#7) — would otherwise be two (CR #18).

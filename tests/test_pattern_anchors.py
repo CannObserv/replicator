@@ -46,6 +46,8 @@ VALID = {
     "_VIDEO_ID": "dQw4w9WgXcQ",
     "_DIGITS": "9375922947",
     "_HASH": "a1b2c3d4e5",
+    # A hold's file name, which is its host (#390).
+    "_FILE_NAME": "www.youtube.com",
     # TVW's page path, ending in its event id (CR 15).
     "_TVW_VIDEO_PATH": "/video/senate-labor-2024011234/",
     # A resume's 206 (#371): where it starts, and the whole file's size.

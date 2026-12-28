@@ -5,6 +5,7 @@ import asyncio
 from src.core.config import get_settings
 from src.storage.sweeper import BlobUsage
 from src.worker.aliases import AliasTable
+from src.worker.holds import HoldBook
 from src.worker.loop import REPLICATE_SPEC
 from src.worker.pacing import HostPacer
 from src.worker.replicate_wiring import build_replicate, replicate_consumer
@@ -19,6 +20,7 @@ def _shared(settings, fake_redis, *, store=None, permanent=(), aliases=None) -> 
         client=fake_redis,
         stop=asyncio.Event(),
         pacer=HostPacer(settings.min_host_interval_seconds),
+        holds=HoldBook(settings.media_holds_dir),
         aliases=AliasTable(bindings={}) if aliases is None else aliases,
         store=object() if store is None else store,
         permanent_stores=permanent,

@@ -23,10 +23,12 @@ from co_core_sync.drivers.blobstore import LocalBlobStore
 from src.core.config import get_settings
 from src.core.errors import (
     CompletedWithoutBlobError,
+    FailureReason,
     PermanentFetchError,
     TransientFetchError,
 )
 from src.worker.handler import _retry_after_seconds, build_handler, pace
+from src.worker.holds import HoldBook
 from src.worker.pacing import BACKOFF_MAX_HEADROOM, HostPacer
 from tests.worker.conftest import URL, Clock, FakeFetcher, command, fetch_result, published_facts
 
@@ -499,6 +501,17 @@ class _Command:
         self.url = URL
 
 
+async def _pace(pacer: HostPacer, paced_command: _Command, park_above_seconds: float) -> float:
+    return await pace(
+        pacer,
+        paced_command,
+        holds=HoldBook(get_settings().media_holds_dir),
+        held_reason=FailureReason.ORIGIN_REFUSED,
+        stop=asyncio.Event(),
+        park_above_seconds=park_above_seconds,
+    )
+
+
 async def test_two_loops_waiting_on_one_host_go_out_an_interval_apart():
     """Fetch and capture share one pacer; both used to wake and send together."""
     interval = 0.2
@@ -507,7 +520,7 @@ async def test_two_loops_waiting_on_one_host_go_out_an_interval_apart():
     sent: list[float] = []
 
     async def go(name: str) -> None:
-        await pace(pacer, _Command(name), stop=asyncio.Event(), park_above_seconds=5.0)
+        await _pace(pacer, _Command(name), park_above_seconds=5.0)
         sent.append(time.monotonic())
 
     await asyncio.gather(go("fetch"), go("capture"))
@@ -524,7 +537,7 @@ async def test_a_second_wait_that_would_pass_the_park_bound_parks_instead():
 
     async def go(name: str) -> None:
         try:
-            await pace(pacer, _Command(name), stop=asyncio.Event(), park_above_seconds=0.4)
+            await _pace(pacer, _Command(name), park_above_seconds=0.4)
             outcomes.append("sent")
         except TransientFetchError:
             outcomes.append("parked")
@@ -547,5 +560,5 @@ async def test_an_escalation_during_the_wait_is_honoured_not_slept_past():
 
     escalation = asyncio.create_task(escalate())
     with pytest.raises(TransientFetchError):
-        await pace(pacer, _Command("fetch"), stop=asyncio.Event(), park_above_seconds=1.0)
+        await _pace(pacer, _Command("fetch"), park_above_seconds=1.0)
     await escalation

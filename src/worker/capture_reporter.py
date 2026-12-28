@@ -18,6 +18,7 @@ from co_core.pure.models.changes import (
 from co_core_aio.bus import AsyncBusPublisher
 from redis.asyncio import Redis
 
+from src.core.errors import CaptureReason
 from src.core.logging import get_logger
 from src.worker.capture import Captured, CapturedPublisher
 from src.worker.loop import CaptureFailureReport, FailureReporter
@@ -61,7 +62,13 @@ def build_capture_reporter(
                     "command_id": failure.command_id,
                     "reason": failure.reason,
                     "error": f"{type(exc).__name__}: {exc}",
-                    "detail": "the dead-letter still happens; the issuer's reaper is the backstop",
+                    # A held host's close writes no DLQ entry (#390).
+                    "detail": (
+                        f"no dead-letter entry is written on a close for {failure.reason}, so "
+                        "this line and the issuer's reaper are the only records"
+                        if failure.reason == CaptureReason.ORIGIN_REFUSED
+                        else "the dead-letter still happens; the issuer's reaper is the backstop"
+                    ),
                 },
             )
             return

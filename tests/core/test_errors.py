@@ -112,6 +112,7 @@ def test_the_reason_tokens_are_the_wire_tokens():
         "invalid_request_options",
         "not_fetchable",
         "not_modified",
+        "origin_refused",
         "too_large",
         "unsupported_schema_version",
         "wait_timeout",
@@ -210,6 +211,7 @@ def test_the_capture_reason_tokens_are_the_wire_tokens():
         "not_fetchable",
         "destination_refused",
         "http_status",
+        "origin_refused",
         "wait_timeout",
         "too_large",
     }

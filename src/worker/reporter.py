@@ -96,6 +96,10 @@ def build_failure_reporter(
         # stream back to the "published fetch_failed" line this split exists to
         # get it off. ``StrEnum`` makes ``==`` total against both forms.
         not_modified = failure.reason == FailureReason.NOT_MODIFIED
+        no_dead_letter = failure.reason in (
+            FailureReason.NOT_MODIFIED,
+            FailureReason.ORIGIN_REFUSED,
+        )
         try:
             await publisher.execute(BusPublish(blobs_topic, to_wire(event)))
         except Exception as exc:
@@ -108,14 +112,14 @@ def build_failure_reporter(
                     # Says what the issuer is left with, so the line reads as a
                     # regression to MUST-6's old behaviour rather than as noise.
                     # Stated per case rather than hedged into one sentence (CR
-                    # #13): a ``not_modified`` close writes no DLQ entry, so on
-                    # that path this line and the reaper are the only records
-                    # there are, and a reader should not have to work out which
-                    # path they are looking at.
+                    # #13): a ``not_modified`` close writes no DLQ entry, nor does
+                    # a held host's (#390), so on those paths this line and the
+                    # reaper are the only records there are, and a reader should not
+                    # have to work out which path they are looking at.
                     "detail": (
-                        "no dead-letter entry is written on a not_modified close, so this line and "
-                        "the issuer's reaper are the only records"
-                        if not_modified
+                        f"no dead-letter entry is written on a close for {failure.reason}, so "
+                        "this line and the issuer's reaper are the only records"
+                        if no_dead_letter
                         else "the dead-letter still happens; the issuer's reaper is the backstop"
                     ),
                 },

@@ -37,7 +37,7 @@ from src.worker.consumers import build_consumer, resolve_consumer_name
 from src.worker.egress import DestinationGuard, GuardedTransport, blocked_networks
 from src.worker.loop import MEDIA_SPEC, OwnPending
 from src.worker.media import STARTED_MARKER, Analysis, Kept, Tools, build_media_handler
-from src.worker.media_fetch import HoldBook, MediaFetcher
+from src.worker.media_fetch import MediaFetcher
 from src.worker.media_reporter import build_media_publisher, build_media_reporter
 from src.worker.media_store import ChunkedWriter, Copier, SeedIndex
 from src.worker.media_tools import tool_versions
@@ -131,7 +131,8 @@ async def build_media(
         client=media_client,
         # Fetch's, so an origin's tolerance is one number (#138's rule).
         pacer=shared.pacer,
-        holds=HoldBook(settings.media_holds_dir),
+        # Fetch's and capture's too (#390), and media alone writes it.
+        holds=shared.holds,
         guard=DestinationGuard(blocked=blocked_networks(settings.blocked_destination_cidrs)),
         max_bytes=settings.media_max_bytes,
         disk_reserve_bytes=settings.media_disk_reserve_bytes,
