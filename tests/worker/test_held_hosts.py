@@ -321,7 +321,8 @@ async def test_a_429_or_503_still_retries_and_sets_no_hold(
 async def test_the_worker_refuses_with_media_off_and_lets_through_after_a_clear(
     monkeypatch, fake_redis, tmp_path
 ):
-    """``run()`` itself: the book it builds from its settings reaches both handlers."""
+    """``run()`` itself: the book it builds from its settings reaches both handlers, and a
+    browser fetch's."""
     directory = tmp_path / "wired-holds"
     monkeypatch.setenv("REPLICATOR_READ_BLOCK_MS", "50")
     monkeypatch.setenv("REPLICATOR_BLOB_DIR", str(tmp_path / "blobs"))
@@ -358,6 +359,9 @@ async def test_the_worker_refuses_with_media_off_and_lets_through_after_a_clear(
             await handler(make("cmd-1", YOUTUBE))
         except CompletedWithoutBlobError as exc:
             outcomes.append(str(exc.reason))
+        if spec is FETCH_SPEC:
+            with pytest.raises(CompletedWithoutBlobError, match="www.youtube.com is held"):
+                await handler(command("cmd-browser", YOUTUBE, render="browser"))
         HoldBook(directory).file_for("www.youtube.com").unlink()
         await handler(make("cmd-2", YOUTUBE))
         outcomes.append("sent")
