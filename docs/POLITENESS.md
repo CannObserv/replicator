@@ -249,6 +249,8 @@ What the check misses, all accepted in #390:
   player;
 - YouTube's other names: `youtube.com`, `m.youtube.com`, `youtu.be` and `www.` forms share the key
   `www.youtube.com`; `music.youtube.com`, `youtube-nocookie.com` and `i.ytimg.com` don't;
+- a host spelled unusually, which a client may still resolve to the held one: percent-encoded, or
+  with non-ASCII dots;
 - a hold file made by hand under any other name than the key: `youtu.be` is never read;
 - a YouTube bot challenge met by a page fetch, which nothing recognises.
 
