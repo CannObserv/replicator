@@ -48,7 +48,8 @@ src/worker/browser_egress.py — The browser's egress guard: a per-render SOCKS5
 src/worker/browser_cgroup.py — The delegated browser/ cgroup (cap, swap 0, group-kill, pids) and the worker leaf's memory.low re-claim (#138)
 src/worker/reporter.py — The failure fact behind the FailureReporter seam: fetch_failed on content.blobs
 src/worker/retention.py — The sweep task: cadence, usage accounting, ceiling reporting
-src/worker/pacing.py — Per-host request spacing; the mechanism half of politeness (#12, escalating on 429 since #25)
+src/worker/pacing.py — Per-host request spacing; the mechanism half of politeness (#12, escalating on 429 since #25), with Invintus's fixed floor (#390)
+src/worker/holds.py — HoldBook: the hosts that refused us, one file each; media sets, every fetching path reads, an operator clears (#362, #390)
 src/worker/policy.py — The content.fetch-policy consumer: the map, and the groupless tail (#19)
 src/storage/    — Temp-tier policy only. The store itself is co-core's: `co_core_sync.drivers.blobstore` (cannobserv#475, #114)
 src/storage/sweeper.py — Retention: TTL reap, stale temps, empty shards; the measured size
@@ -67,7 +68,7 @@ src/worker/capture.py — The content.capture handler: validate, pace (fetch's H
 src/worker/capture_reporter.py — capture_stored / capture_failed on content.artifacts
 src/worker/media.py — The content.media handler: refuse, fetch only what the outputs need, keep each output, the analysis rendition, publish (#362)
 src/worker/media_plan.py — The outputs and keep-originals checks and the source classifier: YouTube, TVW → Invintus, Drive (refused), plain HTTP
-src/worker/media_fetch.py — MediaFetcher: hop-by-hop HTTP to disk, paced, guarded and held; the Invintus lookup; the hold files
+src/worker/media_fetch.py — MediaFetcher: hop-by-hop HTTP to disk, paced, guarded and held; the Invintus lookup
 src/worker/media_youtube.py — yt-dlp in a killable subprocess, every connection behind browser_egress.py's SOCKS guard
 src/worker/media_tools.py — ffmpeg / ffprobe: the analysis-audio/1 recipe, the remux and stream-copy plans, tool versions
 src/worker/media_store.py — ChunkedWriter (create-if-absent upload, chunked; copy_if_absent, a server-side copy one rewrite call at a time (#388); both stop-aware) and the Gate B seed index

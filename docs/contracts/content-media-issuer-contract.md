@@ -192,9 +192,9 @@ origin's tolerance is one number. yt-dlp's requests are its own and aren't. **In
 (`api.v3.invintus.com` and `m-download.invintus.com`) has a floor of 1 request a second per host,
 and serves one download at a time per host, as `co-replicator/1.0`. **The first 429 or 503 from an Invintus host, or a 403 from its API,
 holds that host.** The command closes `origin_refused`. Every later command for that host
-is refused `origin_refused` before any request, until an operator removes the hold file
+is refused `origin_refused` before any request, as fetch and capture are (#390), until an operator removes the hold file
 `REPLICATOR_MEDIA_HOLDS_DIR/<host>` (`rm`). The file names the URL, the status and the time, and
-it survives a restart. Details: [POLITENESS.md](../POLITENESS.md#media-holds-362).
+it survives a restart. Details: [POLITENESS.md](../POLITENESS.md#held-hosts-362-390).
 **YouTube is held the same way** (#384), under one key, `www.youtube.com`, when a yt-dlp run
 reports a bot challenge (`not a bot`), a captcha, `rate-limited by YouTube`, or any HTTP 429.
 An age prompt, a removed video and a 403 are about one video and hold nothing. Any other HTTP

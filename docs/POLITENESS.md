@@ -7,7 +7,7 @@ what the policy stream's producer owes are the charter's
 ([replicator-boundaries.md](contracts/replicator-boundaries.md#worked-example--per-host-politeness));
 this file is the consumer-side mechanism.
 
-**All of it assumes one worker process (#390).** The pacer's state is held in memory, the media
+**All of it assumes one worker process (#390).** The pacer's state is held in memory, the
 holds are files on this host, and the Invintus slot is a semaphore in the process. A second
 worker would double the rate an origin sees. Running one is a design change, not a setting:
 [the charter](contracts/replicator-boundaries.md#test-2-assumes-one-worker-390-2026-12-20).
@@ -228,15 +228,37 @@ That field appears on any frame that failed validation; the frame's values never
     is open even once its interval has elapsed: reclaiming it would honour a
     memory bound by becoming less polite.
 
-## Media holds (#362)
+## Held hosts (#362, #390)
+
+**A held host gets no request, on any path.** Media sets a hold when an origin refuses it, and an
+operator clears it. Fetch, browser fetch and capture read holds and never set one: a 429 or 503
+there [escalates](#escalation-on-429-and-503) and retries. All read one `HoldBook`
+(`src/worker/holds.py`), whether media is on or off.
+
+- **On fetch and capture**, `handler.py::pace` checks before any wait, and again after the last one.
+  A refused command closes `origin_refused`: fact, dedupe key, ack, **no DLQ entry**, and one
+  WARNING, `refused a command for a held host; nothing was sent`, naming the file to remove.
+- **A hold that can't be read is not "no hold".** Only a missing file is; any other read error parks
+  the command (transient) and sends nothing.
+
+What the check misses, all accepted in #390:
+
+- a redirect that lands on a held host: like pacing, it's keyed on the host asked for;
+- a page's subresources, such as an embedded YouTube or Invintus player;
+- YouTube's other names: `youtube.com`, `m.youtube.com`, `youtu.be` and `www.` forms share the key
+  `www.youtube.com`; `music.youtube.com`, `youtube-nocookie.com` and `i.ytimg.com` don't;
+- a hold file made by hand under any other name than the key: `youtu.be` is never read;
+- a YouTube bot challenge met by a page fetch, which nothing recognises.
+
+### How media sets one
 
 Media paces each HTTP request with fetch's `HostPacer` (yt-dlp's are its own), one at a time per
-host across its loops (#370), so an origin's tolerance is one number however it is asked. **Invintus** (`api.v3.invintus.com`, `m-download.invintus.com`) adds
-a floor of one request a second per host, as `co-replicator/1.0`, whatever its policy says.
+host across its loops (#370), so an origin's tolerance is one number however it is asked. **Invintus**
+(`invintus.com` and its subdomains) has a floor of one request a second per host, whatever its policy
+or the fallback says. The pacer holds it (`HostPacer._floor_for`), so it binds every path (#390).
 
-**Its first 429 or 503, or the API's first 403, holds the host.** That command's outputs fail
-`origin_refused`, and every later media request to the host is refused `origin_refused` before
-it is sent. The hold is a file, `REPLICATOR_MEDIA_HOLDS_DIR/<host>` (default
+**On media, its first 429 or 503, or the API's first 403, holds the host.** That command's outputs
+fail `origin_refused`. The hold is a file, `REPLICATOR_MEDIA_HOLDS_DIR/<host>` (default
 `/var/lib/replicator/media-holds/`), holding the URL, the status, the time and the command that
 clears it. It survives a restart, and nothing in the worker removes it. **Clearing it is an
 operator act:** `rm /var/lib/replicator/media-holds/<host>`, after reading why the host refused.
