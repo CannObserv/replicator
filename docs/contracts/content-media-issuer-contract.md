@@ -55,7 +55,8 @@ command fails `origin_refused` and [holds YouTube](#politeness), and later ones 
 The yt-dlp path stays in the worker for #451, a route through a proxy.
 
 **Until then, issue the address of a copy:** downloaded elsewhere, uploaded to a public address,
-and fetched here as plain HTTP. Which file to upload:
+and fetched here as plain HTTP. Keep it there until the fact arrives: a retry fetches it again.
+Which file to upload:
 
 | Wanted | Upload | Result |
 |---|---|---|
