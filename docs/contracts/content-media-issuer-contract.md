@@ -237,8 +237,7 @@ wherever the remedy is fetch's.
 | `write_conflict` | output | Different bytes already sit at the output's content-addressed key. |
 
 **Transient, never a fact:** a broker or provider outage, a 5xx or 408 (and a 429 outside
-Invintus), a DNS failure, a
-timeout, a full disk (`REPLICATOR_MEDIA_DISK_RESERVE_BYTES`), a stop, and the kept-original
+Invintus and YouTube), a DNS failure, a timeout, a full disk (`REPLICATOR_MEDIA_DISK_RESERVE_BYTES`), a stop, and the kept-original
 cases [above](#keeping-the-originals-388). The entry stays pending
 and is redelivered after the reclaim idle.
 
