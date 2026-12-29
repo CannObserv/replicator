@@ -145,8 +145,9 @@ class FailureReason(StrEnum):
     ORIGIN_REFUSED = "origin_refused"
     """The host is held, so nothing was sent (#390).
 
-    Media holds an origin that refused it (#362, #384), and only an operator clears a
-    hold. Terminal because of that: parked, the command could wait for ever. Media's
+    Media holds an origin that refused it (#362, #384), until an operator clears the hold
+    or, after a 429 or 503, for a set time ``detail`` gives (#446). Terminal because of
+    that: parked, the command could wait for ever. Media's
     token, since the event and the remedy are the same. No ``status_code``: this
     command got no answer. Closed with **no DLQ entry**, as a 304 is: the hold is what
     an operator acts on, and it was logged when it was set.

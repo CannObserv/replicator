@@ -8,6 +8,8 @@ import asyncio
 import hashlib
 import json
 import time
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -235,7 +237,40 @@ async def test_an_invintus_429_or_503_holds_the_host_and_refuses(tmp_path, statu
     assert failed.status_code == status
     # Stopped at the first: no retry.
     assert len(calls) == 1
-    assert HoldBook(tmp_path / "holds").held("m-download.invintus.com").status == status
+    hold = HoldBook(tmp_path / "holds").held("m-download.invintus.com")
+    assert hold.status == status
+    # The issuer has to know when to send it again (#446).
+    assert hold.expires_at is not None
+    assert "m-download.invintus.com is held until 20" in str(caught.value)
+    assert "ask again after that" in str(caught.value)
+
+
+@pytest.mark.parametrize("form", ["seconds", "date"])
+async def test_an_invintus_hold_lasts_as_long_as_its_retry_after(tmp_path, form):
+    """Both wire forms (RFC 9110 §10.2.3): media read only the digits before #446."""
+    until = datetime.now(UTC) + timedelta(hours=3)
+    header = "10800" if form == "seconds" else format_datetime(until, usegmt=True)
+
+    with pytest.raises(FileFailed):
+        await _fetcher(
+            tmp_path, lambda r: httpx.Response(503, headers={"retry-after": header})
+        ).download("https://m-download.invintus.com/1/a.mp4", tmp_path / "a")
+
+    hold = HoldBook(tmp_path / "holds").held("m-download.invintus.com")
+    assert abs((hold.expires_at - until).total_seconds()) < 60
+
+
+async def test_a_timed_hold_lets_the_next_command_through_once_it_ends(tmp_path):
+    past = datetime.now(UTC) - timedelta(hours=2)
+    HoldBook(tmp_path / "holds", clock=lambda: past).hold(
+        "m-download.invintus.com", status=429, detail="earlier", temporary=True
+    )
+
+    got = await _fetcher(tmp_path, lambda r: httpx.Response(200, content=b"x")).download(
+        "https://m-download.invintus.com/1/a.mp4", tmp_path / "a"
+    )
+
+    assert got.size_bytes == 1
 
 
 async def test_a_held_host_stops_the_next_command_without_a_request(tmp_path):
@@ -316,6 +351,41 @@ async def test_a_429_elsewhere_escalates_the_pacer_and_is_transient(tmp_path):
     assert HoldBook(tmp_path / "holds").held("example.org") is None
 
 
+@pytest.mark.parametrize("status", [429, 503])
+@pytest.mark.parametrize("form", ["seconds", "date"])
+async def test_a_long_retry_after_elsewhere_reaches_the_pacer(tmp_path, status, form):
+    """45 minutes is past media's in-handler wait, so the command stays pending and the
+    origin is asked once (#446). A 503 counts as a 429 does, as on fetch."""
+    clock, asked = Clock(), []
+    pacer = HostPacer(0.0, clock=clock)
+    until = datetime.now(UTC) + timedelta(minutes=45)
+    header = "2700" if form == "seconds" else format_datetime(until, usegmt=True)
+
+    def handler(request):
+        asked.append(1)
+        return httpx.Response(status, headers={"retry-after": header})
+
+    with pytest.raises(TransientMediaError, match="before the next request"):
+        await _fetcher(tmp_path, handler, pacer=pacer).download(
+            "https://example.org/a.mp3", tmp_path / "a"
+        )
+
+    assert len(asked) == 1
+    assert 2640 < pacer.wait_seconds("https://example.org/b") <= 2700
+    assert not (tmp_path / "holds").exists()
+
+
+async def test_a_plain_server_error_does_not_slow_the_host(tmp_path):
+    pacer = HostPacer(0.0)
+
+    with pytest.raises(TransientMediaError):
+        await _fetcher(tmp_path, lambda r: httpx.Response(502), pacer=pacer).download(
+            "https://example.org/a.mp3", tmp_path / "a"
+        )
+
+    assert pacer.wait_seconds("https://example.org/b") == 0.0
+
+
 async def test_invintus_requests_are_a_second_apart(tmp_path):
     """At most 1 request a second, whatever the fetch policy says (archiver#410 §7)."""
     sleeps = []
@@ -385,7 +455,9 @@ async def test_an_api_403_holds_the_api_host_and_refuses_the_command(tmp_path):
         )
 
     assert caught.value.reason == MediaReason.ORIGIN_REFUSED
-    assert HoldBook(tmp_path / "holds").held("api.v3.invintus.com").status == 403
+    hold = HoldBook(tmp_path / "holds").held("api.v3.invintus.com")
+    # A 403 is a refusal, not "later": an operator clears it (#446).
+    assert (hold.status, hold.expires_at) == (403, None)
 
 
 async def test_a_lookup_naming_no_download_is_extractor_failed(tmp_path):

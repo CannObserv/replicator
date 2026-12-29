@@ -11,6 +11,7 @@ from src.worker.pacing import (
     BACKOFF_DECAY_SECONDS,
     BACKOFF_FIRST_STEP,
     BACKOFF_MAX_HEADROOM,
+    MAX_STATED_WAIT_SECONDS,
     MAX_TRACKED_HOSTS,
     HostPacer,
 )
@@ -472,14 +473,117 @@ def test_a_retry_after_the_origin_sent_beats_the_multipliers_guess(clock):
     assert pacer.wait_seconds("https://example.test/b") == pytest.approx(45.0)
 
 
-def test_a_retry_after_is_capped_like_any_other_escalation(clock):
-    """An hour-long ``Retry-After`` is a wire value, and the wire is untrusted."""
+def test_a_retry_after_raises_the_interval_no_further_than_any_escalation(clock):
+    """The interval is a guess about spacing, so its cap stays. The time itself is honoured
+    apart from it (#446), below."""
     pacer = HostPacer(1.0, clock=clock)
     pacer.record("https://example.test/a")
 
     escalated = pacer.report_rate_limited("https://example.test/a", retry_after_seconds=3600.0)
 
     assert escalated == pytest.approx(1.0 + BACKOFF_MAX_HEADROOM)
+
+
+# --------------------------------------------------------------------------- a stated time (#446)
+
+ASKED = "https://example.test/a"
+
+
+def _asked(clock, seconds, interval=1.0) -> HostPacer:
+    pacer = HostPacer(interval, clock=clock)
+    pacer.record(ASKED)
+    pacer.report_rate_limited(ASKED, retry_after_seconds=seconds)
+    return pacer
+
+
+def test_a_retry_after_outlasts_the_escalation_window(clock):
+    """45 minutes asked for, 31 gone: the guess has lapsed and the stated time has not."""
+    pacer = _asked(clock, 2700.0)
+
+    clock.advance(BACKOFF_DECAY_SECONDS + 60)
+
+    assert pacer.wait_seconds(ASKED) == pytest.approx(2700.0 - BACKOFF_DECAY_SECONDS - 60)
+    clock.advance(2700.0 - BACKOFF_DECAY_SECONDS - 60)
+    assert pacer.wait_seconds(ASKED) == 0.0
+
+
+@pytest.mark.parametrize("asked", [86_400.0, float("inf")])
+def test_a_stated_time_is_honoured_for_an_hour_at_most(clock, asked):
+    """The wire is untrusted, and a parked command holds the patching gate shut."""
+    assert _asked(clock, asked).wait_seconds(ASKED) == MAX_STATED_WAIT_SECONDS == 3600.0
+
+
+def test_a_stated_time_binds_a_host_with_no_spacing_of_its_own(clock):
+    assert _asked(clock, 1800.0, interval=0.0).wait_seconds(ASKED) == pytest.approx(1800.0)
+
+
+@pytest.mark.parametrize("second", [None, 10.0, -5.0])
+def test_a_later_refusal_never_brings_a_stated_time_forward(clock, second):
+    pacer = _asked(clock, 3000.0)
+    clock.advance(5.0)
+
+    pacer.report_rate_limited(ASKED, retry_after_seconds=second)
+
+    assert pacer.wait_seconds(ASKED) == pytest.approx(2995.0)
+
+
+def test_a_later_refusal_can_move_a_stated_time_back(clock):
+    pacer = _asked(clock, 600.0)
+
+    pacer.report_rate_limited(ASKED, retry_after_seconds=3000.0)
+
+    assert pacer.wait_seconds(ASKED) == pytest.approx(3000.0)
+
+
+def test_a_request_already_past_the_wait_leaves_the_stated_time_standing(clock):
+    """Two in flight: one is refused, then the other is stamped."""
+    pacer = _asked(clock, 3000.0)
+    clock.advance(BACKOFF_DECAY_SECONDS + 1)
+
+    pacer.record(ASKED)
+
+    assert pacer.wait_seconds(ASKED) == pytest.approx(3000.0 - BACKOFF_DECAY_SECONDS - 1)
+
+
+def test_a_stated_time_that_has_passed_is_dropped(clock):
+    pacer = _asked(clock, 3000.0)
+    clock.advance(3000.0)
+
+    pacer.record(ASKED)
+
+    assert pacer.wait_seconds(ASKED) == pytest.approx(1.0)
+
+
+def test_pruning_keeps_a_host_whose_stated_time_is_still_running(clock):
+    pacer = _asked(clock, 3000.0)
+    clock.advance(BACKOFF_DECAY_SECONDS + 1)
+    for n in range(MAX_TRACKED_HOSTS):
+        pacer.record(f"https://host{n}.test/a")
+    clock.advance(2.0)
+
+    pacer.record("https://trigger.test/a")
+
+    assert pacer.tracked_hosts == 2
+    assert pacer.wait_seconds(ASKED) == pytest.approx(3000.0 - BACKOFF_DECAY_SECONDS - 3)
+
+
+def test_the_deferred_prune_retry_waits_out_a_stated_time(clock, monkeypatch):
+    """As for a live escalation: else a full rebuild runs on every record until it ends."""
+    pacer = HostPacer(1.0, clock=clock)
+    for n in range(MAX_TRACKED_HOSTS + 1):
+        pacer.record(f"https://host{n}.test/a")
+        pacer.report_rate_limited(f"https://host{n}.test/a", retry_after_seconds=3600.0)
+    pacer._prune(clock())
+    prunes = []
+    monkeypatch.setattr(pacer, "_prune", lambda now: prunes.append(now))
+
+    clock.advance(BACKOFF_DECAY_SECONDS + 1)
+    pacer.record("https://host0.test/a")
+    assert prunes == []
+
+    clock.advance(3600.0 - BACKOFF_DECAY_SECONDS)
+    pacer.record("https://host0.test/a")
+    assert len(prunes) == 1
 
 
 def test_a_retry_after_shorter_than_the_step_does_not_soften_the_escalation(clock):

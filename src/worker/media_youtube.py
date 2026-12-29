@@ -29,7 +29,8 @@ A failed run whose stderr names a bot challenge, a captcha, yt-dlp's "rate-limit
 YouTube", or any HTTP 429 writes one hold, ``www.youtube.com``: every YouTube source
 is canonicalised to that host before yt-dlp runs, and googlevideo is only reached
 inside a run the hold stops. The run fails ``origin_refused``, and every later yt-dlp
-run is refused before it starts, until an operator removes the hold. The age prompt
+run is refused before it starts while the hold lasts: until an operator removes it, or for
+a set time after a rate limit or a 429 (#446). The age prompt
 shares the bot challenge's "Sign in to confirm" prefix, so the marker is "not a bot".
 
 **What a fetched entry's ``url`` is.** The canonical watch URL with the format id
@@ -83,12 +84,10 @@ _TRANSIENT_MARKERS = (
 
 # Lowercased stderr markers of YouTube refusing this host, not one video (#384). Checked
 # before ``_TRANSIENT_MARKERS``, which a 429 was in before the operator chose to hold on it.
-_HOLD_MARKERS = (
-    "not a bot",
-    "captcha challenge",
-    "rate-limited by youtube",
-    "http error 429",
-)
+# A challenge comes first: its hold waits for an operator, so it wins over a rate limit
+# printed beside it (#446).
+_CHALLENGE_MARKERS = ("not a bot", "captcha challenge")
+_RATE_LIMIT_MARKERS = ("rate-limited by youtube", "http error 429")
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,7 +132,7 @@ def _format(entry: dict) -> YtFormat:
 def _hold_marker(text: str) -> str | None:
     """The marker in ``text`` that says YouTube refused this host, if any."""
     lowered = text.lower()
-    return next((m for m in _HOLD_MARKERS if m in lowered), None)
+    return next((m for m in (*_CHALLENGE_MARKERS, *_RATE_LIMIT_MARKERS) if m in lowered), None)
 
 
 def _classify(error: ToolError, socks: SocksGuard) -> Exception:
@@ -167,11 +166,15 @@ async def _run_guarded(fetcher: MediaFetcher, runner: Runner, *args: str, url: s
 def _hold_youtube(fetcher: MediaFetcher, url: str, marker: str, error: ToolError) -> FileFailed:
     # A 429's status is known (CR 4); a challenge has none, and its detail says what held it.
     status = 429 if marker == "http error 429" else 0
-    fetcher.holds.hold(
-        YOUTUBE_HOLD_HOST, status=status, detail=f"yt-dlp reported {marker!r} for {url[:200]}"
+    hold = fetcher.holds.hold(
+        YOUTUBE_HOLD_HOST,
+        status=status,
+        detail=f"yt-dlp reported {marker!r} for {url[:200]}",
+        temporary=marker in _RATE_LIMIT_MARKERS,
     )
+    # The hold first: the fact's detail is cut, and yt-dlp's text is long (#446).
     return FileFailed(
-        f"yt-dlp: {error}; {YOUTUBE_HOLD_HOST} is held until an operator clears it",
+        f"{hold.refusal}; yt-dlp: {error}",
         reason=MediaReason.ORIGIN_REFUSED,
         status_code=status or None,
     )

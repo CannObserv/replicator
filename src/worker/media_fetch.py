@@ -27,7 +27,8 @@ never spliced. The sha256 is always of the whole file. A file that fails
   the shared pacer's floor, so it binds fetch and capture too (#390);
 - every media request identifies as ``co-replicator/1.0``;
 - the **first** 429 or 503 from any Invintus host, or 403 from its API, *holds* that
-  host: a file under ``REPLICATOR_MEDIA_HOLDS_DIR`` an operator removes to clear it.
+  host: a file under ``REPLICATOR_MEDIA_HOLDS_DIR``. After a 429 or 503 the hold ends by
+  itself (#446); after a 403 an operator removes the file.
   The request is not retried, and it answers ``origin_refused``. A held host is
   refused before any request, so the next command stops too.
 
@@ -42,7 +43,7 @@ it also claims, with no ``await`` between the two:
   as its bytes land, an encode's is held until it ends, and ``free`` counts neither
   twice.
 
-Elsewhere, a 429 escalates the shared ``HostPacer`` as a fetch's does, and 408, 429
+Elsewhere, a 429 or 503 escalates the shared ``HostPacer`` as a fetch's does, and 408, 429
 and 5xx are retried in-handler a bounded number of times before the command is left
 pending (``TransientMediaError``). In-handler, because the media group's reclaim
 idle outlasts its deadline: a retry through the PEL would come back in hours.
@@ -77,7 +78,7 @@ from src.core.logging import get_logger
 from src.worker.egress import DestinationGuard
 from src.worker.holds import HoldBook, is_invintus
 from src.worker.media_plan import Invintus
-from src.worker.pacing import HostPacer
+from src.worker.pacing import RATE_LIMIT_STATUSES, HostPacer, parse_retry_after
 
 logger = get_logger(__name__)
 
@@ -103,8 +104,6 @@ _INVINTUS_HEADERS = {"authorization": "embedder", "wsc-api-key": INVINTUS_EMBEDD
 # starts; N multi-GB bodies are N long connections, which archiver#410 never agreed to.
 # The operator's rule, so a constant, as the pacer's floor for these hosts is.
 INVINTUS_DOWNLOADS_PER_HOST = 1
-# The statuses that stop Invintus, and hold the host they came from.
-_INVINTUS_STOPS = frozenset({429, 503})
 _RETRYABLE = frozenset({408, 429})
 _MAX_REDIRECTS = 10
 _CHUNK = 1024 * 1024
@@ -341,7 +340,7 @@ class MediaFetcher:
             waited = 0.0
             while (wait := self._pacer.wait_seconds(url)) > 0:
                 if waited + wait > _MAX_PACE_SECONDS:
-                    raise _Retryable(f"{host} asks for {wait:.0f} s between requests")
+                    raise _Retryable(f"{host} asks for {wait:.0f} s before the next request")
                 await self._sleep(wait)
                 self._check_stop()
                 waited += wait
@@ -379,17 +378,24 @@ class MediaFetcher:
                 )
             yield
 
-    def _stop_on(self, url: str, status: int) -> None:
-        """Hold the host and refuse, if this answer is one that stops Invintus."""
+    def _stop_on(self, url: str, status: int, retry_after: float | None) -> None:
+        """Hold the host and refuse, if this answer is one that stops Invintus.
+
+        A 429 or 503 holds it for a set time; an API 403 until an operator clears it (#446).
+        """
         host = (urlsplit(url).hostname or "").lower()
-        stops = (is_invintus(host) and status in _INVINTUS_STOPS) or (
-            host == INVINTUS_API_HOST and status == 403
-        )
-        if not stops:
+        temporary = is_invintus(host) and status in RATE_LIMIT_STATUSES
+        if not temporary and not (host == INVINTUS_API_HOST and status == 403):
             return
-        self.holds.hold(host, status=status, detail=f"{url[:200]} answered HTTP {status}")
+        hold = self.holds.hold(
+            host,
+            status=status,
+            detail=f"{url[:200]} answered HTTP {status}",
+            temporary=temporary,
+            retry_after_seconds=retry_after,
+        )
         raise FileFailed(
-            f"{url[:200]} answered HTTP {status}: {host} is held until an operator clears it",
+            f"{url[:200]} answered HTTP {status}: {hold.refusal}",
             reason=MediaReason.ORIGIN_REFUSED,
             status_code=status,
         )
@@ -398,12 +404,10 @@ class MediaFetcher:
         status = response.status_code
         if 200 <= status < 300:
             return
-        self._stop_on(url, status)
-        if status == 429:
-            retry_after = response.headers.get("retry-after", "")
-            self._pacer.report_rate_limited(
-                url, retry_after_seconds=float(retry_after) if retry_after.isdigit() else None
-            )
+        retry_after = parse_retry_after(response.headers.get("retry-after"), datetime.now(UTC))
+        self._stop_on(url, status, retry_after)
+        if status in RATE_LIMIT_STATUSES:
+            self._pacer.report_rate_limited(url, retry_after_seconds=retry_after)
         if status >= 500 or status in _RETRYABLE:
             raise _Retryable(f"{url[:200]} answered HTTP {status}")
         raise FileFailed(

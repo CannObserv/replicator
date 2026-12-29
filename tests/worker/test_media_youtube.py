@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -144,10 +145,10 @@ AGE = f"ERROR: [youtube] x: Sign in to confirm your age. This video may be inapp
 
 @pytest.mark.parametrize(
     "stderr",
-    [BOT_ASCII, BOT_CURLY, CAPTCHA, RATE_LIMITED],
-    ids=["bot-ascii", "bot-curly", "captcha", "rate-limited"],
+    [BOT_ASCII, BOT_CURLY, CAPTCHA],
+    ids=["bot-ascii", "bot-curly", "captcha"],
 )
-async def test_a_host_level_refusal_holds_youtube_and_is_origin_refused(tmp_path, stderr):
+async def test_a_challenge_holds_youtube_until_an_operator_clears_it(tmp_path, stderr):
     with pytest.raises(FileFailed) as caught:
         await youtube_plan(_fetcher(tmp_path), SOURCE, tmp_path, runner=FakeYtDlp(error=stderr))
 
@@ -156,6 +157,47 @@ async def test_a_host_level_refusal_holds_youtube_and_is_origin_refused(tmp_path
     hold = HoldBook(tmp_path / "holds").held("www.youtube.com")
     assert hold is not None and hold.status == 0
     assert SOURCE.url in hold.detail
+    assert hold.expires_at is None
+    assert "an operator clears it" in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("stderr", "status"), [(RATE_LIMITED, 0), (HTTP_429, 429)], ids=["rate-limited", "http-429"]
+)
+async def test_a_rate_limit_holds_youtube_for_a_set_time(tmp_path, stderr, status):
+    """yt-dlp passes no ``Retry-After`` on, so the hour is all there is to go by (#446)."""
+    with pytest.raises(FileFailed) as caught:
+        await youtube_plan(_fetcher(tmp_path), SOURCE, tmp_path, runner=FakeYtDlp(error=stderr))
+
+    assert caught.value.reason == MediaReason.ORIGIN_REFUSED
+    hold = HoldBook(tmp_path / "holds").held("www.youtube.com")
+    assert hold.status == status
+    left = (hold.expires_at - datetime.now(UTC)).total_seconds()
+    assert 3540 < left <= 3600
+
+
+async def test_the_end_of_a_hold_comes_before_yt_dlps_text(tmp_path):
+    """A fact's ``detail`` is cut at 500 characters, and yt-dlp's stderr tail is long."""
+    stderr = f"{'WARNING: noise. ' * 100}\n{RATE_LIMITED}"
+
+    with pytest.raises(FileFailed) as caught:
+        await youtube_plan(_fetcher(tmp_path), SOURCE, tmp_path, runner=FakeYtDlp(error=stderr))
+
+    assert "ask again after that" in str(caught.value)[:500]
+
+
+@pytest.mark.parametrize("rate_limit", [RATE_LIMITED, HTTP_429])
+async def test_a_challenge_beside_a_rate_limit_still_waits_for_an_operator(tmp_path, rate_limit):
+    """Whichever is printed first: only the challenge says this host is refused."""
+    for n, stderr in enumerate((f"{rate_limit}\n{BOT_ASCII}", f"{CAPTCHA}\n{rate_limit}")):
+        directory = tmp_path / str(n)
+        directory.mkdir()
+        with pytest.raises(FileFailed):
+            await youtube_plan(
+                _fetcher(directory), SOURCE, directory, runner=FakeYtDlp(error=stderr)
+            )
+
+        assert HoldBook(directory / "holds").held("www.youtube.com").expires_at is None
 
 
 async def test_a_429_holds_youtube_with_its_status(tmp_path):
