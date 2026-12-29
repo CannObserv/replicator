@@ -168,8 +168,8 @@ build reads `/etc/replicator/co-pypi-reader.json`.
 `User=exedev` back. `exedev` lost nothing, because only the group changed, and systemd
 chowns the state directory back at start, recursively, keeping modes (measured both ways,
 2026-11-15). The runtime stamp moved from `build-id` to
-`build-id.env` for exactly this. Root writes it, under a name the older unit never
-truncates, and removes the old name for the older unit to recreate as its own.
+`build-id.env` for this: root writes a name the older unit never truncates, and
+removes the old one for it to recreate.
 
 ### Media's tools and stop (#362)
 
@@ -251,7 +251,7 @@ anonymously, sharing 60 requests an hour with the deploy's CI gate.
 | Situation | Action |
 |---|---|
 | Code merged to main | `scripts/deploy.sh` — or `shipping-work`, which runs it. No `uv sync`, no `cp`, no restart by hand |
-| Rolling back | `scripts/deploy.sh <sha12>` of the build to return to (`ls /srv/replicator/releases`) |
+| Rolling back | `scripts/deploy.sh <sha12>` of the build to return to (`ls /srv/replicator/releases`). Past #446, first [remove ended holds](POLITENESS.md#how-a-hold-ends-446) |
 | Which build is live | `readlink /srv/replicator/live`, `cat /run/replicator/build-id.env`, or the `"worker ready"` line's `build` |
 | Testing a worktree/branch | `uv run python -m src.worker.main` (set distinct `REPLICATOR_CONSUMER_NAME` **and** `REPLICATOR_REPLICATE_CONSUMER_NAME`, and, with media on, `REPLICATOR_MEDIA_CONSUMER_NAME` — **required** while the service runs, since #77 makes both loops derive the names the unit registers under). It builds no provider writer: see [the release check](#the-release-check--only-a-release-builds-a-writer-52-151) |
 | Debugging the live service | `journalctl -u replicator -f` (`exedev` reads the system journal through `adm`) |
