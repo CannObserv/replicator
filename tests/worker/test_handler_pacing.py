@@ -454,8 +454,8 @@ def test_the_retry_after_parse_covers_both_wire_forms_and_the_rubbish(value, exp
     falls through to the date parse and then to ``None``, which the pacer reads as
     "no header" and answers with the multiplier.
 
-    The last three rows are what ``int()`` alone would have accepted against that
-    same claim (CR #16): PEP 515 underscores, non-ASCII decimal digits, and a
+    ``1_0``, ``١٢٣`` and ``+120`` are what ``int()`` alone would have accepted against
+    that same claim (CR #16): PEP 515 underscores, non-ASCII decimal digits, and a
     leading sign. ``1_0`` parsing as ten is the one with teeth — it is a wrong
     number rather than a rejected one.
 
@@ -463,7 +463,10 @@ def test_the_retry_after_parse_covers_both_wire_forms_and_the_rubbish(value, exp
     pacer identically either way — a negative ``asked`` loses to the multiplier's
     step exactly as ``None`` does — so this is the grammar being stated once rather
     than a behaviour change. A genuinely past deadline still arrives negative, via
-    the HTTP-date row below it.
+    the HTTP-date row for 2024.
+
+    The last two rows are dates whose zone or hour is too long for a C int, on which
+    ``parsedate_to_datetime`` raises ``OverflowError`` (#446).
     """
     now = datetime(2025, 1, 1, tzinfo=UTC)
 
