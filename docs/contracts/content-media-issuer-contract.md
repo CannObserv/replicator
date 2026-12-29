@@ -52,17 +52,16 @@ six extensions (`mp4`, `webm`, `mkv`, `mp3`, `m4a`, `ogg`), are kept. Any other 
 
 **YouTube URLs aren't served from this host today.** YouTube answers it with a bot challenge (last
 tried 2026-12-19): the command fails `origin_refused` and [holds YouTube](#politeness), and later
-ones are refused unsent.
-The yt-dlp path stays in the worker for #451, a route through a proxy.
+ones are refused unsent. The yt-dlp path stays for #451, a route through a proxy.
 
-**Until then, issue the address of a copy:** downloaded elsewhere, uploaded to a public address
-that serves the file itself (no share page, no Drive), and fetched here as plain HTTP. Keep it
-there until the fact arrives: a retry fetches it again. Which file to upload:
+**Until then, issue the address of a copy:** downloaded elsewhere, then uploaded to a public
+address that serves the file itself (no share page, no Drive). Keep it there until the fact
+arrives: a retry fetches it again. Which file to upload:
 
 | Wanted | Upload | Result |
 |---|---|---|
 | The video, or more than one output | The merged video and audio (`mp4`, `webm` or `mkv`) | `full` is that file verbatim. `audio_track` is a stream copy out of it, not YouTube's own audio file. `analysis-audio/1` is made from it. |
-| Only `analysis-audio/1` | YouTube's own audio file | Encoded, or adopted if [Gate B](#the-gate-b-cache-method-adopted) measured the same bytes. `full` would keep that file verbatim; `audio_track` would be `not_applicable` (`source_is_audio`). |
+| Only `analysis-audio/1` | YouTube's own audio file | Encoded, or adopted if [Gate B](#the-gate-b-cache-method-adopted) measured the same bytes. `full` keeps that file verbatim; `audio_track` is `not_applicable` (`source_is_audio`). |
 
 **The fact names the copy, never YouTube:** `fetched[]` gives `via: http` and the address the file
 was served from. The issuer keeps the YouTube address.
@@ -159,7 +158,7 @@ plus `REPLICATOR_MEDIA_CLAIM_MIN_IDLE_MS` ago, 8 h 10 m by default), `REPLICATOR
 is logged and treated as empty). Enabling needs `REPLICATOR_PERMANENT_BUCKET`, where the analysis
 copy lands.
 
-Why these numbers, and what they rest on: [the reference](content-media-issuer-reference.md#the-deadline-and-the-ceiling).
+Why these numbers: [the reference](content-media-issuer-reference.md#the-deadline-and-the-ceiling).
 
 **Archiver's reaper horizon must exceed the deadline plus the reclaim idle, with room for a
 retry:** a command can run 4 h and fail transiently at the end, and is reclaimed no sooner than
