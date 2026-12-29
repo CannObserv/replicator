@@ -306,7 +306,8 @@ published `content.fetch-policy` interval may exceed the window, and a 429 or 50
 2 s, 4 s, then 8 s from the fallback, so by the third refusal with no 30-minute gap the
 interval is past the window and a burst queued for that host parks — as does a `Retry-After`
 longer than the window, honoured for up to 1 hour
-([POLITENESS.md](../POLITENESS.md#escalation-on-429-and-503)). An
+([POLITENESS.md](../POLITENESS.md#escalation-on-429-and-503)). A reaper timeout under that
+re-issues a command that is only waiting, and both are then fetched (#446). An
 operator can cause it too, by setting `REPLICATOR_MIN_HOST_INTERVAL_SECONDS` above the window.
 A refusing host is therefore the one whose commands park, which changes what a reaper should
 expect, so it is stated here rather than left to be discovered.

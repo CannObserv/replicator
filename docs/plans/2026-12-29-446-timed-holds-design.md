@@ -156,6 +156,11 @@ a host is held.** That's true today too.
   on a hold.
 - **A host that refuses every request still keeps the patching gate shut,** as today. The bound
   limits one wait, not how many there are.
+- **Watcher re-issues a fetch before a long wait ends.** Its reaper times out at 1,800 s and gives up
+  after 3 re-issues. During a 1-hour wait it sends up to two more commands for the same URL. All of
+  them run when the wait ends, spaced by the pacer. A host that refuses for over 30 minutes already
+  has this effect today. Raising `WATCHER_FETCH_COMMAND_TIMEOUT_SECONDS` above an hour avoids it,
+  and the notice says so.
 - **Expiry uses the wall clock.** A clock step moves the end of a hold.
 
 ## Testing
