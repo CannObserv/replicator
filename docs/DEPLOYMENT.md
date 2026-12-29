@@ -165,7 +165,7 @@ Then deploy from a session that has the group: `sg replicator -c 'scripts/deploy
 build reads `/etc/replicator/co-pypi-reader.json`.
 
 **Rolling back past #202** (`scripts/deploy.sh <sha12>` of an older build) puts
-`User=exedev` back. `exedev` lost nothing, because only the group changed, and systemd
+`User=exedev` back. `exedev` lost nothing (only the group changed), and systemd
 chowns the state directory back at start, recursively, keeping modes (measured both ways,
 2026-11-15). The runtime stamp moved from `build-id` to
 `build-id.env` for this: root writes a name the older unit never truncates, and
@@ -182,7 +182,7 @@ contract](contracts/content-media-issuer-contract.md#enabling-it-on-a-host).
 **The deploy installs the release's pinned `chromium-headless-shell`**, in `migrate`,
 before the switch. It installs as `replicator`, into the state directory, from the release's
 own venv, so a Playwright bump (a Dependabot PR included) needs no hand step, and a rollback
-installs its own revision. With the revision already there, the install does nothing.
+installs its own revision, if it isn't there.
 Each revision is ~282 MB (measured on Playwright 1.65.2). The GC runs while the release this deploy
 prunes is still on disk, so up to three revisions can be kept (~0.85 GB), and only after
 consecutive bumps.
