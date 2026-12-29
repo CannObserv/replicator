@@ -1,10 +1,9 @@
 # The `content.media` issuer contract
 
 **Status: live on co-replicator** (#362, enabled 2026-12-20). `src/` runs a `content.media`
-loop when `REPLICATOR_MEDIA_ENABLED` is set; it is off by default on every host. **Archiver may issue
-only on a host whose `worker ready` reports `media: enabled`**: Replicator creates the group
-`replicator.media` at `0`, then Archiver writes the stream. Like capture's, a group created
-first means no command is skipped.
+loop when `REPLICATOR_MEDIA_ENABLED` is set (off by default). **Archiver may issue only on a host
+whose `worker ready` reports `media: enabled`**: Replicator creates the group `replicator.media`
+at `0` first, so no command is skipped.
 
 **What it does.** The loop fetches a recording once: TVW through Invintus, anything else over
 plain HTTP. YouTube refuses this host, so [send an uploaded copy](#youtube-recordings-385). It
@@ -14,9 +13,9 @@ outcome on `content.artifacts` (archiver#410 §§2–8, cannobserv#861).
 **Audience:** Archiver, the sole issuer ([archiver#662](https://github.com/CannObserv/archiver/issues/662)).
 
 **Companions.** The wire models are co-core's `ContentMediaCommand`, `MediaStoredEvent` and
-`MediaFailedEvent` (co-core 0.54.10, cannobserv#861; the kept originals 0.54.12, cannobserv#884). Their docstrings and cannobserv
-`docs/change_bus/media.md` state the shape. This document states the limits, the obligations
-and the `reason` registry. Why Replicator may make a rendition at all:
+`MediaFailedEvent` (co-core 0.54.10, cannobserv#861; the kept originals 0.54.12, cannobserv#884),
+whose docstrings and cannobserv `docs/change_bus/media.md` state the shape. This document states
+the limits, the obligations and the `reason` registry. Why Replicator may make a rendition at all:
 [the charter](replicator-boundaries.md#asked-and-answered--the-analysis-rendition-362-2026-12-17).
 
 ---
@@ -31,7 +30,7 @@ and the `reason` registry. Why Replicator may make a rendition at all:
 | `url` | `http(s)` only. Echoed on both facts. |
 | `info_source_id` | Echoed, never read (#28). |
 | `outputs` | One or more of `full`, `audio_track`, `audio_rendition`, `analysis-audio/1`, with no repeats. |
-| `keep_originals` | `false` by default. `true` keeps each kept output in the permanent store as well as at the destination (#388, [below](#keeping-the-originals-388)). Retention is the issuer's policy, so it is a field, never a setting. |
+| `keep_originals` | `false` by default. `true` keeps each kept output in the permanent store as well as at the destination (#388, [below](#keeping-the-originals-388)). |
 | `kept_storage_class` | With `keep_originals` only: `STANDARD`, `NEARLINE`, `COLDLINE` or `ARCHIVE`, set on the permanent copy alone. `null` takes the bucket's default. Any other value, or a class without the opt-in, is refused `invalid_request_options`. |
 | `destination` | Needed whenever a kept output (the first three) is asked for. `provider` must be `gcs`. `credentials_alias` must be provisioned here. `stems` must hold exactly one stem per kept output. `object_options`' `storage_class`, `cache_control` and `content_disposition` are set on each kept output Replicator creates, as `content.replicate` sets them; other keys are never sent. A value neither a string nor `null` refuses the command `invalid_destination` (#380); one the provider refuses (400) closes the output so. Unset takes the bucket's defaults. An object already at its key keeps its own. `info_item_rep_spec_id` is echoed, never read. |
 
@@ -51,8 +50,8 @@ six extensions (`mp4`, `webm`, `mkv`, `mp3`, `m4a`, `ogg`), are kept. Any other 
 ## YouTube recordings (#385)
 
 **YouTube URLs aren't served from this host today.** YouTube answers it with a bot challenge (last
-tried 2026-12-19): the command fails `origin_refused` and [holds YouTube](#politeness), and later
-ones are refused unsent. The yt-dlp path stays for #451, a route through a proxy.
+tried 2026-12-19), which fails `origin_refused` and [holds YouTube](#politeness). The yt-dlp path
+stays for #451, a route through a proxy.
 
 **Until then, issue the address of a copy:** downloaded elsewhere, then uploaded to a public
 address that serves the file itself (no share page, no Drive). Keep it there until the fact
@@ -91,8 +90,7 @@ was served from. The issuer keeps the YouTube address.
      (#369).
 3. **Keeps each output independently.** A file over the ceiling fails only the outputs that need
    it; the rest are still stored. A kept output is written **create-if-absent**: identical bytes
-   already at the key count as stored, and different bytes fail `write_conflict`. Writes are
-   chunked, so a stop is honoured between chunks. `keep_originals` adds a permanent copy first
+   already at the key count as stored, and different bytes fail `write_conflict`. `keep_originals` adds a permanent copy first
    ([below](#keeping-the-originals-388)).
 4. **Stores, then publishes.** `media_stored` if any output stored. Otherwise a terminal
    `media_failed` carrying every output's result. Either way the entry is acked and the dedupe key
@@ -199,17 +197,25 @@ command (#371, below). With N > 1:
 
 ## Politeness
 
-Each HTTP request is paced by fetch's pacer, one at a time per host across commands, so an
-origin's tolerance is one number. yt-dlp's requests are its own and aren't. **Invintus**
-(`api.v3.invintus.com` and `m-download.invintus.com`) has a floor of 1 request a second per host,
-and serves one download at a time per host, as `co-replicator/1.0`. **The first 429 or 503 from an Invintus host, or a 403 from its API,
-holds that host.** The command closes `origin_refused`. Every later command for that host
-is refused `origin_refused` before any request, as fetch and capture are (#390), until an operator removes the hold file
-`REPLICATOR_MEDIA_HOLDS_DIR/<host>` (`rm`). Details: [POLITENESS.md](../POLITENESS.md#held-hosts-362-390).
-**YouTube is held the same way** (#384), under one key, `www.youtube.com`, when a yt-dlp run
-reports a bot challenge (`not a bot`), a captcha, `rate-limited by YouTube`, or any HTTP 429.
-An age prompt, a removed video and a 403 are about one video and hold nothing. Any other HTTP
-host's 429 is fetch's: the pacer backs off, honouring `Retry-After`, and the command retries.
+Each HTTP request is paced by fetch's pacer, one at a time per host across commands; yt-dlp's
+aren't. **Invintus** (`api.v3.invintus.com`, `m-download.invintus.com`) gets at most 1 request a
+second and one download at a time per host, as `co-replicator/1.0`.
+
+**A refusal holds the host.** The command closes `origin_refused`, and so does every later one for
+that host, unsent, as on fetch and capture (#390). What the origin said decides how long (#446):
+
+| The origin said | The hold ends |
+|---|---|
+| Invintus: a 429 or 503. YouTube: an HTTP 429, or `rate-limited by YouTube` | **By itself,** after 1 hour or the origin's `Retry-After`, whichever is longer. A refusal within 24 hours of the last hold's end doubles it. Never over 24 hours. |
+| Invintus's API: a 403. YouTube: a bot challenge (`not a bot`) or a captcha | **When an operator removes the file** `REPLICATOR_MEDIA_HOLDS_DIR/<host>` |
+
+**`detail` says which:** `<host> is held until <UTC time>`, or `an operator clears it`. Nothing
+re-issues the command. Send it again after that time, under a fresh `command_id`, and keep back
+your queue for that host until then: each command sent sooner closes too.
+
+YouTube has one key, `www.youtube.com` (#384). An age prompt, a removed video or a 403 there is
+about one video and holds nothing. On any other host, a 429 or 503 slows the pacer and the command
+retries, no sooner than a `Retry-After` of up to 1 hour. Details: [POLITENESS.md](../POLITENESS.md#held-hosts-362-390).
 
 ## What Replicator refuses: the `reason` registry
 
@@ -224,7 +230,7 @@ wherever the remedy is fetch's.
 | `provider_disabled` | command / output | A provider other than `gcs`, or one the binding doesn't name; the alias has no writer here (the release check, or credentials that won't build); or the provider refused the write (403). |
 | `invalid_destination` | command / output | A stem is not a usable key under the alias's root, an `object_options` value is neither a string nor `null` (#380), or the provider answered 400. |
 | `media_too_large` | output | A file the output needs is over `REPLICATOR_MEDIA_MAX_BYTES`. `detail` gives the size, announced or observed. |
-| `origin_refused` | output | An Invintus host answered 429 or 503, or its API 403; or YouTube answered a bot challenge, a captcha or a 429 (#384); or the host is held from an earlier one. Retrying is the operator's call, after removing the hold. |
+| `origin_refused` | output | Invintus or YouTube refused this host, now or earlier, and it is [held](#politeness). Send it again after the time `detail` gives; if it gives none, once an operator has cleared the hold. |
 | `source_is_audio` | output, `not_applicable` | `audio_track` of an audio-only item. |
 | `no_rendition` | output, `not_applicable` | `audio_rendition` where the platform publishes none (YouTube, HTTP), or Invintus answered 403, 404 or 410 for the MP3. |
 | `not_fetchable` | command / output | Not `http(s)` with a host, a hop that isn't, or more than 10 redirects. |
@@ -235,8 +241,8 @@ wherever the remedy is fetch's.
 | `deadline_exceeded` | output | `REPLICATOR_MEDIA_MAX_SECONDS` passed before the output was stored. |
 | `write_conflict` | output | Different bytes already sit at the output's content-addressed key. |
 
-**Transient, never a fact:** a broker or provider outage, a 5xx or 408 (and a 429 outside
-Invintus and YouTube), a DNS failure, a timeout, a full disk (`REPLICATOR_MEDIA_DISK_RESERVE_BYTES`), a stop, and the kept-original
+**Transient, never a fact:** a broker or provider outage, a 5xx, 408 or 429 that sets no
+[hold](#politeness), a DNS failure, a timeout, a full disk (`REPLICATOR_MEDIA_DISK_RESERVE_BYTES`), a stop, and the kept-original
 cases [above](#keeping-the-originals-388). The entry stays pending
 and is redelivered after the reclaim idle.
 
@@ -256,11 +262,11 @@ All operator acts, in order:
 
 1. **The broker:** `content.media` and `content.media.dlq` granted to `replicator`, including
    `XGROUP CREATE` (broker#185).
-2. **The destination:** done. Media writes through the existing `gcs-publication` binding to
-   `co-gcs-publication` (cli#1558, 2026-12-19): its writer holds `objectCreator`, and
-   `objectViewer` for the read before each write. Also `create` on `co-gcs-replicator`, which
-   persist already holds. The kept-originals copy (#388) needs the alias's writer to `get` from
-   `co-gcs-replicator`; `co-gcs-publication-writer` holds `objectViewer` there since #114.
+2. **The destination:** done (cli#1558, 2026-12-19), through the existing `gcs-publication`
+   binding to `co-gcs-publication`: its writer holds `objectCreator`, and `objectViewer` for the
+   read before each write. Also `create` on `co-gcs-replicator`, which persist already holds. The
+   kept-originals copy (#388) needs the alias's writer to `get` from there;
+   `co-gcs-publication-writer` holds `objectViewer` on it since #114.
 3. **`/etc/replicator/.env`:** `REPLICATOR_MEDIA_ENABLED=true`. Optionally
    `REPLICATOR_MEDIA_SEED_INDEX_FILE`. [The limits](#limits-and-the-numbers-to-size-against) list the rest.
 4. **Deploy and restart.** Then check that `worker ready` reports `media: enabled`, `media_group`,
@@ -270,8 +276,7 @@ All operator acts, in order:
 5. **Tell Archiver** the group exists (archiver#662).
 
 ffmpeg (with libopus) and ffprobe come from apt (6.1.1 on co-replicator, 2026-12-18), patched with
-the host and never installed by a deploy. yt-dlp rides the release's venv, so a deploy updates it
-and Dependabot proposes the bumps.
+the host, never by a deploy. yt-dlp rides the release's venv; Dependabot proposes its bumps.
 
 **A stop abandons a media command; it does not drain it, and the next boot resumes it (#371).** The
 handler cancels the work, kills its subprocess group and leaves the entry pending, its scratch
@@ -282,18 +287,16 @@ partial, and resumes an upload's session. Each kind:
 [the reference](content-media-issuer-reference.md#how-a-delivery-resumes-371).
 
 A transient failure with no stop deletes the directory, as does a published fact: its reclaim is
-hours away, and kept scratch would sit beside new commands. A stop's worst case for one entry
-becomes about 8 h (a delivery, then the next in full). So the deadline is outside
-`TimeoutStopSec`'s budget. Inside it: one upload chunk in flight, one kept-original rewrite call
+hours away, and kept scratch would sit beside new commands. A stop's worst case for one entry is
+about 8 h (two deliveries), so the deadline is outside `TimeoutStopSec`'s budget. Inside it: one upload chunk in flight, one kept-original rewrite call
 (60 s), or one Gate B adoption copy (`REPLICATOR_REPLICATE_WRITE_TIMEOUT_SECONDS`), alongside the other loops'
 drains.
 
 ## Charter check
 
 **Test 1:** every byte is content-addressed and rebuildable by re-fetch. The holds are host state
-an operator clears, not per-resource history. A stopped command's kept scratch (#371) is a cache of
-the same bytes, rebuildable by re-fetch, reaped on a bound derived from the deadline and the
-reclaim idle; it records nothing about a resource beyond one command. A kept original (#388) is
+that ends, not per-resource history. A stopped command's kept scratch (#371) is a cache of
+the same bytes for one command, reaped on a bound derived from the deadline and the reclaim idle. A kept original (#388) is
 content-addressed bytes kept on the issuer's request, as persist keeps them, under the same
 layout. **Test 2:** the pacer, the holds, the disk reserve
 and the egress guard are cross-command resources only the fetcher sees; keeping originals, and

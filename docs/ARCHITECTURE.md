@@ -48,8 +48,8 @@ src/worker/browser_egress.py — The browser's egress guard: a per-render SOCKS5
 src/worker/browser_cgroup.py — The delegated browser/ cgroup (cap, swap 0, group-kill, pids) and the worker leaf's memory.low re-claim (#138)
 src/worker/reporter.py — The failure fact behind the FailureReporter seam: fetch_failed on content.blobs
 src/worker/retention.py — The sweep task: cadence, usage accounting, ceiling reporting
-src/worker/pacing.py — Per-host request spacing; the mechanism half of politeness (#12, escalating on 429 since #25), with Invintus's fixed floor (#390)
-src/worker/holds.py — HoldBook: the hosts that refused us, one file each; media sets, every fetching path reads, an operator clears (#362, #390)
+src/worker/pacing.py — Per-host request spacing; the mechanism half of politeness (#12, escalating on 429 since #25), with Invintus's fixed floor (#390) and a stated `Retry-After` (#446)
+src/worker/holds.py — HoldBook: the hosts that refused us, one file each; media sets, every fetching path reads; time or an operator ends one (#362, #390, #446)
 src/worker/policy.py — The content.fetch-policy consumer: the map, and the groupless tail (#19)
 src/storage/    — Temp-tier policy only. The store itself is co-core's: `co_core_sync.drivers.blobstore` (cannobserv#475, #114)
 src/storage/sweeper.py — Retention: TTL reap, stale temps, empty shards; the measured size

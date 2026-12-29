@@ -27,11 +27,9 @@ DLQ for being paced.
 **It also inherits the ceiling's granularity, and parking alone is therefore not a sufficient
 mechanism.** A parked message returns via `claim_stale`, so the finest per-host spacing it can
 express is `REPLICATOR_CLAIM_MIN_IDLE_MS` — **60 s by default**. Watcher's baseline was
-`DEFAULT_MIN_INTERVAL = 1.0` s (`watcher/src/core/rate_limiter.py` as it stood then; the
-file was deleted with the cutover), backing off to `BACKOFF_MAX_INTERVAL = 60.0` s. So parking matches the *backoff* case almost exactly and
-misses the *normal* case by 60×: implemented naively, every host would be paced at 1/60th of
-the rate the cluster runs at now. The failure is silent and in the safe direction, which is
-what makes it easy to ship.
+`DEFAULT_MIN_INTERVAL = 1.0` s (`watcher/src/core/rate_limiter.py`, deleted with the cutover),
+backing off to `BACKOFF_MAX_INTERVAL = 60.0` s. So parking alone matches the *backoff* case and
+misses the *normal* one by 60×, silently and in the safe direction, which makes it easy to ship.
 
 The constraint, stated so a design has to answer it: **a serial consume path cannot both sleep
 for a short wait and stay available to other hosts.** Sleeping in the handler blocks every
@@ -185,41 +183,41 @@ That field appears on any frame that failed validation; the frame's values never
   status to `HostPacer.report_rate_limited`, which multiplies the interval in
   force by `BACKOFF_MULTIPLIER` (×2, first step ≥ 2 s) up to
   `BACKOFF_MAX_HEADROOM` (60 s) **above that host's floor**, and drops it in one
-  step once `BACKOFF_DECAY_SECONDS` (1800 s) pass without another refusal. Six
+  step once `BACKOFF_DECAY_SECONDS` (1800 s) pass without another refusal. Media
+  reports both statuses too, for any host it doesn't hold. Seven
   rules an agent has to keep:
   - **The published number stays the floor.** Escalation may only ever raise the
     effective interval above it. The floor is re-resolved on every read rather
     than folded into the escalation, so a republished policy — or a revocation —
-    takes effect on the next command instead of being shadowed by a number this
-    service invented. A host that once 429'd can never come back less polite.
-  - **The ceiling is headroom above that floor, not an absolute interval.**
-    Watcher's was absolute (`BACKOFF_MAX_INTERVAL`) and could be: it had one
-    global floor of 1 s and no per-host published numbers. Replicator has them
-    (#19), so an absolute ceiling would make the mechanism silently inert for
-    every host whose policy already exceeds it — the origins an issuer has
-    already marked fragile, and therefore the likeliest to go on refusing. The
-    constant is named for the shape (`BACKOFF_MAX_HEADROOM`) because the old name
-    is what made the wrong reading plausible (CR #14).
+    takes effect on the next command. A host that once 429'd can never come back
+    less polite.
+  - **The ceiling is headroom above that floor, not an absolute interval** (CR #14).
+    Watcher's was absolute (`BACKOFF_MAX_INTERVAL`), over one global floor of 1 s.
+    With per-host published numbers (#19), an absolute ceiling would be silently
+    inert for every host whose policy already exceeds it: the origins already
+    marked fragile, and so the likeliest to go on refusing.
   - **Narrower than transient.** Keyed on the *status*, not on the exception type:
     a 500 or a 504 is a `TransientFetchError` too, but it is an origin bug or a
     slow upstream rather than a statement about request rate, and slowing a host
     for a fault more requests would not have caused buys nothing.
   - **The quiet window is measured from the last refusal, not the last request.**
-    Watcher's `Domain.last_request_at` reads like the latter and was written only
-    on a 429. The distinction is the difference between working and not: a host
-    fetched every minute never has a half-hour gap between requests, so a window
-    measured from traffic would hold every escalation forever on exactly the hosts
-    busy enough to earn one.
-  - **`Retry-After` raises an escalation, never softens one.** Honoured on both
-    statuses, in both wire forms (delta-seconds *and* HTTP-date, RFC 9110
-    §10.2.3), clamped to the same headroom as any other escalation; a malformed,
-    absent, or already-past value falls back to the multiplier rather than
-    raising — `delay-seconds` is `1*DIGIT` and is checked as such, not left to
+    (Watcher's `Domain.last_request_at` reads like the latter, but was written only
+    on a 429.) A host fetched every minute never has a half-hour gap between requests,
+    so a window measured from traffic would hold its escalation forever.
+  - **`Retry-After` raises an escalation, never softens one.** Read on both
+    statuses and every path, in both wire forms (delta-seconds *and* HTTP-date, RFC 9110
+    §10.2.3; `pacing.py::parse_retry_after`), clamped to the same headroom as any other
+    escalation. A malformed, absent, or already-past value falls back to the multiplier:
+    `delay-seconds` is `1*DIGIT` and is checked as such, not left to
     `int()`, which also accepts `1_0` as ten. Applied
-    as `max(multiplier step, header)` because an origin refusing while asking for
-    a one-second delay is describing the cadence it is already refusing — reading
-    that downward would let a small header disable escalation outright, and being
-    more polite than asked violates nothing.
+    as `max(multiplier step, header)`, because an origin refusing while asking for
+    a one-second delay is describing the cadence it is already refusing.
+  - **A stated time is also kept as a time (#446),** apart from the guess: nothing goes to the
+    host before it, for up to `MAX_STATED_WAIT_SECONDS` (1 h). Neither the headroom nor the quiet
+    window shortens it, and a later refusal only moves it back. The hour is because a parked
+    command publishes nothing and, on fetch, keeps `scripts/inflight.py` above 0, which blocks a
+    patch step. An origin asking for longer gets one request an hour. The refusal line's
+    `wait_seconds` is the wait now in force. A restart forgets it, as it does the escalation.
   - **No fact, no setting, no second map.** The escalated interval is transient
     mechanism state: nothing publishes it (a 429 is non-terminal and emits no
     fact at all), the constants are module constants rather than `REPLICATOR_*`
@@ -231,16 +229,17 @@ That field appears on any frame that failed validation; the frame's values never
 
 ## Held hosts (#362, #390)
 
-**A held host gets no request, on any path.** Media sets a hold when an origin refuses it, and an
-operator clears it. Fetch, browser fetch and capture read holds and never set one: a 429 or 503
-there [escalates](#escalation-on-429-and-503) and retries. All read one `HoldBook`
-(`src/worker/holds.py`), whether media is on or off.
+**A held host gets no request, on any path.** Media sets a hold when an origin refuses it; it ends
+[by itself or when an operator clears it](#how-a-hold-ends-446). Fetch, browser fetch and capture
+read holds and never set one: a 429 or 503 there [escalates](#escalation-on-429-and-503) and
+retries. All read one `HoldBook` (`src/worker/holds.py`), whether media is on or off.
 
 - **On fetch and capture**, `handler.py::pace` checks before any wait, and again after the last one.
   A refused command closes `origin_refused`: fact, dedupe key, ack, **no DLQ entry**, and one
-  WARNING, `refused a command for a held host; nothing was sent`, naming the file to remove.
-- **A hold that can't be read is not "no hold".** Only a missing file is; any other read error parks
-  the command (transient) and sends nothing.
+  WARNING, `refused a command for a held host; nothing was sent`, with `held_until` (empty when
+  an operator has to clear it) and the file.
+- **A hold that can't be read is not "no hold".** Only a missing file is, or one whose end has
+  passed; any other read error parks the command (transient) and sends nothing.
 
 What the check misses, all accepted in #390:
 
@@ -264,25 +263,44 @@ or the fallback says. The pacer holds it (`HostPacer._floor_for`), so it binds e
 
 **On media, its first 429 or 503, or the API's first 403, holds the host.** That command's outputs
 fail `origin_refused`. The hold is a file, `REPLICATOR_MEDIA_HOLDS_DIR/<host>` (default
-`/var/lib/replicator/media-holds/`), holding the URL, the status, the time and the command that
-clears it. It survives a restart, and nothing in the worker removes it. **Clearing it is an
-operator act:** `rm /var/lib/replicator/media-holds/<host>`, after reading why the host refused.
-The next request reads the directory again, so no restart is needed.
+`/var/lib/replicator/media-holds/`), holding the URL, the status, the times and the command that
+clears it. It survives a restart, and nothing in the worker removes it.
 
 **YouTube is held too (#384), on what yt-dlp prints.** A run whose stderr names a bot challenge
 (`not a bot`, either apostrophe), `captcha challenge`, `rate-limited by YouTube` or `HTTP Error
 429` holds `www.youtube.com`, the one host every YouTube form is rewritten to before yt-dlp runs.
 googlevideo is reached only inside a run the hold has already stopped. The hold is checked before
-each yt-dlp run; a kept whole file needs no run, so it is still reused. The file's `status` is `429` for a 429
-and `0` otherwise, and its `detail` names the marker and the URL. The age prompt shares the bot challenge's `Sign in to
-confirm` prefix, which is why the marker is `not a bot`: an age-gated, removed or 403'd video says
-something about that video, fails `extractor_failed` and holds nothing. A yt-dlp run already in
+each yt-dlp run; a kept whole file needs no run, so it is still reused. The file's `status` is
+`429` for a 429 and `0` otherwise, and its `detail` names the marker and the URL. The marker is
+`not a bot` because the age prompt shares the `Sign in to confirm` prefix: an age-gated, removed or
+403'd video fails `extractor_failed` and holds nothing. A yt-dlp run already in
 flight when another command sets the hold runs to its end.
 
-Why a hold and not fetch's escalation: Invintus is one vendor serving every TVW recording, and a
-refusal from it is a statement about all of them. Fetch's per-host backoff would retry a
-4-hour backlog into an origin that has already said no. Other hosts keep fetch's rules: a 429
-backs off through the pacer, honouring `Retry-After`, and the command retries.
+Why a hold and not fetch's escalation: Invintus serves every TVW recording, so a refusal is about
+all of them, and a backoff would retry a 4-hour backlog into an origin that has already said no.
+Other hosts keep [fetch's rules](#escalation-on-429-and-503).
+
+### How a hold ends (#446)
+
+| Set by | Ends |
+|---|---|
+| An Invintus 429 or 503; YouTube's `HTTP Error 429` or `rate-limited by YouTube` | **By itself,** at the file's `expires_at` |
+| An Invintus API 403; YouTube's `not a bot` or `captcha challenge` | **When an operator removes the file,** after reading why: `rm /var/lib/replicator/media-holds/<host>` |
+
+- **A timed hold is the longest of** 1 hour, the origin's `Retry-After` (yt-dlp passes none on) and,
+  if the host refuses again within 24 hours of the last hold's end, twice that hold. Never over 24
+  hours. The operator's numbers (2026-12-29), so constants in `holds.py`.
+- **A file no longer proves a hold.** An ended one stays, so the next refusal is known as a repeat:
+  read `expires_at`. Empty, missing, or not a time with a zone means an operator clears it.
+- **An operator's hold wins:** a timed one never replaces it, and a challenge printed beside a rate
+  limit is what counts.
+- **A second refusal during a live timed hold isn't a repeat:** the later end stands.
+- `rm` ends either kind at once, and forgets the count. No restart is needed: every request reads
+  the directory.
+- **In the journal,** a timed hold is a WARNING, `held a media host for a set time`; an operator's
+  is an ERROR, `held a media host until an operator clears it`.
+- **Before rolling back past #446,** remove ended files: an older worker ignores `expires_at` and
+  reads every file as an operator's hold.
 
 ## Variables
 
