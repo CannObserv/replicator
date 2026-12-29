@@ -41,7 +41,12 @@ journalctl -t replicator-deploy -n 20
 ```
 
 Exit 0: deployed and verified. 1: refused, or failed and switched back to a build
-that answers. 4: left on a build that does not answer; the message says what to run.
+that answers. 4: left on a build that does not answer, or interrupted; it says what to run.
+
+**`/srv/replicator/live.unproved` marks a `live` no deploy has proved:** the last was
+interrupted, exited 4 or ran `--no-restart`. The next deploy restarts and verifies the
+worker, even on the same build. Never remove the mark by hand:
+`scripts/deploy.sh --verify <sha12>` clears it.
 
 **What one deploy does**, in order: waits for CI on the commit (`CI_JOBS`,
 or `merge-check`'s skip); builds `releases/<sha12>` and imports `src.worker.main` from it;
@@ -107,9 +112,8 @@ Cases: `tests/ci/test_attestation.py`. The PAT needs *Commit statuses: Read and 
 ### Once, before the first deploy (the operator)
 
 1. The root, root's alone: `sudo install -d -o root -g root -m 755 /srv/replicator`.
-2. Nothing else is new at #151. `/etc/replicator/.env`, the keys beside it and
-   `co-pypi-reader.json` stay where they are; the hooks name the reader key's path.
-   The service user came later ([below](#the-service-user-202)).
+2. `/etc/replicator/.env`, the keys and `co-pypi-reader.json` beside it, and the service
+   user ([below](#the-service-user-202)).
 3. The cutover: `scripts/deploy.sh --no-restart <sha12>`, then
    `scripts/deploy.sh --verify <sha12>`. The runbook is on #151.
 
@@ -210,13 +214,13 @@ world-readable, so `-m browser` still runs as `exedev`.
   them, with the commands below.
 - Enable a unit it didn't just add (`ENABLE_NEW` names the drift timer, [below](#the-drift-check-288)),
   or remove one the release lacks.
-- Restart anything under `--no-restart`.
+- Restart anything under `--no-restart`. The next deploy does.
 
 ### The drift check (#288)
 
 **`replicator-drift.timer` asks hourly whether live lags `main` in code that runs, or the
-host differs from live** (#203), and checks in to a co-status monitor: `ok`, or `alert`.
-With nothing to send it exits 1, so the monitor reads missing. It is deploying-releases' v4
+host differs from live** (#203), and checks in to co-status: `ok`, or `alert`.
+With nothing to send it exits 1, so the monitor reads missing. It is deploying-releases' v5
 ([drift.md](../skills/deploying-releases/references/drift.md): every kind, `clock`, exit and
 precedence), adopted unmodified: `install.sh --drift` installs `scripts/deploy_drift.py`,
 which reads `pyproject.toml`'s `[tool.deploying-releases.drift]`, and
@@ -226,10 +230,10 @@ It runs as a `DynamicUser`: a destination made unreadable alerts.
 **Every file in a directory is decided** (#441): it counts in `runtime_paths` (`src/`, `deploy/`,
 the scripts run from a release) or is under a path in `not_run`, with why, and never alerts. The
 copied test fails on one in neither. A merged host config alerts until it's deployed, then until
-it's installed: deploy first, then run its row below. `uv.lock` always counts: a merged dev-group bump alerts until it's deployed.
+it's installed: deploy first, then run its row below. `uv.lock` always counts, dev-group bumps too.
 **A false `not_run` entry can pass.** Tests catch a script that a unit runs, that a counted
-one sources, or that a documented command runs from live (`test_runtime_paths.py`). Check by
-hand for one the worker launches (`browser_exec.sh`).
+one sources, or that a documented command runs from live. Check by hand for one the worker
+launches (`browser_exec.sh`).
 
 **To keep a lag on purpose,** disable the timer, then pause the monitor, or it pages `missing`:
 drift.md, *Silencing a lag kept on purpose*. No deploy re-enables the timer.
