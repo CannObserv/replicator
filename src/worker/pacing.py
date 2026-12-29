@@ -19,8 +19,11 @@ tolerance of an origin across commands is visible to nobody but the fetcher.
 effective interval above it, never lower it, so a host that once 429'd can never
 come back less polite than the issuer asked for.
 
-The state is one host -> `_HostState` map, in memory: the last request's stamp and
-whatever escalation is in force. That is one of the three shapes the charter
+Since #446 a ``Retry-After`` is also kept as what it is, a time: nothing goes out before
+it, up to an hour.
+
+The state is one host -> `_HostState` map, in memory: the last request's stamp, whatever
+escalation is in force and any time the origin stated. That is one of the three shapes the charter
 permits: derived, bounded, and rebuildable by replay — a cold worker is simply
 polite from scratch, which errs in the safe direction. Escalation shares the map
 rather than growing a second one, because a second map is a second bound to get
@@ -29,6 +32,8 @@ right and the prune already has the argument for this one.
 
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
@@ -43,6 +48,17 @@ HostPolicy = Callable[[str], float | None]
 # (archiver#410 §7). The operator's rule, so a constant, and here rather than in the media
 # fetcher so it binds fetch and capture too (#390). A floor: a slower policy still applies.
 INVINTUS_INTERVAL_SECONDS = 1.0
+
+# The statuses that are the origin asking to be asked less often (#25). A 429 is
+# it refusing outright, a 503 is it saying it cannot cope; both are evidence about
+# this origin's tolerance, which is exactly what the pacer's escalation is for.
+#
+# Deliberately narrower than ``TransientFetchError``: a 500 or a 504 is transient
+# too, but it is an origin bug or a slow upstream rather than a statement about
+# request *rate*, and escalating on it would slow a host for a fault more requests
+# would not have caused. Keyed on the status here rather than on the exception for
+# that reason — the exception type cannot express the distinction.
+RATE_LIMIT_STATUSES = frozenset({429, 503})
 
 # When to prune. Each entry is a hostname and a small tuple; the bound is not
 # about memory pressure at this size but about the shape — an unbounded map that
@@ -100,6 +116,15 @@ BACKOFF_MAX_HEADROOM = 60.0
 # both use it.
 BACKOFF_DECAY_SECONDS = 1800.0
 
+# How far ahead an origin's own ``Retry-After`` is honoured (#446), apart from the guess
+# above: the headroom is right for a number this module invented and wrong for one the origin
+# stated, and the decay window would drop anything past half an hour.
+#
+# An hour, the cap ``REPLICATOR_MIN_HOST_INTERVAL_SECONDS`` already has and for its reason: a
+# parked command publishes nothing while it waits, and counts in ``scripts/inflight.py``,
+# which must print 0 before a patch step. An origin asking for longer gets one request an hour.
+MAX_STATED_WAIT_SECONDS = 3600.0
+
 
 class _HostState(NamedTuple):
     """What the pacer remembers about one host.
@@ -108,11 +133,15 @@ class _HostState(NamedTuple):
     one whose window has since elapsed. It holds what the *mechanism* decided and
     never the effective interval: folding the floor in would let a number this
     module invented shadow one the issuer published on the next republish.
+
+    ``not_before`` is the time the origin stated (#446), on this clock; ``0.0`` for none. A
+    moment, not an interval: it bounds the next request and says nothing of the ones after.
     """
 
     last_request_at: float
     escalated_interval: float = 0.0
     escalated_at: float = 0.0
+    not_before: float = 0.0
 
 
 class HostPacer:
@@ -217,10 +246,8 @@ class HostPacer:
         state = self._hosts.get(host)
         if state is None:
             return 0.0
-        interval = self._interval_for(host, state, now)
-        if interval <= 0:
-            return 0.0
-        return max(0.0, interval - (now - state.last_request_at))
+        spaced = self._interval_for(host, state, now) - (now - state.last_request_at)
+        return max(0.0, spaced, state.not_before - now)
 
     def record(self, url: str) -> None:
         """Stamp a request as having gone out.
@@ -241,13 +268,18 @@ class HostPacer:
             return
         now = self._clock()
         state = self._hosts.get(host)
-        escalated = 0.0 if state is None else self._live_escalation(state, now)
-        if state is None or escalated <= 0:
-            # Never refused, or refused long enough ago that the window has
-            # closed: the one-step reset back to the floor.
-            self._hosts[host] = _HostState(now)
-        else:
-            self._hosts[host] = _HostState(now, escalated, state.escalated_at)
+        fresh = _HostState(now)
+        if state is not None:
+            # An escalation whose window has closed is dropped here: the one-step reset
+            # back to the floor. A stated time still running stays (#446): this request
+            # was already past its wait when another one was refused.
+            if (escalated := self._live_escalation(state, now)) > 0:
+                fresh = fresh._replace(
+                    escalated_interval=escalated, escalated_at=state.escalated_at
+                )
+            if state.not_before > now:
+                fresh = fresh._replace(not_before=state.not_before)
+        self._hosts[host] = fresh
         if len(self._hosts) > MAX_TRACKED_HOSTS and now >= self._prune_not_before:
             self._prune(now)
 
@@ -285,6 +317,10 @@ class HostPacer:
         raising, because an origin sending rubbish here is still an origin asking
         for space.
 
+        **It is also kept as a time** (#446): no request goes out before it, for at most
+        :data:`MAX_STATED_WAIT_SECONDS`. The interval's headroom and the quiet window
+        shorten a guess, never this. A later refusal can move it back, never forward.
+
         Returns ``0.0`` for a URL with no host, which is also unfetchable; the
         reasoning is ``wait_seconds``'.
         """
@@ -302,19 +338,26 @@ class HostPacer:
         # escalated hosts it had already seen would break silently if that order
         # ever changed, and "now" is the truthful answer anyway — a request just
         # went out and was refused.
-        escalation = _HostState(now if state is None else state.last_request_at, escalated, now)
+        stated = now + min(asked, MAX_STATED_WAIT_SECONDS) if asked > 0 else 0.0
+        escalation = _HostState(
+            now if state is None else state.last_request_at,
+            escalated,
+            now,
+            stated if state is None else max(stated, state.not_before),
+        )
         self._hosts[host] = escalation
         return self._interval_for(host, escalation, now)
 
     def _prune(self, now: float) -> None:
         """Drop hosts that can no longer change an answer this pacer gives.
 
-        Two things make an entry worth keeping, and an entry needs neither to be
+        Three things make an entry worth keeping, and an entry needs none of them to be
         reclaimable. Its interval may not have elapsed — dropping it would forget
-        space the origin is still owed. Or it may hold a live escalation (#25):
+        space the origin is still owed. A time the origin stated may still be running
+        (#446). Or it may hold a live escalation (#25):
         the escalated interval can be long past while the *window* is still open,
         and forgetting that an origin refused eight minutes ago is not
-        recoverable, whereas the memory it costs is one tuple. Both cases are the
+        recoverable, whereas the memory it costs is one tuple. Each is the
         same trade in the same direction — enforcing a memory bound by becoming
         less polite would turn a limit into a politeness breach.
 
@@ -341,7 +384,7 @@ class HostPacer:
             self._prune_not_before = 0.0
             return
         # Nothing was reclaimable. The earliest anything can be is when the entry
-        # that frees up soonest finishes both of its clauses.
+        # that frees up soonest finishes all of its clauses.
         self._prune_not_before = min(
             (self._reclaimable_at(host, state) for host, state in self._hosts.items()),
             default=now,
@@ -350,6 +393,8 @@ class HostPacer:
     def _still_constrains(self, host: str, state: _HostState, now: float) -> bool:
         """Whether dropping this entry could change a later answer."""
         if now - state.last_request_at < self._interval_for(host, state, now):
+            return True
+        if state.not_before > now:
             return True
         return self._live_escalation(state, now) > 0
 
@@ -361,10 +406,57 @@ class HostPacer:
         clause is measured against the floor rather than against an escalated
         number that will no longer be in force by then.
         """
-        elapses_at = state.last_request_at + self._floor_for(host)
+        elapses_at = max(state.last_request_at + self._floor_for(host), state.not_before)
         if state.escalated_interval <= 0:
             return elapses_at
         return max(elapses_at, state.escalated_at + BACKOFF_DECAY_SECONDS)
+
+
+def parse_retry_after(value: str | None, now: datetime) -> float | None:
+    """A ``Retry-After`` header as seconds from ``now``, or ``None`` if unusable.
+
+    Both wire forms, because RFC 9110 §10.2.3 defines both and origins send both:
+    ``delay-seconds`` (``Retry-After: 120``) and an HTTP-date (``Retry-After: Wed,
+    01 Jan 2025 01:00:00 GMT``). Reading only the first silently discards the
+    origin's number on the second and falls back to guessing.
+
+    **Never raises.** An unparseable value is an origin being sloppy, and turning
+    that into an unhandled exception here would convert "the origin is busy" into
+    an unclassified handler failure retried to the delivery ceiling. ``None`` is
+    the same answer the pacer gives an absent header: fall back to the multiplier.
+
+    ``delay-seconds`` is ``1*DIGIT``, so ``1.5`` and ``1e3`` are not legal and are
+    better read as "no evidence" than accepted leniently. The grammar is checked
+    explicitly rather than left to ``int()``, which is looser than the claim in
+    three ways (CR #16): it accepts PEP 515 underscores (``1_0`` → ten, a *wrong*
+    number rather than a rejected one), any Unicode decimal digit (``١٢٣`` → 123),
+    and a leading sign. ``isascii() and isdigit()`` is the whole of ``1*DIGIT`` and
+    excludes all three — ``isdigit()`` alone would still admit ``²``.
+
+    A negative or already-past value can only arrive as an HTTP-date now, and is
+    returned as-is for the pacer to read as no evidence — the clamp belongs with
+    the ceiling, in one place, rather than half here.
+
+    ``now`` is passed rather than read, because the pacer's clock is monotonic and
+    an HTTP-date is wall-clock; the caller is the only layer holding both.
+    """
+    if value is None:
+        return None
+    value = value.strip()
+    if not value:
+        return None
+    if value.isascii() and value.isdigit():
+        return float(value)
+    try:
+        when = parsedate_to_datetime(value)
+    except (TypeError, ValueError, OverflowError):
+        # OverflowError: an hour or a zone too long for a C int (#446).
+        return None
+    if when.tzinfo is None:
+        # An RFC 5322 ``-0000`` means "zone unknown" and arrives naive, which
+        # would raise on subtraction. Everything in this service is UTC.
+        when = when.replace(tzinfo=UTC)
+    return (when - now).total_seconds()
 
 
 def _host(url: str) -> str | None:

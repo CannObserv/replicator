@@ -6,6 +6,7 @@ directory is a scratch one, and every origin a fake.
 """
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from co_core.pure.adapters.bus import streams
@@ -170,6 +171,26 @@ async def test_removing_the_file_lets_the_next_command_through(
     assert under_test.sent == 1
 
 
+@pytest.mark.parametrize("kind", PATHS)
+async def test_a_timed_hold_lets_the_next_command_through_once_it_ends(
+    path, kind, holds, consumer, settings, monkeypatch
+):
+    """#446, with nothing removed and no restart; until then the fact says when to ask."""
+    now = [datetime(2027, 1, 4, 12, 0, tzinfo=UTC)]
+    monkeypatch.setattr(holds, "_clock", lambda: now[0])
+    holds.hold("m-download.invintus.com", status=503, detail="earlier", temporary=True)
+    under_test = path(kind)
+
+    with pytest.raises(CompletedWithoutBlobError, match="held until 2027-01-04T13:00:00"):
+        await under_test.handler(under_test.command("cmd-1", INVINTUS))
+    assert under_test.sent == 0
+
+    now[0] += timedelta(hours=1)
+
+    assert await _close(under_test, consumer, settings, "cmd-2", INVINTUS) is Outcome.ACKED
+    assert under_test.sent == 1
+
+
 @pytest.mark.parametrize("name", ["www.youtube.com", "youtube.com", "m.youtube.com", "youtu.be"])
 @pytest.mark.parametrize("kind", PATHS)
 async def test_one_youtube_hold_refuses_all_four_names(path, kind, holds, name):
@@ -223,6 +244,7 @@ async def test_a_refusal_leaves_a_warning_an_operator_can_act_on(path, holds, ca
     assert (line.command_id, line.url, line.host) == ("cmd-1", YOUTUBE, "www.youtube.com")
     assert line.held_since == holds.held("youtu.be").held_at
     assert line.hold_status == 429
+    assert line.held_until is None
     assert line.hold_file == str(holds.file_for("youtu.be"))
 
 

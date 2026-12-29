@@ -13,7 +13,6 @@ import math
 import ssl
 from collections.abc import Awaitable
 from datetime import UTC, datetime, timedelta
-from email.utils import parsedate_to_datetime
 from typing import NamedTuple, Protocol
 from urllib.parse import urlsplit
 
@@ -58,7 +57,7 @@ from src.worker.headers import (
 )
 from src.worker.holds import HoldBook
 from src.worker.loop import Handler, park
-from src.worker.pacing import HostPacer, HostPolicy
+from src.worker.pacing import RATE_LIMIT_STATUSES, HostPacer, HostPolicy, parse_retry_after
 from src.worker.tls import CHAIN_CODES
 
 logger = get_logger(__name__)
@@ -99,17 +98,6 @@ _RETRYABLE_STATUSES = frozenset({408, 429})
 # that the issuer's copy is current. Classified on the status alone — see
 # ``_raise_for_status``.
 _NOT_MODIFIED = 304
-
-# The statuses that are the origin asking to be asked less often (#25). A 429 is
-# it refusing outright, a 503 is it saying it cannot cope; both are evidence about
-# this origin's tolerance, which is exactly what the pacer's escalation is for.
-#
-# Deliberately narrower than ``TransientFetchError``: a 500 or a 504 is transient
-# too, but it is an origin bug or a slow upstream rather than a statement about
-# request *rate*, and escalating on it would slow a host for a fault more requests
-# would not have caused. Keyed on the status here rather than on the exception for
-# that reason — the exception type cannot express the distinction.
-_RATE_LIMIT_STATUSES = frozenset({429, 503})
 
 # The request headers that make a 304 something Replicator asked for (#11 sends
 # them; #17 is what happens when one works). Read off the command as the issuer
@@ -1040,6 +1028,7 @@ def _refuse_if_held(holds: HoldBook, command: Paced, reason: str) -> None:
             "url": command.url,
             "host": held.host,
             "held_since": held.held_at,
+            "held_until": held.held_until,
             "hold_status": held.status,
             "hold_file": str(holds.file_for(host)),
         },
@@ -1151,9 +1140,9 @@ def report_rate_limited(
     classifier does not return on these two, and ordering it first costs nothing
     on the paths that do.
     """
-    if status_code not in _RATE_LIMIT_STATUSES:
+    if status_code not in RATE_LIMIT_STATUSES:
         return
-    retry_after = _retry_after_seconds(headers.get("retry-after"), now)
+    retry_after = parse_retry_after(headers.get("retry-after"), now)
     interval = pacer.report_rate_limited(command.url, retry_after_seconds=retry_after)
     # WARNING rather than INFO: an origin refusing is an operator-visible
     # condition, and this is the only surface it gets — there is no fact, and the
@@ -1166,54 +1155,10 @@ def report_rate_limited(
             "status_code": status_code,
             "interval_seconds": interval,
             "retry_after_seconds": retry_after,
+            # The two above can both understate it: a stated time is its own wait (#446).
+            "wait_seconds": pacer.wait_seconds(command.url),
         },
     )
-
-
-def _retry_after_seconds(value: str | None, now: datetime) -> float | None:
-    """A ``Retry-After`` header as seconds from ``now``, or ``None`` if unusable.
-
-    Both wire forms, because RFC 9110 §10.2.3 defines both and origins send both:
-    ``delay-seconds`` (``Retry-After: 120``) and an HTTP-date (``Retry-After: Wed,
-    01 Jan 2025 01:00:00 GMT``). Reading only the first silently discards the
-    origin's number on the second and falls back to guessing.
-
-    **Never raises.** An unparseable value is an origin being sloppy, and turning
-    that into an unhandled exception here would convert "the origin is busy" into
-    an unclassified handler failure retried to the delivery ceiling. ``None`` is
-    the same answer the pacer gives an absent header: fall back to the multiplier.
-
-    ``delay-seconds`` is ``1*DIGIT``, so ``1.5`` and ``1e3`` are not legal and are
-    better read as "no evidence" than accepted leniently. The grammar is checked
-    explicitly rather than left to ``int()``, which is looser than the claim in
-    three ways (CR #16): it accepts PEP 515 underscores (``1_0`` → ten, a *wrong*
-    number rather than a rejected one), any Unicode decimal digit (``١٢٣`` → 123),
-    and a leading sign. ``isascii() and isdigit()`` is the whole of ``1*DIGIT`` and
-    excludes all three — ``isdigit()`` alone would still admit ``²``.
-
-    A negative or already-past value can only arrive as an HTTP-date now, and is
-    returned as-is for the pacer to read as no evidence — the clamp belongs with
-    the ceiling, in one place, rather than half here.
-
-    ``now`` is passed rather than read, because the pacer's clock is monotonic and
-    an HTTP-date is wall-clock; the handler is the only layer holding both.
-    """
-    if value is None:
-        return None
-    value = value.strip()
-    if not value:
-        return None
-    if value.isascii() and value.isdigit():
-        return float(value)
-    try:
-        when = parsedate_to_datetime(value)
-    except (TypeError, ValueError):
-        return None
-    if when.tzinfo is None:
-        # An RFC 5322 ``-0000`` means "zone unknown" and arrives naive, which
-        # would raise on subtraction. Everything in this service is UTC.
-        when = when.replace(tzinfo=UTC)
-    return (when - now).total_seconds()
 
 
 async def in_store[T](awaitable: Awaitable[T]) -> T:

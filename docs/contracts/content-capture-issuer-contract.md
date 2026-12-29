@@ -115,11 +115,11 @@ as fetch spells them wherever the remedy is fetch's.
 | The URL, a redirect hop, or **any** connection the page opened, is to loopback, RFC 1918, link-local, the tailnet or an IANA special-purpose range (#161), or to an IPv6 address embedding one (#156). The render is abandoned at the first one | `destination_refused` | None: the page cannot be captured here. A fetch of it is refused too |
 | The URL is not `http(s)`, or names no host; or the browser refuses the navigation outright: a port it blocks (`:6000`, `:25`), a redirect to a scheme it won't open | `not_fetchable` | Fix the URL |
 | The navigation's final response is a non-2xx other than those retried below; `status_code` says which | `http_status` | As for a fetch's `http_status` |
-| The URL's host is **held** (#390): it refused this host before, and no operator has cleared it ([POLITENESS.md](../POLITENESS.md#held-hosts-362-390)). No request is sent, so `status_code` is empty | `origin_refused` | Ask again later, under a fresh `command_id`. Terminal because only an operator here ends a hold. Nothing re-issues it for you |
+| The URL's host is **held** (#390): it refused this host before, and the hold hasn't ended ([POLITENESS.md](../POLITENESS.md#held-hosts-362-390)). No request is sent, so `status_code` is empty | `origin_refused` | Ask again after the time `detail` gives (#446), under a fresh `command_id`. If it gives none, only an operator here ends the hold. Terminal because either can take a day or more. Nothing re-issues it for you |
 | An image taller than 32768 px or wider than 4096 px (a `full_page` grows with the page's overflow), or a PNG over `REPLICATOR_MAX_BLOB_BYTES` | `too_large` | A smaller viewport, or `full_page: false`. **Refused, never clipped:** a clipped image could not be told from a whole one |
 
 `origin_refused` is also the one refusal that leaves **no `content.capture.dlq` entry**: the hold is
-what the operator acts on. A redirect to a held host, and a held host's content embedded in the page,
+the record. A redirect to a held host, and a held host's content embedded in the page,
 are not checked.
 
 The loop's own two apply as on every stream: **`unsupported_schema_version`**, and **`handler_error`**

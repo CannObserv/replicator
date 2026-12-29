@@ -27,9 +27,9 @@ from src.core.errors import (
     PermanentFetchError,
     TransientFetchError,
 )
-from src.worker.handler import _retry_after_seconds, build_handler, pace
+from src.worker.handler import build_handler, pace
 from src.worker.holds import HoldBook
-from src.worker.pacing import BACKOFF_MAX_HEADROOM, HostPacer
+from src.worker.pacing import MAX_STATED_WAIT_SECONDS, HostPacer, parse_retry_after
 from tests.worker.conftest import URL, Clock, FakeFetcher, command, fetch_result, published_facts
 
 
@@ -369,8 +369,8 @@ async def test_an_http_date_retry_after_is_honoured(paced, clock):
 
 
 async def test_a_retry_after_past_the_ceiling_is_capped(paced, clock):
-    """An untrusted number off the wire, bounded by the same ceiling as any other
-    escalation. A day-long value would otherwise park the host indefinitely."""
+    """An untrusted number off the wire: honoured for an hour at most (#446). A day-long
+    value would otherwise park the host, and hold the patching gate shut, all day."""
     pacer = HostPacer(1.0, clock=clock)
     handler, _ = paced(
         pacer,
@@ -380,7 +380,22 @@ async def test_a_retry_after_past_the_ceiling_is_capped(paced, clock):
     with pytest.raises(TransientFetchError):
         await handler(command("cmd-1"))
 
-    assert pacer.wait_seconds(URL) == pytest.approx(1.0 + BACKOFF_MAX_HEADROOM)
+    assert pacer.wait_seconds(URL) == MAX_STATED_WAIT_SECONDS
+
+
+async def test_the_refusal_line_says_how_long_the_host_now_waits(paced, clock, caplog):
+    """The interval alone would read 61 s for a host nothing asks for 45 minutes."""
+    pacer = HostPacer(1.0, clock=clock)
+    handler, _ = paced(
+        pacer,
+        fetcher=FakeFetcher(fetch_result(status_code=503, headers={"Retry-After": "2700"})),
+    )
+
+    with caplog.at_level("WARNING"), pytest.raises(TransientFetchError):
+        await handler(command("cmd-1"))
+
+    (line,) = [r for r in caplog.records if "asked less often" in r.message]
+    assert (line.interval_seconds, line.wait_seconds) == (61.0, 2700.0)
 
 
 async def test_the_escalated_wait_parks_the_next_command(paced, fake_redis, clock):
@@ -427,6 +442,8 @@ async def test_the_escalated_wait_parks_the_next_command(paced, fake_redis, cloc
         ("+120", None),
         ("Wed, 01 Jan 2025 01:00:00 GMT", 3600.0),
         ("Tue, 31 Dec 2024 23:00:00 GMT", -3600.0),
+        (f"Wed, 01 Jan 2025 01:00:00 +{'9' * 17}", None),
+        (f"Wed, 01 Jan 2025 {'9' * 20}:00:00 GMT", None),
     ],
 )
 def test_the_retry_after_parse_covers_both_wire_forms_and_the_rubbish(value, expected):
@@ -437,8 +454,8 @@ def test_the_retry_after_parse_covers_both_wire_forms_and_the_rubbish(value, exp
     falls through to the date parse and then to ``None``, which the pacer reads as
     "no header" and answers with the multiplier.
 
-    The last three rows are what ``int()`` alone would have accepted against that
-    same claim (CR #16): PEP 515 underscores, non-ASCII decimal digits, and a
+    ``1_0``, ``١٢٣`` and ``+120`` are what ``int()`` alone would have accepted against
+    that same claim (CR #16): PEP 515 underscores, non-ASCII decimal digits, and a
     leading sign. ``1_0`` parsing as ten is the one with teeth — it is a wrong
     number rather than a rejected one.
 
@@ -446,11 +463,14 @@ def test_the_retry_after_parse_covers_both_wire_forms_and_the_rubbish(value, exp
     pacer identically either way — a negative ``asked`` loses to the multiplier's
     step exactly as ``None`` does — so this is the grammar being stated once rather
     than a behaviour change. A genuinely past deadline still arrives negative, via
-    the HTTP-date row below it.
+    the HTTP-date row for 2024.
+
+    The last two rows are dates whose zone or hour is too long for a C int, on which
+    ``parsedate_to_datetime`` raises ``OverflowError`` (#446).
     """
     now = datetime(2025, 1, 1, tzinfo=UTC)
 
-    assert _retry_after_seconds(value, now) == expected
+    assert parse_retry_after(value, now) == expected
 
 
 def test_a_retry_after_date_with_no_zone_is_read_as_utc():
@@ -459,7 +479,7 @@ def test_a_retry_after_date_with_no_zone_is_read_as_utc():
     aware one. Everything in this service is UTC, so that is the reading."""
     now = datetime(2025, 1, 1, tzinfo=UTC)
 
-    assert _retry_after_seconds("Wed, 01 Jan 2025 00:01:00 -0000", now) == pytest.approx(60.0)
+    assert parse_retry_after("Wed, 01 Jan 2025 00:01:00 -0000", now) == pytest.approx(60.0)
 
 
 async def test_a_permanent_status_is_still_permanent_with_the_report_ahead_of_it(paced, clock):

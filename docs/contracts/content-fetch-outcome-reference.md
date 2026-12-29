@@ -146,7 +146,7 @@ appears and why every one is `terminal=True`: [Reading the failure fact](#readin
 | Malformed frame (fails `from_wire`; includes a naive `occurred_at`, and any 0.7.x command with no `info_source_id`) | `content.fetch.dlq` — the raw frame, or provenance alone if its entry was trimmed | **nothing** — no payload at all |
 | HTTP 4xx — **412 included**, since a failed precondition on a GET is the issuer's error | fact, then `content.fetch.dlq` | `fetch_failed` · `http_status` (+ `status_code`) |
 | HTTP 304 Not Modified — a conditional GET that **succeeded** (#17) | fact, ack, and **no DLQ entry**; the dedupe key is written | `fetch_failed` · `not_modified` (+ `status_code=304`) |
-| The URL's host is **held**: it refused this host before, and no operator has cleared it yet ([#390](../POLITENESS.md#held-hosts-362-390)) | fact, ack, and **no DLQ entry**, **before any request**; the dedupe key is written | `fetch_failed` · `origin_refused` |
+| The URL's host is **held**: it refused this host before, and the hold hasn't ended ([#390](../POLITENESS.md#held-hosts-362-390)) | fact, ack, and **no DLQ entry**, **before any request**; the dedupe key is written | `fetch_failed` · `origin_refused` |
 | URL not fetchable (bad scheme / invalid URL; under `browser`, a download or non-HTML document) | fact, then `content.fetch.dlq` | `fetch_failed` · `not_fetchable` |
 | Body over `REPLICATOR_MAX_BLOB_BYTES` (default 64 MiB) | fact, then `content.fetch.dlq` — since #104 **Replicator stops reading at the ceiling**, or before any byte when `Content-Length` declares more | `fetch_failed` · `too_large` |
 | Unsendable `headers` / `timeout_seconds` / `render` / `wait` | fact, then `content.fetch.dlq`, **before the fetch**, bar a `wait` selector the browser rejects (#285) | `fetch_failed` · `invalid_request_options` |
@@ -167,9 +167,10 @@ Every `fetch_failed` row carries `terminal=True` — the command is closed and n
   as content loss is the single most likely way to misread this stream. Wherever conditional GET is
   in use it is the common outcome, so **`fetch_failed` volume is not a failure signal.** Alert on
   `fetch_failed where reason != "not_modified"`.
-- **`origin_refused` (#390) is a real failure**: the content was not fetched. It lasts until an
-  operator here clears the hold, so re-issuing at once earns the same answer. Issue again on your
-  next scheduled occasion, with a fresh `command_id` (MUST-1).
+- **`origin_refused` (#390) is a real failure**: the content was not fetched. It lasts until
+  the time `detail` gives (#446), or until an operator here clears the hold if it gives none, so
+  re-issuing at once earns the same answer. Issue again on your next scheduled occasion after
+  that, with a fresh `command_id` (MUST-1).
 
 Neither gives the operator anything to act on per command, and copying each one there would bury the
 entries that matter.
