@@ -416,7 +416,7 @@ The release deploy (#151); every situation, and what one deploy does:
 scripts/deploy.sh                                       # merged main, once CI is green; shipping-work runs it
 scripts/deploy.sh <sha12>                               # roll back (ls /srv/replicator/releases)
 scripts/deploy.sh --build-only                          # build releases/<sha12>, switch nothing
-scripts/deploy.sh --no-restart <sha12>                  # switch and install units, restart nothing (the cutover)
+scripts/deploy.sh --no-restart <sha12>                  # switch and install units; the next deploy restarts
 scripts/deploy.sh --verify <sha12>                      # restart and verify a build already live
 journalctl -t replicator-deploy -n 20                   # what the deploys did
 readlink /srv/replicator/live; cat /run/replicator/build-id.env   # which build is live, and which one started

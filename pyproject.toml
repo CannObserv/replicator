@@ -1215,8 +1215,8 @@ exclude = ["skills-vendor/"]
 # scripts.inflight; the check itself; and backfill_kept_originals.py and
 # import_gate_b.py, which the operator runs from the live release (#406, #362).
 # No test catches every false not_run entry. The copied test catches a script or
-# module a unit runs; tests/deploy/test_runtime_paths.py, one a counted shell script
-# sources, or a tracked file's command runs from the live release. Check by hand for
+# module a unit runs, or one a counted shell script sources; test_runtime_paths.py,
+# one a tracked file's command runs from the live release. Check by hand for
 # one that the worker or another script runs, or that a Python script imports, and
 # count any file at the root that production reads.
 [tool.deploying-releases.drift]
