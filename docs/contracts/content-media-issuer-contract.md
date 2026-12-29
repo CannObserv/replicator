@@ -257,8 +257,8 @@ All operator acts, in order:
 1. **The broker:** `content.media` and `content.media.dlq` granted to `replicator`, including
    `XGROUP CREATE` (broker#185).
 2. **The destination:** done. Media writes through the existing `gcs-publication` binding to
-   `co-gcs-publication` (cli#1558, 2026-12-19): its writer holds `objectCreator`, and the bucket's
-   `allUsers` read covers the read before each write. Also `create` on `co-gcs-replicator`, which
+   `co-gcs-publication` (cli#1558, 2026-12-19): its writer holds `objectCreator`, and
+   `objectViewer` for the read before each write. Also `create` on `co-gcs-replicator`, which
    persist already holds. The kept-originals copy (#388) needs the alias's writer to `get` from
    `co-gcs-replicator`; `co-gcs-publication-writer` holds `objectViewer` there since #114.
 3. **`/etc/replicator/.env`:** `REPLICATOR_MEDIA_ENABLED=true`. Optionally
