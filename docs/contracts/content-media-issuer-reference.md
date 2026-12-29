@@ -78,6 +78,8 @@ counts as a delivery: it advances `times_delivered` (valkey 7.2.14), as a reclai
 
 ## Importing the Gate B cache (#362)
 
+**Only the operator runs this** (#362). It ran on 2026-12-19: 782 copies indexed.
+
 The import reads the whole staged cache (about 7 GB) on the worker's identity, streamed and never
 written to disk. A listing that misses the counts exits 1 before anything is hashed:
 
