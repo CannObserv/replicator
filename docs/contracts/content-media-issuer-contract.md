@@ -191,7 +191,7 @@ command (#371, below). With N > 1:
   no fact, and the next boot or the reclaim resumes it.
 - **MAY** set `keep_originals` on any command once it has co-core 0.54.12. It **MUST** read what
   was kept from each output's `kept_uri`, not from `worker ready`.
-- **MUST NOT** issue a YouTube URL while this host is refused. Issue
+- **MUST NOT** issue a YouTube URL until this contract says they're served (#451). Issue
   [an uploaded copy](#youtube-recordings-385).
 - **SHOULD NOT** ask for `audio_rendition` from YouTube or plain HTTP. It is `not_applicable`
   (`no_rendition`) there.
