@@ -50,8 +50,9 @@ six extensions (`mp4`, `webm`, `mkv`, `mp3`, `m4a`, `ogg`), are kept. Any other 
 
 ## YouTube recordings (#385)
 
-**YouTube URLs aren't served from this host today.** YouTube answers it with a bot challenge: the
-command fails `origin_refused` and [holds YouTube](#politeness), and later ones are refused unsent.
+**YouTube URLs aren't served from this host today.** YouTube answers it with a bot challenge (last
+tried 2026-12-19): the command fails `origin_refused` and [holds YouTube](#politeness), and later
+ones are refused unsent.
 The yt-dlp path stays in the worker for #451, a route through a proxy.
 
 **Until then, issue the address of a copy:** downloaded elsewhere, uploaded to a public address
