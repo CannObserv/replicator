@@ -306,7 +306,11 @@ def test_removing_a_timed_holds_file_clears_it_and_forgets_the_count(book, wall)
     assert _length(book, wall) == HOUR
 
 
-@pytest.mark.parametrize("expires_at", [None, "", "soon", 7, "2027-01-04T13:00:00", ["x"]])
+@pytest.mark.parametrize(
+    "expires_at",
+    # The last has a zone, and no UTC equivalent a datetime can carry.
+    [None, "", "soon", 7, "2027-01-04T13:00:00", ["x"], "9999-12-31T23:59:59-08:00"],
+)
 def test_an_expiry_that_is_not_a_time_with_a_zone_means_an_operator_clears_it(
     book, wall, expires_at
 ):

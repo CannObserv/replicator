@@ -55,14 +55,15 @@ def _stamp(when: datetime) -> str:
 
 
 def _instant(value: object) -> datetime | None:
-    """A time with a zone, or ``None`` for anything else a file might carry."""
+    """A time with a zone, in UTC, or ``None`` for anything else a file might carry."""
     if not isinstance(value, str):
         return None
     try:
         when = datetime.fromisoformat(value)
-    except ValueError:
+        return None if when.tzinfo is None else when.astimezone(UTC)
+    except (ValueError, OverflowError):
+        # OverflowError: a hand-written year 9999 in a zone west of UTC.
         return None
-    return None if when.tzinfo is None else when
 
 
 def is_invintus(host: str | None) -> bool:
