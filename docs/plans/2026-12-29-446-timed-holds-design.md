@@ -53,8 +53,8 @@ approved this on 2026-12-29.
 | YouTube: `not a bot`, `captcha challenge` | until an operator | unchanged |
 | YouTube: 503 | retried, no hold | unchanged |
 
-If yt-dlp prints both kinds of YouTube marker, the operator's wins: `_HOLD_MARKERS` lists those
-first, and a test pins the order.
+If yt-dlp prints both kinds of YouTube marker, the operator's wins: `_CHALLENGE_MARKERS`
+is searched before `_RATE_LIMIT_MARKERS`, and a test pins the order.
 
 ### 2. How long
 
@@ -111,6 +111,7 @@ hour away**, and `wait_seconds` returns whichever is longer: the usual spacing o
   effect on it. No host is asked sooner than today.
 - `record` and `_prune` keep `not_before` while it's in the future.
 - A second refusal can move the time later, never earlier.
+- The journal line for a refusal gains `wait_seconds`, the wait now in force.
 
 **Why 1 hour.** A waiting fetch stays pending with no fact, and counts in `scripts/inflight.py`,
 which must print 0 before a patch step. One hour is already the cap on
@@ -120,7 +121,8 @@ request an hour. A hold can run to 24 hours because a held command closes instea
 ### 6. Media reads what fetch reads
 
 `_retry_after_seconds` and `_RATE_LIMIT_STATUSES` move from `handler.py` to `pacing.py`, made public,
-and media uses both. So media reads an HTTP-date, and outside Invintus a 503 slows the host as a 429
+and media uses both. The parser also stops raising on a date too long for a C int, which it did
+before. So media reads an HTTP-date, and outside Invintus a 503 slows the host as a 429
 does. A wait too long for media's in-handler limit (300 s) leaves the command pending. It then comes
 back at the media reclaim, 4 h 10 m later.
 
