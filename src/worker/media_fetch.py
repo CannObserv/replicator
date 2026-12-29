@@ -340,7 +340,12 @@ class MediaFetcher:
             waited = 0.0
             while (wait := self._pacer.wait_seconds(url)) > 0:
                 if waited + wait > _MAX_PACE_SECONDS:
-                    raise _Retryable(f"{host} asks for {wait:.0f} s before the next request")
+                    why = f"{host} asks for {wait:.0f} s before the next request"
+                    # A stated time (#446) no in-handler retry could reach: sleeping
+                    # through them would hold this loop for nothing.
+                    if wait > _MAX_PACE_SECONDS + sum(self._retry_delays):
+                        raise TransientMediaError(why)
+                    raise _Retryable(why)
                 await self._sleep(wait)
                 self._check_stop()
                 waited += wait

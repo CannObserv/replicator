@@ -375,6 +375,35 @@ async def test_a_long_retry_after_elsewhere_reaches_the_pacer(tmp_path, status, 
     assert not (tmp_path / "holds").exists()
 
 
+@pytest.mark.parametrize(("asked", "attempts"), [("2700", 2), ("400", 3)])
+async def test_a_wait_the_retries_cannot_reach_ends_them_at_once(tmp_path, asked, attempts):
+    """Sleeping through the rest would hold the media loop for nothing. One they can reach
+    is still waited for, in-handler: the reclaim is hours away."""
+    sleeps, answers = [], [httpx.Response(429, headers={"retry-after": asked})]
+    clock = Clock()
+    fetcher = _fetcher(
+        tmp_path,
+        lambda r: answers.pop() if answers else httpx.Response(200, content=b"x"),
+        pacer=HostPacer(0.0, clock=clock),
+    )
+    fetcher._retry_delays = (30.0, 120.0)
+
+    async def sleep(seconds):
+        sleeps.append(seconds)
+        clock.advance(seconds)
+
+    fetcher._sleep = sleep
+    fetching = fetcher.download("https://example.org/a.mp3", tmp_path / "a")
+
+    if attempts == 2:
+        with pytest.raises(TransientMediaError, match="before the next request"):
+            await fetching
+        assert sleeps == [30.0]
+    else:
+        assert (await fetching).size_bytes == 1
+        assert sleeps == [30.0, 120.0, 250.0]
+
+
 async def test_a_plain_server_error_does_not_slow_the_host(tmp_path):
     pacer = HostPacer(0.0)
 
