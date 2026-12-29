@@ -118,7 +118,7 @@ uv run python -m scripts.seed_capture \
   --full-page --wait selector --selector main https://example.test/
 ```
 
-**The Gate B seed index** (`scripts.import_gate_b`, operator-gated): [the media contract](contracts/content-media-issuer-contract.md#the-gate-b-cache-method-adopted).
+**The Gate B seed index** (`scripts.import_gate_b`, operator-gated): [the media reference](contracts/content-media-issuer-reference.md#importing-the-gate-b-cache-362).
 Kept-originals backfill: `scripts/backfill_kept_originals.py`.
 
 ### The patching gate's in-flight count
