@@ -61,7 +61,7 @@ Which file to upload:
 | Wanted | Upload | Result |
 |---|---|---|
 | The video, or more than one output | The merged video and audio (`mp4`, `webm` or `mkv`) | `full` is that file verbatim. `audio_track` is a stream copy out of it, not YouTube's own audio file. `analysis-audio/1` is made from it. |
-| Only `analysis-audio/1` | YouTube's own audio file | Encoded, or adopted if [Gate B](#the-gate-b-cache-method-adopted) measured the same bytes. `audio_track` would be `not_applicable` (`source_is_audio`). |
+| Only `analysis-audio/1` | YouTube's own audio file | Encoded, or adopted if [Gate B](#the-gate-b-cache-method-adopted) measured the same bytes. `full` would keep that file verbatim; `audio_track` would be `not_applicable` (`source_is_audio`). |
 
 **The fact names the copy, never YouTube:** `fetched[]` gives `via: http` and the address the file
 was served from. The issuer keeps the YouTube address.
