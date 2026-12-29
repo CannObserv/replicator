@@ -77,7 +77,8 @@ A reader who only skims the easy case below learns the pattern and misses the ru
 
 Test 2 holds only while the fetcher is **one worker process.** The state it coordinates on is
 local to that process or this host:
-- a host's interval and its 429/503 escalation are in `HostPacer`'s memory;
+- a host's interval, its 429/503 escalation and a stated `Retry-After` (#446) are in
+  `HostPacer`'s memory;
 - holds are files under `REPLICATOR_MEDIA_HOLDS_DIR`;
 - the Invintus download slot is a semaphore in `MediaFetcher`.
 
