@@ -1,7 +1,7 @@
 ---
 title: Holds set by a 429 or 503 end by themselves, and the pacer honours a stated Retry-After
 date: 2026-12-29
-status: draft, waiting for the operator's approval
+status: approved 2026-12-29, the change to the Invintus rule included; holds last at least 1 hour, and the pacer's bound is 1 hour
 issue: "#446 (follows #390, #384, #362, #25; epic #154)"
 ---
 
@@ -38,8 +38,8 @@ The brief is issuecomment-8196447188, corrected in issuecomment-8198006454.
 
 The operator's Invintus rules (archiver#410, 2026-12-17) say: stop at the first 429, 503 or API 403,
 and *the host stays held until the operator clears it*. This keeps the first half. It changes the
-second for 429 and 503 only: **the host is held for a set time, then asked again.** **Building waits
-for the operator's approval.**
+second for 429 and 503 only: **the host is held for a set time, then asked again.** The operator
+approved this on 2026-12-29.
 
 ## Decisions
 
@@ -66,7 +66,8 @@ first, and a test pins the order.
 
 So refusals in a row hold for 1, 2, 4, 8, 16, then 24 hours.
 
-**This differs from the brief,** which would hold for exactly `Retry-After`. An origin that always
+**This differs from the brief,** which would hold for exactly `Retry-After`; the operator chose the
+1-hour minimum. An origin that always
 sends `Retry-After: 5` would then be asked every few seconds, by a rule meant to stop. The pacer
 already treats the header the same way: it can lengthen a wait, never shorten one.
 
