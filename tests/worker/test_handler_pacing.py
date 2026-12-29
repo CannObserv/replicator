@@ -442,6 +442,8 @@ async def test_the_escalated_wait_parks_the_next_command(paced, fake_redis, cloc
         ("+120", None),
         ("Wed, 01 Jan 2025 01:00:00 GMT", 3600.0),
         ("Tue, 31 Dec 2024 23:00:00 GMT", -3600.0),
+        (f"Wed, 01 Jan 2025 01:00:00 +{'9' * 17}", None),
+        (f"Wed, 01 Jan 2025 {'9' * 20}:00:00 GMT", None),
     ],
 )
 def test_the_retry_after_parse_covers_both_wire_forms_and_the_rubbish(value, expected):

@@ -449,7 +449,8 @@ def parse_retry_after(value: str | None, now: datetime) -> float | None:
         return float(value)
     try:
         when = parsedate_to_datetime(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        # OverflowError: an hour or a zone too long for a C int (#446).
         return None
     if when.tzinfo is None:
         # An RFC 5322 ``-0000`` means "zone unknown" and arrives naive, which

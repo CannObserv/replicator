@@ -949,7 +949,7 @@ async def _close_without_dlq[R: Report](
     the same reason the fact is, and ``nx=True`` so a redelivery cannot extend a
     window the first delivery opened.
 
-    **A held host closes here too (#390):** the hold is the operator's to act on, and a
+    **A held host closes here too (#390):** the hold is the record to act on, and a
     copy of every command it refused would bury the entries that need one. The key is
     wanted there as well: without it a redelivery after the hold is cleared would fetch,
     and publish ``blob_available`` for a command already announced as closed.
