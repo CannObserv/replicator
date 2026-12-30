@@ -322,12 +322,9 @@ signal: the better the origin's caching, the more often a perfectly healthy reso
 as failing, on **every successful** no-change check. Nothing degrades gradually, and the damage is
 proportional to how well the mechanism is working.
 
-The reference consumer built the branch first and the validators second, in that order and
-deliberately: [CannObserv/watcher#249](https://github.com/CannObserv/watcher/issues/249) taught it
-to close a command on `not_modified` as a successful check, and only then did
-[CannObserv/watcher#269](https://github.com/CannObserv/watcher/issues/269) store each item's
-`etag` / `last_modified` from the fact that closed its latest command and replay them verbatim on
-the next one. That sequence is an existence proof, not a permission slip: this MUST is about *your*
+The reference consumer built the branch first and the validators second
+([how](content-fetch-issuer-history.md#how-the-reference-consumer-sequenced-its-validators)).
+That sequence is an existence proof, not a permission slip: this MUST is about *your*
 consumer, and no other issuer's readiness discharges it.
 
 Two corollaries, both about values you have stored:

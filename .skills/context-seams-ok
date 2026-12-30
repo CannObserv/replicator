@@ -22,7 +22,7 @@
 docs/ARCHITECTURE.md :: keeps the rules needed on nearly every task; what each
 docs/ARCHITECTURE.md :: Reference docs; the Detail Docs index in AGENTS.md is the roster
 docs/DEPLOYMENT.md :: `AGENTS.md` keeps the two-env-file boundary and
-docs/STYLE.md :: Code style beyond the conventions `AGENTS.md` keeps inline. Today that is the
+docs/STYLE.md :: Code style beyond the conventions `AGENTS.md` keeps inline: the logging stack
 # @run end
 
 # --- docs/SKILLS.md rows: an inventory of tooling that ACTS on AGENTS.md.
@@ -165,9 +165,6 @@ docs/STREAMS.md :: Each rule `AGENTS.md` states in one line, with the reasoning 
 # @run file=docs/CONVENTIONS.md
 docs/STREAMS.md :: `claim_stale`, and the co-core API notes — are in [CONVENTIONS.md](CONVENTIONS.md);
 # @run end
-# @run file=AGENTS.md
-docs/STYLE.md :: Code style beyond the conventions `AGENTS.md` keeps inline. Today that is the
-# @run end
 # @run file=docs/CONVENTIONS.md
 docs/TESTING.md :: run it: **Under a capped broker** in [CONVENTIONS.md](CONVENTIONS.md).
 docs/TESTING.md :: **One namespace the sweeper cannot reach.** `process_message` writes `replicator:cmd:<stream>:<command_id>` (`replicator:cmd:fetch:…` for an end-to-end fetch run — segmented since #29, and the only non-stream key this service writes anywhere: [CONVENTIONS.md](CONVENTIONS.md#the-replicatorcmd-keys)), a constant prefix outside `replicator.itest.*`, so an end-to-end test deletes its own keys via the `dedupe_keys` fixture and shortens their TTL. `test_an_end_to_end_run_only_creates_predictable_keys` asserts the whole promise: every key a run creates is either an itest stream or a dedupe key.
@@ -260,7 +257,6 @@ docs/INFRASTRUCTURE.md :: [DEPLOYMENT.md](DEPLOYMENT.md); what it reports when i
 .socraticodecontextartifacts.json :: "description": "Top-level README. What Replicator is within the Cannabis Observer cluster: the command -> fetch -> finge
 .socraticodecontextartifacts.json :: "description": "Where this service runs and what it talks to, as opposed to how its unit starts (docs/DEPLOYMENT.md): th
 .socraticodecontextartifacts.json :: "path": "./docs/DEPLOYMENT.md",
-.socraticodecontextartifacts.json :: "description": "What replicator.service reports when it fails, split out of docs/DEPLOYMENT.md (#99). The OnFailure=repl
 .socraticodecontextartifacts.json :: "description": "Every environment variable Replicator reads, indexed in one place, with the reasoning behind each defaul
 pyproject.toml :: # floor names the feature depended on, per the rule in docs/DEPLOYMENT.md.
 src/storage/gcs.py :: (docs/DEPLOYMENT.md); it is the honest limit of this check, and the price
@@ -697,3 +693,82 @@ docs/contracts/content-media-issuer-reference.md :: [`content-media-issuer-contr
 docs/contracts/replicator-boundaries.md :: ([the media contract](content-media-issuer-contract.md#charter-check)). #69's line was against
 .socraticodecontextartifacts.json :: "path": "./docs/contracts/content-media-issuer-contract.md",
 src/core/errors.py :: Normative source: ``docs/contracts/content-media-issuer-contract.md``. The first
+# @run end
+
+# 2026-12-30 curation (#459): three over-budget docs, one block out of each.
+# Issue-numbered headings, unstamped: the convention judged above, standing on every sweep.
+# All four are linked (git grep, 2026-12-30), the first from DEPLOYMENT.md's rollback row.
+docs/POLITENESS.md :: How a hold ends (#446)
+docs/contracts/content-media-issuer-contract.md :: YouTube recordings (#385)
+docs/contracts/content-media-issuer-reference.md :: More than one command at a time (#370)
+docs/contracts/content-media-issuer-reference.md :: Importing the Gate B cache (#362)
+# DEPENDENCIES.md names AGENTS.md as a file that states the pin, which it does
+# (tests/test_co_core_pin.py reads it there). file= only scopes; it never lapses.
+# @run file=AGENTS.md
+docs/DEPENDENCIES.md :: Move the pin's other mentions. `tests/test_co_core_pin.py` fails on `AGENTS.md`, this
+# @run end
+# Pointers at POLITENESS.md. What left it is the yt-dlp marker paragraph (#384), for the media
+# reference; every line below names a section that stayed, by an anchor that resolves, or the
+# whole file.
+# @run file=docs/POLITENESS.md
+docs/COMMANDS.md :: [POLITENESS.md](POLITENESS.md#inspecting-the-stream) (#146).
+docs/CONVENTIONS.md :: [held host](POLITENESS.md#held-hosts-362-390)
+docs/CONVENTIONS.md :: [429/503 escalations](POLITENESS.md#escalation-on-429-and-503
+docs/DEPLOYMENT.md :: [remove ended holds](POLITENESS.md#how-a-hold-ends-446)
+docs/ENVIRONMENT.md :: fallback host interval in [POLITENESS.md](POLITENESS.md#variables), the
+docs/ENVIRONMENT.md :: `REPLICATOR_MIN_HOST_INTERVAL_SECONDS` — minimum spacing for a host with **no explicit policy**
+docs/STREAMS.md :: - **Per-host politeness is enforced here and decided elsewhere, and `content.fetch-policy`
+docs/contracts/content-capture-issuer-contract.md :: ([POLITENESS.md](../POLITENESS.md)): one origin, one tolerance
+docs/contracts/content-capture-issuer-contract.md :: | The URL's host is **held** (#390)
+docs/contracts/content-fetch-issuer-reference.md :: ([POLITENESS.md](../POLITENESS.md#escalation-on-429-and-503)). A reaper timeout
+docs/contracts/content-fetch-outcome-reference.md :: | The URL's host is **held**
+docs/contracts/content-media-issuer-contract.md :: Details: [POLITENESS.md](../POLITENESS.md#held-hosts-362-390).
+docs/contracts/content-media-issuer-reference.md :: [POLITENESS.md](../POLITENESS.md#how-media-sets-one)'s.
+docs/contracts/content-media-issuer-reference.md :: Which marker's hold ends by itself:
+docs/contracts/replicator-boundaries.md :: ordered as [applying a policy](../POLITENESS.md#applying-a-policy)
+docs/contracts/replicator-boundaries.md :: [POLITENESS.md](../POLITENESS.md#why-the-wait-splits-by-duration)
+docs/contracts/replicator-boundaries.md :: with the pacer in POLITENESS.md: [applying a policy](../POLITENESS.md#applying-a-policy),
+docs/contracts/replicator-boundaries.md :: [spending a wait](../POLITENESS.md#spending-a-wait).
+docs/contracts/replicator-boundaries.md :: [POLITENESS.md](../POLITENESS.md#applying-a-policy)'s and the code of record
+docs/contracts/replicator-boundaries.md :: absorbed rather than fatal: [POLITENESS.md](../POLITENESS.md#the-policy-stream).
+.socraticodecontextartifacts.json :: Normative charter for what Replicator is allowed to become
+.socraticodecontextartifacts.json :: "path": "./docs/POLITENESS.md",
+src/worker/holds.py :: onto a held host is not caught (docs/POLITENESS.md).
+# @run end
+# Pointers at DEPLOYMENT.md. What left it is the eight-starts paragraph, for
+# FAILURE-NOTIFICATION.md. ENVIRONMENT.md's ~64 min line cited DEPLOYMENT.md for that budget, and
+# was retargeted.
+# @run file=docs/DEPLOYMENT.md
+docs/FAILURE-NOTIFICATION.md :: To clear it: the `Start request repeated too quickly` row in
+docs/COMMANDS.md :: [DEPLOYMENT.md](DEPLOYMENT.md#releases-151).
+docs/COMMANDS.md :: The others: DEPLOYMENT.md's lifecycle table.
+docs/DEPENDENCIES.md :: deploy recipe are in [DEPLOYMENT.md](DEPLOYMENT.md); every variable is in
+docs/DEPENDENCIES.md :: - **`uv`** (#169). It proposes one PR per runtime package
+docs/DEPENDENCIES.md :: [like any PR](DEPLOYMENT.md#main-takes-pull-requests-208)
+docs/DEPENDENCIES.md :: - **A `uv` PR always owes one, urgent only if it changes what a release installs.**
+docs/ENVIRONMENT.md :: [DEPLOYMENT.md](DEPLOYMENT.md#environment-variables), and the test-only ones in
+docs/ENVIRONMENT.md :: ([DEPLOYMENT.md](DEPLOYMENT.md#the-service-user-202)). Lifecycle
+docs/ENVIRONMENT.md :: - The **start-guard variables**
+docs/ENVIRONMENT.md :: `REPLICATOR_CAPTURE_ENABLED` — whether this worker consumes `content.capture`
+docs/SKILLS.md :: `main`'s pointers. Merge it like any PR
+docs/TESTING.md :: [DEPLOYMENT.md](DEPLOYMENT.md#the-headless-shell-228));
+docs/contracts/content-capture-issuer-contract.md :: in place first (the deploy installs it,
+docs/contracts/content-capture-issuer-contract.md :: the deploy installs ([DEPLOYMENT.md](../DEPLOYMENT.md#the-headless-shell-228)), and the unit's
+docs/reference/tailscale.md :: | `tag:replicator → tag:status:9000` |
+.socraticodecontextartifacts.json :: Where co-core comes from and its pin (#183).
+.socraticodecontextartifacts.json :: What replicator.service reports when it fails, split out of docs/DEPLOYMENT.md (#99)
+deploy/replicator.service :: with nothing switched. docs/DEPLOYMENT.md has the commands.
+pyproject.toml :: switch (#228, docs/DEPLOYMENT.md), so Dependabot proposes bumps
+src/core/config.py :: which the deploy does (docs/DEPLOYMENT.md#the-headless-shell-228).
+src/worker/browser.py :: SHELL_INSTALL_DOC = "docs/DEPLOYMENT.md#the-headless-shell-228"
+tests/test_load_env.py :: LOAD_SITES = ("AGENTS.md", "README.md"
+tests/worker/test_main_capture.py :: "docs/DEPLOYMENT.md#the-headless-shell-228",
+# @run end
+# Pointers at the fetch contract. What left it is how Watcher sequenced its validators, for the
+# history annex; MUST-7, MUST-8 and the non-guarantees all stayed.
+# @run file=docs/contracts/content-fetch-issuer-contract.md
+docs/contracts/content-fetch-issuer-history.md :: [MUST-8](content-fetch-issuer-contract.md#8-do-not-send-a-validator-until-you-handle-not_modified),
+docs/contracts/content-persist-issuer-contract.md :: **Companions.** [`content-fetch-issuer-contract.md`](content-fetch-issuer-contract.md) supplies the
+docs/contracts/content-persist-issuer-contract.md :: ([fetch contract MUST-7](content-fetch-issuer-contract.md#7-copy-the-bytes-before-the-blob-expires)
+docs/contracts/content-replicate-issuer-contract.md :: [retention terms](content-fetch-issuer-contract.md#what-replicator-does-not-guarantee) apply;
+# @run end

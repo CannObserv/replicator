@@ -1038,3 +1038,15 @@ docs/DEPLOYMENT.md :: tighten :: two, against the patching run's 84.0% ceiling. 
 docs/DEPLOYMENT.md :: tighten :: the design doc's *Disk* table.
 docs/DEPLOYMENT.md :: tighten :: **Eight starts in two hours, and an iterative session will spend them.** `StartLimitIntervalSec=7200` with `StartLimitBurst=8` is sized against `worst_case_outage_seconds` so a permanently unreachable Redis surfaces as a *stopped unit* rather than a hot restart loop. The cost is that a ninth `systemctl restart` inside two hours — ordinary when shipping several commits in one sitting — fails with `Start request repeated too quickly` and `Result: start-limit-hit`, which reads as a broken deploy and is not one: the previous instance stops cleanly and logs `worker stopped` on its way out. Check `systemctl status` for `start-limit-hit` before debugging the build — #77 hit this twice in one session.
 # @run end
+
+# 2026-12-30 curation (#459). One sentence boundary fell mid-line: "the next one." went to
+# content-fetch-issuer-history.md with the sequence it ends, and the rest of the line stayed
+# inline in MUST-8, word for word.
+# @run base=414152c2556d file=docs/contracts/content-fetch-issuer-contract.md
+duplicate :: the next one. That sequence is an existence proof, not a permission slip: this MUST is about *your*
+# @run end
+# The ~64 min line's pointer: that figure was already in FAILURE-NOTIFICATION.md, and the start
+# budget DEPLOYMENT.md still explained joined it there in this run.
+# @run base=414152c2556d file=docs/ENVIRONMENT.md
+retarget :: - `REPLICATOR_MAX_CONSECUTIVE_CYCLE_FAILURES` — consecutive failed cycles (or boot calls)
+# @run end
