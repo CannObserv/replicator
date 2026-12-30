@@ -1045,7 +1045,8 @@ docs/DEPLOYMENT.md :: tighten :: **Eight starts in two hours, and an iterative s
 # @run base=414152c2556d file=docs/contracts/content-fetch-issuer-contract.md
 duplicate :: the next one. That sequence is an existence proof, not a permission slip: this MUST is about *your*
 # @run end
-# The ~64 min line's pointer: its text left DEPLOYMENT.md for FAILURE-NOTIFICATION.md.
+# The ~64 min line's pointer: that figure was already in FAILURE-NOTIFICATION.md, and the start
+# budget DEPLOYMENT.md still explained joined it there in this run.
 # @run base=414152c2556d file=docs/ENVIRONMENT.md
 retarget :: - `REPLICATOR_MAX_CONSECUTIVE_CYCLE_FAILURES` — consecutive failed cycles (or boot calls)
 # @run end

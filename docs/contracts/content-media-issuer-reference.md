@@ -41,6 +41,7 @@ With `REPLICATOR_MEDIA_CONCURRENCY` above 1:
 
 Invintus is held on an HTTP status, YouTube on yt-dlp's output. The hold itself, a file per host, is
 [POLITENESS.md](../POLITENESS.md#how-media-sets-one)'s.
+Which marker's hold ends by itself: [how a hold ends](../POLITENESS.md#how-a-hold-ends-446).
 
 **YouTube is held too (#384), on what yt-dlp prints.** A run whose stderr names a bot challenge
 (`not a bot`, either apostrophe), `captcha challenge`, `rate-limited by YouTube` or `HTTP Error

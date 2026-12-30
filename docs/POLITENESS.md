@@ -266,8 +266,8 @@ fail `origin_refused`. The hold is a file, `REPLICATOR_MEDIA_HOLDS_DIR/<host>` (
 `/var/lib/replicator/media-holds/`), holding the URL, the status, the times and the command that
 clears it. It survives a restart, and nothing in the worker removes it.
 
-**YouTube is held too (#384), on what yt-dlp prints:** the markers, and what holds nothing, are in
-[the media reference](contracts/content-media-issuer-reference.md#what-holds-youtube).
+**YouTube is held too (#384), on what yt-dlp prints:** the markers, what the file records and
+what holds nothing are in [the media reference](contracts/content-media-issuer-reference.md#what-holds-youtube).
 
 Why a hold and not fetch's escalation: Invintus serves every TVW recording, so a refusal is about
 all of them, and a backoff would retry a 4-hour backlog into an origin that has already said no.

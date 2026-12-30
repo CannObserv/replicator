@@ -10,10 +10,10 @@
 17217 6877 docs/DEPENDENCIES.md
 24422 9818 docs/DEPLOYMENT.md
 24461 9984 docs/ENVIRONMENT.md
-11024 4082 docs/FAILURE-NOTIFICATION.md
+11135 4136 docs/FAILURE-NOTIFICATION.md
 25152 9984 docs/INFRASTRUCTURE.md
 10896 4486 docs/MEMORY-PROTECTION.md
-27121 9811 docs/POLITENESS.md
+27142 9814 docs/POLITENESS.md
 25913 9945 docs/SKILLS.md
 21602 8321 docs/SOCRATICODE.md
 26391 9861 docs/STORAGE.md
@@ -26,7 +26,7 @@
 26417 9466 docs/contracts/content-fetch-issuer-reference.md
 26053 9895 docs/contracts/content-fetch-outcome-reference.md
 24808 9970 docs/contracts/content-media-issuer-contract.md
-6773 2752 docs/contracts/content-media-issuer-reference.md
+6866 2796 docs/contracts/content-media-issuer-reference.md
 10179 3814 docs/contracts/content-persist-issuer-contract.md
 27988 9998 docs/contracts/content-replicate-issuer-contract.md
 12475 4331 docs/contracts/content-replicate-issuer-reference.md
