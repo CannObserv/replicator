@@ -283,7 +283,7 @@ compares each with the **live release's** copy, as `tests/deploy/test_deploy_uni
 on the host: never the working tree's, so a merge not yet deployed is not drift. A hand edit
 under `/etc/systemd/system` is.
 
-**Eight starts in two hours, and an iterative session will spend them.** `StartLimitIntervalSec=7200` with `StartLimitBurst=8` is sized against `worst_case_outage_seconds` so a permanently unreachable Redis surfaces as a *stopped unit*, not a hot restart loop. The cost: a ninth `systemctl restart` inside two hours, ordinary when shipping several commits in one sitting, fails with `Start request repeated too quickly` and `Result: start-limit-hit`, which reads as a broken deploy and is not one: the previous instance stops cleanly and logs `worker stopped`. Check `systemctl status` for `start-limit-hit` before debugging the build.
+**A ninth start within two hours is refused,** a restart by hand included: `start-limit-hit`, not a broken build.
 
 **Why eight and not three** (#94, #134), and the outage `tests/test_deploy.py` holds it to: [FAILURE-NOTIFICATION.md](FAILURE-NOTIFICATION.md#why-the-unit-gives-up-after-eight-starts-94-134).
 

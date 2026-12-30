@@ -10,6 +10,7 @@ operator runs, sizes and debugs against: the measurements behind the limits, wha
 command at a time needs, how a stopped delivery resumes, and the Gate B import. That keeps the
 contract short enough to read start to finish, the shape the `content.fetch` and
 `content.replicate` contracts already have.
+What yt-dlp prints that holds YouTube is here too (#459).
 
 ## The deadline and the ceiling
 
@@ -35,6 +36,21 @@ With `REPLICATOR_MEDIA_CONCURRENCY` above 1:
   encode its estimate. A file of unannounced size claims nothing, as at N=1.
 - **Lowering N strands nothing permanently.** A dropped consumer's entries wait out one reclaim
   idle, and its kept scratch the boot reap. Nothing calls `XGROUP DELCONSUMER`.
+
+## What holds YouTube
+
+Invintus is held on an HTTP status, YouTube on yt-dlp's output. The hold itself, a file per host, is
+[POLITENESS.md](../POLITENESS.md#how-media-sets-one)'s.
+
+**YouTube is held too (#384), on what yt-dlp prints.** A run whose stderr names a bot challenge
+(`not a bot`, either apostrophe), `captcha challenge`, `rate-limited by YouTube` or `HTTP Error
+429` holds `www.youtube.com`, the one host every YouTube form is rewritten to before yt-dlp runs.
+googlevideo is reached only inside a run the hold has already stopped. The hold is checked before
+each yt-dlp run; a kept whole file needs no run, so it is still reused. The file's `status` is
+`429` for a 429 and `0` otherwise, and its `detail` names the marker and the URL. The marker is
+`not a bot` because the age prompt shares the `Sign in to confirm` prefix: an age-gated, removed or
+403'd video fails `extractor_failed` and holds nothing. A yt-dlp run already in
+flight when another command sets the hold runs to its end.
 
 ## The kept-original copy (#388)
 

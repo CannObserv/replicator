@@ -5,6 +5,7 @@
 keep that file under its token budget. It binds as the reference does, and a change here is
 announced on the issuer repos' trackers as a change there is. It carries what an issuer looks up only to learn *when* or *why*: which
 co-core release carries what, and how the trust posture was chosen.
+How the reference consumer met the contract's MUST-8 is here too, moved from the contract in #459.
 
 ---
 
@@ -60,3 +61,18 @@ on `content.blobs`, where every consumer SA can read them — so an unbounded de
 instrument for reading whatever Replicator's network position reaches and republishing it
 cluster-wide. On these VMs that is not hypothetical: exeuntu's socket-activated Shelley agent UI
 answers `GET http://127.0.0.1:9999/` with **200**, unauthenticated.
+
+---
+
+## How the reference consumer sequenced its validators
+
+The history behind
+[MUST-8](content-fetch-issuer-contract.md#8-do-not-send-a-validator-until-you-handle-not_modified),
+which states the obligation itself.
+
+The reference consumer built the branch first and the validators second, in that order and
+deliberately: [CannObserv/watcher#249](https://github.com/CannObserv/watcher/issues/249) taught it
+to close a command on `not_modified` as a successful check, and only then did
+[CannObserv/watcher#269](https://github.com/CannObserv/watcher/issues/269) store each item's
+`etag` / `last_modified` from the fact that closed its latest command and replay them verbatim on
+the next one.

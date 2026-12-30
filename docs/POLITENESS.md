@@ -266,15 +266,8 @@ fail `origin_refused`. The hold is a file, `REPLICATOR_MEDIA_HOLDS_DIR/<host>` (
 `/var/lib/replicator/media-holds/`), holding the URL, the status, the times and the command that
 clears it. It survives a restart, and nothing in the worker removes it.
 
-**YouTube is held too (#384), on what yt-dlp prints.** A run whose stderr names a bot challenge
-(`not a bot`, either apostrophe), `captcha challenge`, `rate-limited by YouTube` or `HTTP Error
-429` holds `www.youtube.com`, the one host every YouTube form is rewritten to before yt-dlp runs.
-googlevideo is reached only inside a run the hold has already stopped. The hold is checked before
-each yt-dlp run; a kept whole file needs no run, so it is still reused. The file's `status` is
-`429` for a 429 and `0` otherwise, and its `detail` names the marker and the URL. The marker is
-`not a bot` because the age prompt shares the `Sign in to confirm` prefix: an age-gated, removed or
-403'd video fails `extractor_failed` and holds nothing. A yt-dlp run already in
-flight when another command sets the hold runs to its end.
+**YouTube is held too (#384), on what yt-dlp prints:** the markers, and what holds nothing, are in
+[the media reference](contracts/content-media-issuer-reference.md#what-holds-youtube).
 
 Why a hold and not fetch's escalation: Invintus serves every TVW recording, so a refusal is about
 all of them, and a backoff would retry a 4-hour backlog into an origin that has already said no.
