@@ -120,10 +120,13 @@ that asked for them [not verified]. So the route comes from one host per command
 
 | Command | The route is looked up under |
 |---|---|
-| Any YouTube name | `www.youtube.com`, as holds are (`hold_key`) |
+| A YouTube name `hold_key` knows | `www.youtube.com`, as holds are (`hold_key`) |
 | A TVW or Invintus recording | `api.v3.invintus.com`, the first host it asks. `tvw.org` itself is never contacted |
 | Anything else | the host in its URL |
 
+- **Names outside those rows need a route of their own.** `music.youtube.com` and `youtube-nocookie.com`
+  aren't among `hold_key`'s YouTube names, and a command naming a file on `m-download.invintus.com` is
+  looked up under that host.
 - **Fetch and media check every request they make,** redirects included. A host with no route of its
   own is reached by the command's route. A host whose route differs is refused, `route_refused`. So a
   direct command redirected onto YouTube stops there.
