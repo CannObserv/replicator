@@ -141,9 +141,13 @@ service keeps one token on one exit, and each reply names that exit by an opaque
   So a service that forgets a token, after a restart for example, can't swap exits unnoticed.
 - **A routed delivery gets its own httpx client,** closed when it ends. A shared pool would hand its
   tunnel to the next command.
-- **A new token only follows a failed way out** (decision 7), never a refusal by the site. A redelivery
-  makes a new one too.
-- **In media, the in-handler retries make a new token.** A plain download then resumes what it has. A
+- **Within a delivery, a new token only follows a failed way out** (decision 7). A retry after the
+  site's own error keeps the token.
+- **Every redelivery makes a new one,** because the worker keeps nothing between deliveries. So a fetch
+  or capture the site answered 429 or 503 may come back from another exit. Its spacing, escalation and
+  `Retry-After` still apply, since they are per host.
+- **In media, an in-handler retry after a failed way out makes a new token.** A plain download then
+  resumes what it has. A
   YouTube command starts again from its lookup, since the old URLs may be tied to the old exit, and
   continues a matching partial file as a redelivery does. Today yt-dlp gets no in-handler retry, so
   that is new. Without it, one blip would delete the scratch and wait 4 h 10 m.
@@ -344,6 +348,7 @@ token appears in no log line, fact or error.
 
 - An embedded player on a direct page still loads directly, even from a routed host (decision 2).
 - A render redirected onto a routed host is discarded, but the request has already gone out.
+- A fetch or capture redelivered after the site's 429 or 503 may use another exit (decision 3).
 - A tunnel cut after it opened can't be told from the site closing, so a page could lose one part to it.
 - A routed site with an incomplete certificate chain fails in the browser.
 - A page fetched through a route sends its pictures and scripts through it too, at the provider's
