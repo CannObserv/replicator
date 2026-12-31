@@ -258,6 +258,8 @@ operator also holds its **direct** route, with a file that never expires:
   the same file.
 - **It needs no code:** a hand-written file already holds a host until it is removed [read,
   `holds.py`].
+- **The file is named as the hold is keyed:** `www.youtube.com` for YouTube, `api.v3.invintus.com` for a
+  TVW recording. One named `youtu.be` is never read.
 - **It doesn't cover redirects on a fetch,** because holds check only the host the command names
   (#390). During the gap, or after a rollback, a fetch redirected onto a routed host goes direct. Media
   checks every hop.
