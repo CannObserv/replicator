@@ -333,6 +333,9 @@ New tokens and guidance have to be announced on the issuers' trackers. That need
 
 - **How httpx is given the dialler.** Its transport has no public setting for it. The probe replaced
   the private `_pool`; writing a small transport over httpcore avoids that. Pin whichever with a test.
+- **The hold's file name.** `HoldBook` refuses `@` in a name today, and `held()` reads a refused name as
+  "not held". Widen the pattern with the route, keep the whole name within 255 bytes, and test that a
+  routed hold is read back.
 - **Two kinds of stream.** httpcore wants its own type and `SocksGuard` uses asyncio's. Share the
   request and reply code, and keep the two adapters thin.
 - **The time allowed to open a tunnel.** Start at 20 s, inside the command's deadline, and check it
