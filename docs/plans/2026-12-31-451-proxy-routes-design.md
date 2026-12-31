@@ -224,9 +224,10 @@ remembers a route failure, as it remembers a refused destination.
   page that lost its proxy halfway must not be stored as the page.
 - **A render where one address failed** (`403`, `502`, or a port other than 443) goes on without that
   part, as it does today. If it was the page itself, the table decides.
-- **A yt-dlp run that exits 0** stands, whatever it recovered from.
-- **A yt-dlp run that fails** is read in this order: a refusal by YouTube, which sets the hold; a way
-  out that failed or a `502`, which waits; a `403`, which closes `route_refused`; then today's rules.
+- **A refused destination fails a yt-dlp run first,** even one that exits 0, as it does today.
+- **Otherwise a run that exits 0** stands, whatever route failure it recovered from.
+- **A run that fails** is then read in this order: a refusal by YouTube, which sets the hold; a way out
+  that failed or a `502`, which waits; a `403`, which closes `route_refused`; then today's rules.
 
 **After the `200`,** a cut tunnel looks like the site closing, and the worker treats it as one. If the
 exit has died, the next connection says so. A certificate that fails verification closes as it does
