@@ -329,6 +329,9 @@ operator's word.
 | `content-media-issuer-contract.md` (9,970) | Two tokens, `route`; at step 7 the YouTube section, its MUST NOT line and the "not today" note. Trim first |
 | `content-media-issuer-reference.md` | Which hold a YouTube refusal sets |
 | `POLITENESS.md`, `ENVIRONMENT.md`, `INFRASTRUCTURE.md`, `tailscale.md` | Holds by route, the settings, the hop, the grant |
+| `STREAMS.md`, `ARCHITECTURE.md` | `route` on the policy stream and the facts; the new module |
+| `DEPLOYMENT.md`, `COMMANDS.md` | The token file, a rollback with routes set; unsetting the proxy for a dev worker |
+| `replicator-boundaries.md` (9,879) | "Designed" becomes built |
 
 New tokens and guidance have to be announced on the issuers' trackers. That needs the operator's word.
 
