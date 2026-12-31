@@ -1,7 +1,7 @@
 ---
 title: Fetch through a proxy service — a second route out, chosen by Archiver
 date: 2026-12-31
-status: draft, for the operator's approval; the seven decisions marked (operator) were made 2026-12-31
+status: approved by the operator 2026-12-31, with the seven decisions marked (operator); not built
 issue: "#451 (follows #385, #384, #390, #446, #138, #95; epic #154; charter change CannObserv/cannobserv#954)"
 ---
 
@@ -315,7 +315,7 @@ An older worker ignores the new field and goes direct, so the worker ships befor
 2. **Replicator, the shared half:** the dialler, plain fetch, certificate repair, the policy map,
    holds, tokens, facts and settings. It ships switched off, since nothing names a route.
 3. **Replicator, the browser and media,** `SocksGuard` and yt-dlp included.
-4. **The proxy service** exists, with the tailnet grant and the token installed.
+4. **The proxy service** (CannObserv/proxy) exists, with the tailnet grant and the token installed.
 5. **Archiver:** a route per host, and `generation` bumped when it changes.
 6. **Per host, by the operator:** the standing hold, then the route, then one approved request.
 7. **YouTube:** the JavaScript runtime, `yt-dlp-ejs`, and the media contract's YouTube section.
@@ -389,8 +389,8 @@ that a Drive source never takes a route.
 **For #64** (WACZ): a WACZ capture runs in the same browser, so a route covers it. The archive should
 record the route as the facts do.
 
-**For #154:** after approval, two build issues are owed here, and one each in CannObserv/cannobserv,
-CannObserv/archiver and the new repo. `REPLICATOR_PROXY_*` and the grant are the operator's.
+**For #154:** two build issues are owed here, and one each in CannObserv/cannobserv,
+CannObserv/archiver and CannObserv/proxy. `REPLICATOR_PROXY_*` and the grant are the operator's.
 
 **For #385** (closed), carried to step 7: a YouTube `full` needs about twice its largest file in
 scratch space, and the boot check sizes for TVW.
@@ -399,7 +399,7 @@ scratch space, and the boot check sizes for TVW.
 
 ## Requirements on the proxy service
 
-The new repo's design starts here. **MUST** is what Replicator's half depends on.
+The design of [CannObserv/proxy](https://github.com/CannObserv/proxy) starts here. **MUST** is what Replicator's half depends on.
 
 **The connection**
 
