@@ -2,7 +2,8 @@
 
 **Status:** normative, and an annex to [`replicator-boundaries.md`](replicator-boundaries.md),
 moved out of it to keep that file under its token budget. It binds as the charter does. It carries
-the charter's one closed violation, kept as the worked example of tracking one to closure.
+the charter's one closed violation, kept as the worked example of tracking one to closure, and why
+the policy stream had to land before the Phase 4 cutover (#451).
 
 ---
 
@@ -52,3 +53,17 @@ not the absence of one, and the charter should not be read as claiming otherwise
 
 Recorded here rather than omitted: a charter that asserts an isolation the code does not have
 teaches its readers that the document is decorative.
+
+## The policy stream and the Phase 4 cutover
+
+**The stream was a precondition of the Phase 4 cutover, not a follow-on to it — and both halves
+have now landed.** Watcher's limiter (`acquire_for_domain`, fed by 429s its own fetch path
+observed) was load-bearing until that fetch path became a publish path, at which point it would
+not have failed but silently become decorative, pacing publication rather than origin requests.
+#12's default closed that window on the consumer side and #19 supplied the numbers; the
+issuer-side half — Watcher publishing its `Domain` rows onto this stream — shipped with
+[CannObserv/watcher#245](https://github.com/CannObserv/watcher/issues/245), closed 2026-08-06.
+Watcher's limiter module is gone, replaced by its `content.fetch-policy` producer (itself stopped
+at F1), and its four inert rate-limiter columns were dropped in watcher#272. A host with no
+published policy still resolves to the fallback, which is the pre-#19 behaviour and is why the
+consumer half could land first.

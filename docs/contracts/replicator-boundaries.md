@@ -127,7 +127,7 @@ written line rather than into a vacuum.
 |---|---|---|
 | **env** | facts about *this host* | blob TTL, disk ceiling, claim cadence, dedupe TTL, the paths to the alias and fetch credential tables |
 | **command** | this occasion | `headers`, `timeout_seconds`, `render`, a `credential_headers` reference |
-| **config stream** | cluster policy needing cross-command state | per-host politeness |
+| **config stream** | cluster policy needing cross-command state | per-host politeness, a host's route (#451, designed) |
 
 Env settings carry the `REPLICATOR_` prefix so they never collide with a sibling service's — the
 cohort convention, kept from when four services shared one VM (#88). **`BUILD_ID` is the one exemption** and is deliberate: the systemd unit's
@@ -244,17 +244,7 @@ record" and wants its own decision. #19 made it more defensible without making i
 Recorded here for the same reason `blob_uri` is: an unwritten gap and a decorative charter are the
 same thing to a reader.
 
-**The stream was a precondition of the Phase 4 cutover, not a follow-on to it — and both halves
-have now landed.** Watcher's limiter (`acquire_for_domain`, fed by 429s its own fetch path
-observed) was load-bearing until that fetch path became a publish path, at which point it would
-not have failed but silently become decorative, pacing publication rather than origin requests.
-#12's default closed that window on the consumer side and #19 supplied the numbers; the
-issuer-side half — Watcher publishing its `Domain` rows onto this stream — shipped with
-[CannObserv/watcher#245](https://github.com/CannObserv/watcher/issues/245), closed 2026-08-06.
-Watcher's limiter module is gone, replaced by its `content.fetch-policy` producer (itself stopped
-at F1), and its four inert rate-limiter columns were dropped in watcher#272. A host with no
-published policy still resolves to the fallback, which is the pre-#19 behaviour and is why the
-consumer half could land first.
+Why the stream had to land before the Phase 4 cutover: [the history annex](replicator-boundaries-history.md#the-policy-stream-and-the-phase-4-cutover).
 
 ## Reviewing a proposed payload field
 
@@ -322,6 +312,17 @@ with no carve-out needed; full reasoning in #69's closing comment.
 ([the media contract](content-media-issuer-contract.md#charter-check)). #69's line was against
 *specs* an issuer writes (archiver#410 §3); one recipe Replicator holds, named by id, is
 mechanism. **Still refused:** a recipe a command can vary, a second rendition, any analysis.
+
+## Asked and answered — a route through the proxy service (#451, 2026-12-31)
+
+**May Replicator send a fetch out through another service? Yes, by a route Archiver names.**
+Designed, not built: [the design](../plans/2026-12-31-451-proxy-routes-design.md). Test 2 splits it:
+spacing and holds stay here; which route a host needs is intent, so it arrives on the policy stream.
+- **The route's name is opaque**: compared and passed on, never read for meaning.
+- **A command for a routed host never goes direct**, and only Archiver changes the route.
+- **The destination guard stays here.** The proxy service holds the providers' credentials.
+
+**Still refused:** a provider's name or credential here, and any other use of that connection.
 
 ## Cluster-side corollary
 
