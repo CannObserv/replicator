@@ -150,10 +150,9 @@ service keeps one token on one exit, and each reply names that exit by an opaque
   or capture the site answered 429 or 503 may come back from another exit. Its spacing, escalation and
   `Retry-After` still apply, since they are per host.
 - **In media, an in-handler retry after a failed way out makes a new token.** A plain download then
-  resumes what it has. A
-  YouTube command starts again from its lookup, since the old URLs may be tied to the old exit, and
-  continues a matching partial file as a redelivery does. Today yt-dlp gets no in-handler retry, so
-  that is new. Without it, one blip would delete the scratch and wait 4 h 10 m.
+  resumes what it has. A YouTube command starts again from its lookup, since the old URLs may be tied
+  to the old exit, and continues a matching partial file as a redelivery does. Today yt-dlp gets no
+  in-handler retry, so that is new. Without it, one blip would delete the scratch and wait 4 h 10 m.
 
 ### 4. The worker sends the checked address, and the name beside it (operator)
 
