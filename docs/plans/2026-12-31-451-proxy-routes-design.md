@@ -285,6 +285,9 @@ token goes to the journal, not to the fact.
   connect, but the VM is also the development workspace, and a session there shouldn't spend on paid
   connections. `scripts/load_env.sh` loads that `.env` into every session, and `exedev` is in the
   `replicator` group. This stops accidents, not someone using `sudo`.
+- **The worker reads the token as it starts, not in `Settings`,** so loading the settings never needs the
+  file. A dev session gets both settings from that `.env` and can't read the token, so a local worker
+  has to unset both.
 - The hop is plain HTTP, because the tailnet encrypts it.
 - `worker ready` reports `proxy: configured` or `disabled`.
 
